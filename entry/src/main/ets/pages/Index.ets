@@ -169,6 +169,10 @@ import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
 import { SuperResolutionService, SuperResOutcome } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
 // 本页只负责把它摆到预览框左上角，数值一个都不在此处硬编码。
+import {
+  FaceBox, RawFaceRect, faceBoxesOf, faceStatusOf, FACE_MIN_SIDE_VP
+} from '../common/FaceBox';
+import { faceDetectService, FaceDetectResult } from '../services/FaceDetectService';
 import { SR_BADGE_TEXT, SR_BADGE_INSET, SR_BADGE_H, SR_BADGE_PAD_X, SR_BADGE_FONT,
   SR_BADGE_RADIUS, SR_BADGE_BORDER_W, SR_BADGE_BG, SR_BADGE_FG, SR_BADGE_BORDER,
   srBadgeShownOf } from '../common/SrBadge';
@@ -303,7 +307,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R136';
+const ESC_BUILD_TAG: string = 'R137';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -374,6 +378,10 @@ const PERSIST_POLICY_LIMIT: number = 1;
  *  更容易判断图片边界，也不至于把暗部细节和背景混在一起。想回深色改回 '#0a0b0d' 即可。 */
 const CANVAS_BG: string = '#5F5F5F';
 /** 第一百二十五轮：并排预览两页底部的档案名条（每条只写**自己那一张**的名字）。 */
+/** 第一百三十七轮：人脸框样式（空心正方形、浅色描边，压亮 / 暗图都清楚）。 */
+const FACE_BOX_BORDER_W: number = 2;
+const FACE_BOX_COLOR: string = '#00E5A0';
+const FACE_BOX_RADIUS: number = 2;
 const SPREAD_NAME_H: number = 22;          // 文字行高（仅用于布局占位，不再画底色）
 const SPREAD_NAME_FONT: number = 11;       // 字号
 const SPREAD_NAME_FG: string = '#dfe5f0';
@@ -1501,6 +1509,19 @@ struct Index {
   /** 第一百零六轮：「超分辨模式」总开关。默认开（= R99 起的按需自动超分）；
    *  关掉即刻释放超分产物回原图，且后续不再触发。 */
   @State srMode: boolean = true;
+  /** 第一百三十七轮：Core Vision Kit 人脸检测 —— 当前页命中的正方形框（相对页框左上角，vp）。
+   *  空数组 = 无人脸 ⇒ 不画任何边框（用户要求）。检测在后台跑，绝不阻塞上屏。 */
+  @State faceBoxes: Array<FaceBox> = [];
+  /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
+  private faceBoxUri: string = '';
+  /** 检测输入图的像素尺寸（显示朝向）—— 框换算的比例基准。 */
+  private faceDispW: number = 0;
+  private faceDispH: number = 0;
+  /** 代号：切图 / 换朝向时 ++，在途结果立即作废（与 SR 同一套防串号办法）。 */
+  private faceToken: number = 0;
+  /** 已检测过的「uri|显示尺寸」缓存：同图同位不重复推理（省 NPU / 省电）。 */
+  private faceDoneKey: string = '';
+
   /** 第一百零六轮：EXIF 资料框当前展示的字段 —— 可能是右页那张，不一定是主视图那张。 */
   @State exifPanelFields: Array<PmExifField> = [];
   /** 第七十七轮：当前相片是否确有【有效 EXIF 数据】
@@ -2202,6 +2223,10 @@ struct Index {
       this.srService.destroy();  // 内部 catch，绝不因清理失败影响退出
       this.srService = undefined;
     }
+    // 第一百三十七轮：页面销毁 → 释放人脸检测服务（内部 catch，绝不阻塞退出）。
+    this.faceToken++;
+    this.clearFaceBoxes();
+    faceDetectService.release();
     this.clearWheel();
     this.sizeSeq++; // 作废还在跑的体积补测任务
     if (this.resumeTimer !== -1) {
@@ -5175,10 +5200,15 @@ struct Index {
   private rotateBy(delta: number): void {
     this.rot = (this.rot + delta + 360) % 360;
     this.status = '旋转 ' + this.rot + '°';
+    // 第一百三十七轮：朝向变了 ⇒ 人脸检测的比例基准跟着变，重跑一次（框随图同步）。
+    this.refreshFaceForOrientation();
   }
 
   private toggleFlipH(): void {
     this.flipH = !this.flipH;
+    // 第一百三十七轮：镜像后框坐标要跟着翻 —— 图片层 scale 已带负号，框层同源同参数，
+    // 这里只需保证框仍与当前这张图绑定（重跑一次最稳）。
+    this.refreshFaceForOrientation();
     this.status = this.flipH ? '已水平镜像' : '已取消水平镜像';
   }
 
@@ -6755,6 +6785,9 @@ struct Index {
     this.viewPixelMap = undefined;
     this.clearViewSysPx(); // 第六十八轮：切图即刻作废并释放系统级产物，杜绝上一张错画
     this.clearViewSrPx();  // 第九十九轮：超分产物同理 —— 切图即刻作废，绝不留上一张
+    // 第一百三十七轮：人脸框同理 —— 换图立刻清空，新图绝不会顶着上一张的框。
+    this.faceToken++;
+    this.clearFaceBoxes();
     this.imgW = 0;
     this.imgH = 0;
     // 新张还没解码出来前，别把上一张的色彩 / HDR / EXIF 元数据挂在信息浮层上
@@ -6820,6 +6853,8 @@ struct Index {
     this.imgH = e.h;
     this.setViewMeta(e);
     this.clearBlur();      // FOCUS_BLUR 关掉后不再有过渡层，这里只是把状态归零
+    // 第一百三十七轮：预览内容更新（这张图真正上屏了）→ 同步刷新人脸标注。
+    this.scheduleFaceDetect(e.uri, e.px);
   }
 
   /** 把解码结果里的色彩 / HDR / EXIF 元数据同步给信息浮层与 HDR 显示模式。 */
@@ -7115,6 +7150,112 @@ struct Index {
    *   · `playing` / `slideBlending`：幻灯片在换图与交叉淡化，不要和淡化抢 NPU/内存（R97 的教训）；
    *   · 只读名单态：连原图都可能打不开，不做额外推理。
    */
+  // ------------------------------------------------------------------
+  /** 第一百三十七轮：朝向 / 镜像变化后重跑检测（检测输入是「显示朝向」的图，
+   *  旋转 90° 会改变比例基准，必须重新检测；镜像只翻坐标，一并重跑最省心）。
+   *  由 rotateBy / 镜像开关调用；无图时直接清空。 */
+  private refreshFaceForOrientation(): void {
+    const px: image.PixelMap | undefined = this.viewPixelMap;
+    if (px === undefined || this.cur < 0 || this.cur >= this.items.length) {
+      this.clearFaceBoxes();
+      return;
+    }
+    this.faceDoneKey = '';
+    this.faceToken++;
+    this.clearFaceBoxes();
+    this.scheduleFaceDetect(this.items[this.cur].uri, px);
+  }
+
+  // 第一百三十七轮：Core Vision Kit 人脸检测（正方形框标注）
+  // ------------------------------------------------------------------
+
+  /** 预览内容变了（切图 / 旋转 / 镜像）→ 重新检测。
+   *
+   *  调用点：showDecoded（预载命中上屏）/ loadView 完成 / 旋转 90°。
+   *  设计要点（沿用 SR 的克制）：
+   *   · 只在「确有上屏图 + 非文本预览 + 不在播放 / 淡化中 + 授权正常」时才跑；
+   *   · 相同 uri + 相同显示尺寸只跑一次（faceDoneKey），翻来翻去不重复推理；
+   *   · 检测在后台异步跑，**不阻塞**上屏；用 faceToken 防串号；
+   *   · 换图第一步就清空旧框 ⇒ 新图绝不会顶着上一张的人脸框。
+   */
+  private scheduleFaceDetect(uri: string, px: image.PixelMap): void {
+    if (this.textMode || this.playing || this.slideBlending) {
+      return;
+    }
+    if (!bulkIoAllowed(this.restoreMode)) {
+      return;
+    }
+    const myToken: number = ++this.faceToken;
+    let info: image.ImageInfo | undefined = undefined;
+    try {
+      info = px.getImageInfoSync();
+    } catch (e) {
+      return;
+    }
+    if (info === undefined || info.size === undefined) {
+      return;
+    }
+    const srcW: number = Number(info.size.width) || 0;
+    const srcH: number = Number(info.size.height) || 0;
+    if (!(srcW > 0) || !(srcH > 0)) {
+      return;
+    }
+    const key: string = uri + '|' + srcW + 'x' + srcH;
+    if (this.faceDoneKey === key) {
+      return;                                  // 同图原地：框已经在屏上，不必再跑
+    }
+    this.faceDoneKey = key;
+    faceDetectService.detect(px).then((res: FaceDetectResult) => {
+      if (myToken !== this.faceToken) {
+        return;                                // 已经切走了：这次结果作废
+      }
+      this.applyFaceDetect(uri, res);
+    }).catch(() => {
+      if (myToken === this.faceToken) {
+        this.clearFaceBoxes();
+      }
+    });
+  }
+
+  /** 检测结果 → 屏上框。换算比例 = 该页框 vp / 检测输入图像素（显示朝向）。 */
+  private applyFaceDetect(uri: string, res: FaceDetectResult): void {
+    if (!res.ok) {
+      this.clearFaceBoxes();                   // 不可用 / 超时：不画框，界面不受影响
+      return;
+    }
+    const box: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
+    const rects: Array<RawFaceRect> = [];
+    for (let i = 0; i < res.rects.length; i++) {
+      const r = res.rects[i];
+      rects.push({ left: r.left, top: r.top, width: r.width, height: r.height });
+    }
+    this.faceDispW = res.width;
+    this.faceDispH = res.height;
+    this.faceBoxUri = uri;
+    this.faceBoxes = faceBoxesOf(rects, res.probs, res.width, res.height, box.w, box.h);
+  }
+
+  /** 清空标注（无人脸 / 检测失败 / 切图 / 退出全屏重建）。 */
+  private clearFaceBoxes(): void {
+    if (this.faceBoxes.length > 0) {
+      this.faceBoxes = [];
+    }
+    this.faceBoxUri = '';
+    this.faceDispW = 0;
+    this.faceDispH = 0;
+  }
+
+  /** 这一页此刻该画的框：只有 uri 对得上、且当前不是文本预览才给。 */
+  private faceBoxesFor(uri: string): Array<FaceBox> {
+    if (this.textMode || this.faceBoxes.length === 0) {
+      return [];
+    }
+    if (this.faceBoxUri !== uri) {
+      return [];
+    }
+    return this.faceBoxes;
+  }
+
   private maybeSuperResolve(uri: string, px: image.PixelMap, token: number): void {
     if (this.textMode || this.playing || this.slideBlending) {
       return;
@@ -10423,6 +10564,33 @@ struct Index {
     return Alignment.Center;
   }
 
+  /** 第一百三十七轮：人脸正方形框标注层。
+   *
+   *  坐标：与图片层**同一原点**（页框左上角）与**同一套 scale**（zoom × 镜像），
+   *  所以框跟着图一起缩放 / 镜像，永远不会与像素错位；页框溢出部分由容器 clip。
+   *  绘制：空心正方形 + 浅色描边（压亮图也看得见），Transparent ⇒ 不截任何事件。
+   *  没人脸时整层不渲染（条件渲染，不占位、不进无障碍树）。 */
+  @Builder
+  faceBoxLayer(uri: string) {
+    if (this.faceBoxesFor(uri).length > 0) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        ForEach(this.faceBoxesFor(uri), (b: FaceBox) => {
+          Row()
+            .width(b.side)
+            .height(b.side)
+            .border({ width: FACE_BOX_BORDER_W, color: FACE_BOX_COLOR,
+              style: BorderStyle.Solid })
+            .borderRadius(FACE_BOX_RADIUS)
+            .position({ x: b.x, y: b.y })
+        }, (b: FaceBox) => b.key)
+      }
+      .width(this.pageWFitLeft(this.spreadShown()))
+      .height(this.pageH(this.spreadShown()))
+      .scale({ x: this.zoom * (this.flipH ? -1 : 1), y: this.zoom * (this.flipV ? -1 : 1) })
+      .hitTestBehavior(HitTestMode.Transparent)
+    }
+  }
+
   /** 主视图：优先画「我们自己解码的 PixelMap」（清晰，且一定是当前这张）；
    *  只有自解码失败（如某些 uri 打不开）时才回退到 Image(uri) 交给系统解码兜底。
    *
@@ -10528,6 +10696,10 @@ struct Index {
       // 标记不透明度恒为 1，不参与幻灯片淡化：它标的是「这一张是超分图」这个事实，
       // 若是跟着淡出层一起淡，反而会在过场里闪一下。
       this.srBadgeLayer(uri);
+
+      // 第一百三十七轮：人脸正方形框（与图片同原点、同一 scale ⇒ 跟着缩放 / 镜像走）。
+      // 放在超分标记之后、放大镜之前：框要压在画面上，但不该盖住用户正在用的放大镜。
+      this.faceBoxLayer(uri);
 
       // 第十四轮：放大镜浮层排在最后一层（z 序最高），按左页 pane 独立判定。
       this.loupeLayer(LOUPE_PANE_LEFT, uri, half);

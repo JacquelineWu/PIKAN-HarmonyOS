@@ -1,0 +1,161 @@
+/**
+ * common/FaceBox.ts —— 人脸检测框的几何真值源（第一百三十七轮 R137）
+ *
+ *  用户口径（逐条对应）：
+ *    ① 对检测到的**每一张人脸**取边界框 → 转换到预览图显示坐标系 → 用**正方形**框圈出；
+ *    ② 多人脸同时标注（一个不漏、互不合并）；
+ *    ③ 检测框长宽不一致时，以**人脸中心**为不动点扩展成长边正方形（保持居中）；
+ *    ④ 预览内容更新（切图 / 旋转 / 镜像 / 缩放 / 窗口尺寸）时同步刷新；
+ *    ⑤ 无人脸 → 不画任何边框。
+ *
+ *  坐标系约定（与 Index 的 Transform 分层一致）：
+ *    · 检测坐标：**显示朝向**的像素尺寸（宽 dispW、高 dispH，已按 EXIF 与旋转折算）；
+ *    · 框坐标：相对该页**框左上角**的 vp（与图片层同一原点；页框可能大于容器，由容器居中裁切）；
+ *    · 缩放 / 镜像**不在这里做** —— 交给图片层的 `.scale()` 让框跟着图一起变，
+ *      这样框与像素天然对齐，不会因为两个公式不一致而偏一两个像素。
+ *
+ *  严格零 SDK / 零 IO / 零异步 / 零 throw / 零定时器，可 Node 直接回归。
+ */
+
+/** 一个已换算好的人脸框（vp，相对页框左上角）。正方形：side 就是边长。 */
+export interface FaceBox {
+  /** 稳定 key（ForEach 用）。 */
+  key: string;
+  /** 左上角 x */
+  x: number;
+  /** 左上角 y */
+  y: number;
+  /** 边长（正方形） */
+  side: number;
+}
+
+/** 检测层的原始矩形（像素，来自 Core Vision Kit 的 `Face.rect`）。 */
+export interface RawFaceRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** 合法数值（非 NaN、有限、≥ 0）；脏值一律 0。 */
+function safeNum(v: number): number {
+  if (v === v && v !== undefined && v !== null && Number.isFinite(v)) {
+    return v > 0 ? v : 0;
+  }
+  return 0;
+}
+
+/** 置信度阈值：低于它不画（漏检比误检好）。 */
+export const FACE_MIN_PROBABILITY: number = 0.5;
+
+/** 最小可见边长（vp）：小于它不画，避免缩到极小时出现一个噪点框。 */
+export const FACE_MIN_SIDE_VP: number = 6;
+
+/**
+ * 单个检测框 → 正方形框（**像素坐标**，以检测框中心为不动点）。
+ *
+ *  · side = max(width, height) ⇒ 长宽不一致时向两侧对称扩展，人脸仍在正中；
+ *  · 扩展后可能超出图像边界 —— 这里**不夹界**：夹界会把框推偏，违反「保持人脸居中」；
+ *    越界部分由页框 / 容器 clip 自然裁掉，视觉上仍是居中的正方形。
+ */
+export function squareFaceOf(rect: RawFaceRect): RawFaceRect {
+  const w: number = safeNum(rect.width);
+  const h: number = safeNum(rect.height);
+  const left: number = safeNum(rect.left);
+  const top: number = safeNum(rect.top);
+  const side: number = w > h ? w : h;
+  const cx: number = left + w / 2;
+  const cy: number = top + h / 2;
+  return { left: cx - side / 2, top: cy - side / 2, width: side, height: side };
+}
+
+/** 检测层像素坐标 → 页框内 vp。scale = 页框边长 / 检测图像素边长。 */
+export function faceBoxVpOf(sq: RawFaceRect, scale: number): { x: number, y: number, side: number } {
+  const k: number = (scale > 0 && Number.isFinite(scale)) ? scale : 0;
+  return {
+    x: safeNum(sq.left) * k,
+    y: safeNum(sq.top) * k,
+    side: safeNum(sq.width) * k
+  };
+}
+
+/**
+ * 一批检测结果 → 可直接绘制的正方形框数组。
+ *
+ * @param rects     检测层矩形（像素，显示朝向）
+ * @param probs     与 rects 一一对应的置信度（下标越界时按「通过」处理）
+ * @param dispW/H   检测层像素尺寸（显示朝向）
+ * @param frameW/H  该页框的 vp 尺寸
+ * @returns 正方形框数组；**空数组 = 无人脸 ⇒ 调用方不画任何边框**。
+ *
+ * 过滤（只在「明显不该画」时剔除）：
+ *   ① 宽 / 高非正 ⇒ 丢弃（坏数据不进 UI）；
+ *   ② 置信度 < FACE_MIN_PROBABILITY ⇒ 丢弃；
+ *   ③ 换算后边长 < FACE_MIN_SIDE_VP ⇒ 丢弃（缩到极小时的噪点框）。
+ */
+export function faceBoxesOf(rects: Array<RawFaceRect>, probs: Array<number>,
+  dispW: number, dispH: number, frameW: number, frameH: number): Array<FaceBox> {
+  const out: Array<FaceBox> = [];
+  const dw: number = safeNum(dispW);
+  const dh: number = safeNum(dispH);
+  const fw: number = safeNum(frameW);
+  const fh: number = safeNum(frameH);
+  if (!(dw > 0) || !(dh > 0) || !(fw > 0) || !(fh > 0) || rects === undefined || rects === null) {
+    return out;
+  }
+  // 页框与检测图严格等比（同一个 s），两轴比例应一致；取平均更稳，脏值退回宽向。
+  const sx: number = fw / dw;
+  const sy: number = fh / dh;
+  const scale: number = (sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy))
+    ? (sx + sy) / 2 : (sx > 0 ? sx : sy);
+  if (!(scale > 0)) {
+    return out;
+  }
+  for (let i = 0; i < rects.length; i++) {
+    const r: RawFaceRect = rects[i];
+    if (r === undefined || r === null) {
+      continue;
+    }
+    const w: number = safeNum(r.width);
+    const h: number = safeNum(r.height);
+    if (!(w > 0) || !(h > 0)) {
+      continue;
+    }
+    const p: number = (probs !== undefined && probs !== null && i < probs.length)
+      ? probs[i] : 1;
+    if (p === p && p < FACE_MIN_PROBABILITY) {
+      continue;
+    }
+    const vp = faceBoxVpOf(squareFaceOf(r), scale);
+    if (!(vp.side >= FACE_MIN_SIDE_VP)) {
+      continue;
+    }
+    out.push({ key: 'face_' + i, x: vp.x, y: vp.y, side: vp.side });
+  }
+  return out;
+}
+
+/** 预览内容是否变了（决定要不要重新检测 / 重新换算）。
+ *  只有「换了图 / 换了朝向 / 换了页框尺寸」才需要动；纯缩放走图片层 scale，不必重算。 */
+export function faceRescanOf(oldUri: string, newUri: string,
+  oldDispW: number, oldDispH: number, newDispW: number, newDispH: number): boolean {
+  if (oldUri !== newUri) {
+    return true;
+  }
+  const ow: number = safeNum(oldDispW);
+  const oh: number = safeNum(oldDispH);
+  const nw: number = safeNum(newDispW);
+  const nh: number = safeNum(newDispH);
+  return ow !== nw || oh !== nh;
+}
+
+/** 状态栏 / 诊断用的一句话（0 张时明确说「无人脸」，避免用户以为功能没跑）。 */
+export function faceStatusOf(count: number, ok: boolean): string {
+  if (!ok) {
+    return '人脸检测：不可用（已跳过）';
+  }
+  if (!(count > 0)) {
+    return '人脸检测：未检测到人脸';
+  }
+  return '人脸检测：检测到 ' + count + ' 张人脸';
+}
