@@ -125,6 +125,21 @@ export function paneBoxOf(fit: number, tw: number, th: number, ar: number): Pane
     clip: PF_CLIP_ON, s: s };
 }
 
+/** 两页是否都属于「直身构图」（竖图 / 方图）：宽 ≤ 高即视为直身。
+ *
+ *  用户口径（R133）：并排两侧都是直身构图时，预览框**不得留空** —— 要把两张各自
+ *  等比放大到「高铺满容器」，左右可等量裁切；不再是「统一高度 + 左右留白」。
+ *  任一侧是横图时保持 R130/R131 的原有行为（零回归）。
+ *  ≤0（尺寸未知）不算直身：宁可保持原有行为，也不要因为「还没探到尺寸」就突然裁切。 */
+export function portraitPairOf(arL: number, arR: number): boolean {
+  const aL: number = safeAr(arL);
+  const aR: number = safeAr(arR);
+  if (!(aL > 0) || !(aR > 0)) {
+    return false;
+  }
+  return aL <= 1 && aR <= 1;
+}
+
 /** 并排两页渲染框 —— 与单页同一套公式，只是「容器」由两页共同瓜分：
  *
  *    · 按比例   ：h = min(容器高, 容器宽 / (arL + arR))，两页各自 w = h × ar（整组完整）
@@ -132,6 +147,12 @@ export function paneBoxOf(fit: number, tw: number, th: number, ar: number): Pane
  *    · 适配高度 ：h = 容器高              ⇒ 两页各按自身比例放大，合计宽可溢出
  *
  *  两页共用同一个 h（同一个 s）⇒ 永远等高、各自等比，不会一高一矮、不会被拉伸。
+ *
+ *  第一百三十三轮追加：**两侧都是直身构图（ar ≤ 1）时，按比例模式改走高 = 容器高**。
+ *  原因：并排两页共用一个高度，直身图等比后宽度只有 h×ar，两侧各自留白、且整组在
+ *  高度方向也被压小 —— 用户要的是「预览框不得留空」。现在直身对开时两页都按容器高
+ *  等比放大，溢出部分由居中裁切（左右各一半，仍等量、仍不变形）。
+ *  任一侧是横图（ar > 1）或尺寸未知 ⇒ 完全沿用原有公式，行为零变化。
  *  @param arL 左页显示宽高比；@param arR 右页显示宽高比（≤0 = 未知，按另一页估）
  */
 export function spreadBoxOf(fit: number, tw: number, th: number,
@@ -146,10 +167,12 @@ export function spreadBoxOf(fit: number, tw: number, th: number,
     return { wL: 1, wR: 1, h: 1, totalW: 2, align: PF_ALIGN_CENTER, clip: PF_CLIP_ON, s: 0 };
   }
   let s: number = 0;
+  // 第一百三十三轮：两侧都是直身构图 ⇒ 按比例模式也走「高铺满」（不留空、左右等量裁切）。
+  const portraitPair: boolean = portraitPairOf(aL, aR);
   if (f === PM_FIT_WIDTH) {
     s = boxW / (aL + aR);          // 合计宽 = 容器宽
-  } else if (f === PM_FIT_HEIGHT) {
-    s = boxH;                      // 高 = 容器高
+  } else if (f === PM_FIT_HEIGHT || portraitPair) {
+    s = boxH;                      // 高 = 容器高（直身对开：填满、避免上下留空）
   } else {
     s = Math.min(boxH, boxW / (aL + aR));
   }
