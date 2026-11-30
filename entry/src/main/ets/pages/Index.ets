@@ -133,7 +133,8 @@ import { SF_NAME, SF_DATE, SF_SIZE, SortState, sortFieldOf, sortAscFor,
 // 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
 import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnSelAfterRemoveOf,
   tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
-  tnActionStatusOf, tnDeleteAskOf } from '../common/TreeNav';
+  tnActionStatusOf, tnDeleteAskOf,
+  TN_PREVIEW_IMAGE, TN_PREVIEW_TEXT, tnAutoPreviewOf } from '../common/TreeNav';
 import { decodeEdgeOf, reuseEdgeOf, shouldReuseDecoded,
   decodeKeyOf } from '../common/DecodeCache';
 import { rawPrefetchWanted } from '../common/RawCache';
@@ -291,7 +292,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R121';
+const ESC_BUILD_TAG: string = 'R122';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -5585,6 +5586,59 @@ struct Index {
     }
   }
 
+  /** 第一百二十二轮：**双击 / 回车**的收口 —— 在「打开」之上，对图片追加「全屏显示」。
+   *  · 目录 → 进入；文本 → 文本预览；不支持预览 → 提示（全部沿用 openRowAt，不复制实现）；
+   *  · 图片 → 先 select（确保预览的就是这一张），再 setFull(true) 进全屏；
+   *    已经是全屏时 setFull 自身幂等（on === fullscreen 直接返回），不会反复切。
+   *  · 右键菜单的「打开」仍走 openRowAt（看一眼即可，不抢全屏），两条语义互不干扰。 */
+  private openRowFullAt(rowIdx: number): void {
+    if (rowIdx < 0 || rowIdx >= this.rows.length) {
+      this.openRowAt(rowIdx);
+      return;
+    }
+    const r: ImageItem = this.rows[rowIdx];
+    const kind: number = r.kind ?? ROW_IMAGE;
+    const idx: number = r.itemIndex ?? -1;
+    if (kind !== ROW_IMAGE || idx < 0 || idx >= this.items.length) {
+      // 非图片 / 清单态里没有翻页序号的图片：交给 openRowAt 的既有分支（含兜底重列）。
+      this.openRowAt(rowIdx);
+      return;
+    }
+    this.markUserActive();
+    this.selRow = rowIdx;
+    this.select(idx);
+    this.setFull(true);
+  }
+
+  /** 第一百二十二轮：↑ / ↓ 移动高亮后的**即时预览**。
+   *  规则由纯函数 tnAutoPreviewOf 决定，普通窗口与全屏走同一条：
+   *   · 文本行 → openTextFile（立刻显示内容，不必等双击 / 回车）；
+   *   · 图片行且在翻页序列内 → select（与点选 / 翻页同一加载链）；
+   *   · 目录 / 上级 / 不支持预览 → 只高亮 + 原有提示，不产生任何 IO。
+   *  已经预览着同一张时跳过 select，避免每次按键都重解一遍。 */
+  private previewHighlightedRow(): void {
+    const i: number = this.selRow;
+    if (i < 0 || i >= this.rows.length) {
+      return;
+    }
+    const r: ImageItem = this.rows[i];
+    const kind: number = r.kind ?? ROW_IMAGE;
+    const idx: number = r.itemIndex ?? -1;
+    const act: string = tnAutoPreviewOf(kind, idx >= 0 && idx < this.items.length);
+    if (act === TN_PREVIEW_TEXT) {
+      this.status = '预览：' + r.name + ' · ' + ESC_BUILD_TAG;
+      this.openTextFile(r.uri, r.name);
+      return;
+    }
+    if (act === TN_PREVIEW_IMAGE) {
+      if (this.textMode || this.cur !== idx) {
+        this.select(idx);
+      }
+      return;
+    }
+    this.status = tnSelectStatusOf(r.name) + ' · ' + ESC_BUILD_TAG;
+  }
+
   private select(idx: number): void {
     this.endSlideFade(true);   // 第九十六轮：用户点选新图 → 正在跑的淡化立即作废
     // 第三十七轮：点图片行即退出文本预览，图片态与文本态严格互斥。
@@ -9592,8 +9646,9 @@ struct Index {
       return;
     }
     // 第一百二十轮：目录树键盘交互 —— 与鼠标同一套语义（选中 ≠ 打开）。
-    //  · ↑ / ↓：只移动高亮，绝不打开；
-    //  · 回车：打开当前高亮项；
+    //  · ↑ / ↓：移动高亮；第一百二十二轮起，移到**可预览的档案**时立刻自动预览
+    //    （图片 → select、文本 → 文本预览），不再需要双击 / 回车；
+    //  · 回车：打开当前高亮项 —— 图片会**进入全屏显示**（openRowFullAt）；
     //  · Delete（专用删除键）：删除（带二次确认）；
     //  · Ctrl+C / Ctrl+X：复制 / 剪切，与右键菜单走同一收口 applyTreeAction。
     // 第一百二十一轮纠偏：R120 误把 **Backspace（KEYCODE_DEL）** 也算进「删除」，
@@ -9603,9 +9658,8 @@ struct Index {
     if (code === KeyCode.KEYCODE_DPAD_UP || code === KeyCode.KEYCODE_DPAD_DOWN) {
       this.selRow = tnMoveOf(this.selRow, code === KeyCode.KEYCODE_DPAD_UP ? -1 : 1,
         this.rows.length);
-      if (this.selRow >= 0 && this.selRow < this.rows.length) {
-        this.status = tnSelectStatusOf(this.rows[this.selRow].name) + ' · ' + ESC_BUILD_TAG;
-      }
+      // 第一百二十二轮：移到可预览的档案就立即预览（不可预览的只更新提示）。
+      this.previewHighlightedRow();
       return;
     }
     if (code === KeyCode.KEYCODE_ENTER || code === KeyCode.KEYCODE_NUMPAD_ENTER) {
@@ -9705,6 +9759,11 @@ struct Index {
       case KeyCode.KEYCODE_BACK:
         // 退格 / 系统返回键 = 往上层目录（Win64 77f7b6b）；不在目录浏览态时给一句提示。
         // 第一百二十一轮：这是 Backspace 的**唯一**归宿 —— 删除只走 KEYCODE_FORWARD_DEL。
+        // 第一百二十二轮：**全屏下不响应** —— 全屏时左栏整块隐藏，「上一级」没有可见去处，
+        // 按下去只会改到看不见的状态。这里直接 break（不调 browseUp、不写状态栏、不记位置）。
+        if (this.fullscreen) {
+          break;
+        }
         this.browseUp();
         break;
       case KeyCode.KEYCODE_F11:
@@ -10428,10 +10487,10 @@ struct Index {
               this.onRowTap(i);
             },
             onDblTap: (i: number): void => {
-              // 第一百二十轮：双击 = **打开**（目录进入 / 文件预览），与回车同一条路径。
-              // 全屏仍由 F / F11 / 双击画布提供，不再占用列表双击。
+              // 第一百二十二轮：双击与回车同一条路径 —— 目录进入、文本预览、
+              // **图片进入全屏显示**（openRowFullAt 内部收口）；右键菜单「打开」仍只预览。
               this.undoLastClickZoom();
-              this.openRowAt(i);
+              this.openRowFullAt(i);
             },
             onAction: (act: string): void => {
               this.doAction(act);
@@ -12446,12 +12505,13 @@ struct Index {
   }
 
   /** 回车 = 打开当前高亮项（与双击同一条路径）。 */
+  /** 回车 = 打开当前高亮项（与双击同一条路径：图片进全屏，目录进入，文本预览）。 */
   private openSelectedRow(): void {
     if (this.selRow < 0 || this.selRow >= this.rows.length) {
       this.status = tnOpenHintOf(false, 0) + ' · ' + ESC_BUILD_TAG;
       return;
     }
-    this.openRowAt(this.selRow);
+    this.openRowFullAt(this.selRow);
   }
 
   private onFileContextAction(act: string, rowIdx: number): void {

@@ -159,3 +159,29 @@ export function tnDeleteAskOf(name: string): string {
   const n: string = name.length > 0 ? name : '--';
   return '确定删除「' + n + '」？此操作不可撤销。';
 }
+
+// ------------------------------------------------------------------
+// 第一百二十二轮：↑ / ↓ 移动高亮时的「即时预览」判据
+// ------------------------------------------------------------------
+
+/** 无需预览（目录 / 上级 / 不支持预览 / 清单态里没有翻页序号的图片）。 */
+export const TN_PREVIEW_NONE: string = '';
+/** 预览图片：走 select(idx) —— 与点选、翻页同一套加载链。 */
+export const TN_PREVIEW_IMAGE: string = 'image';
+/** 预览文本 / 源码：走 openTextFile（独立预览链，绝不进图片翻页序列）。 */
+export const TN_PREVIEW_TEXT: string = 'text';
+
+/** 高亮移到某行时该不该**立刻自动预览**，以及走哪条预览链：
+ *  · 文本行 → 'text'（有内容就立即显示，不必等双击 / 回车）；
+ *  · 图片行**且在翻页序列内**（itemIndex 合法）→ 'image'；
+ *  · 目录 / 上级目录 / 不支持预览 / 恢复态纯清单里 itemIndex=-1 的图片 → ''。
+ *  纯判据：不看 UI、不看模式，普通窗口与全屏走同一条结论。 */
+export function tnAutoPreviewOf(kind: number, hasItem: boolean): string {
+  if (kind === TN_KIND_TEXT) {
+    return TN_PREVIEW_TEXT;
+  }
+  if (kind === TN_KIND_IMAGE && hasItem === true) {
+    return TN_PREVIEW_IMAGE;
+  }
+  return TN_PREVIEW_NONE;
+}
