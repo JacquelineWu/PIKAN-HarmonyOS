@@ -307,7 +307,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R139';
+const ESC_BUILD_TAG: string = 'R140';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -10648,9 +10648,15 @@ struct Index {
    *  没人脸时整层不渲染（条件渲染，不占位、不进无障碍树）。 */
   @Builder
   faceBoxLayer(uri: string) {
-    // 第一百三十九轮：框每帧都按**当前页框**现算（faceBoxesFor → boxesOfScan），
-    // 只依赖 @State（画布尺寸 / 适配方式 / 缩放 / 旋转），因此窗口一动就自动跟上；
-    // 不再有「旧基准重排」这类需要找触发点的逻辑，也就没有随之而来的闪一下。
+    // 框每帧按**当前页框**现算（faceBoxesFor → boxesOfScan），只依赖 @State
+    // （画布尺寸 / 适配方式 / 缩放 / 旋转），窗口一动下一次 build 自动跟上。
+    //
+    // ⚠️ 第一百四十轮：这一层**不能加 .scale()**。
+    //    外层 `Stack({ alignContent: TopStart })` 的尺寸就是未缩放的页框，而图片层自己
+    //    已经带了 scale。此处再给整层加一次 scale，等于把框再放大 zoom 倍并绕容器中心
+    //    偏移 —— zoom=1 时还算能看见，一旦 zoom ≠ 1 就整体飘出页框、被容器 clip 掉，
+    //    表现就是「检测到人脸但框完全不显示」。框坐标本来就是 vp（未缩放），
+    //    缩放只需与图片共用同一套变换，而图片的 scale 已经作用在它自己身上。
     if (this.faceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         ForEach(this.faceBoxesFor(uri), (b: FaceBox) => {
@@ -10661,13 +10667,20 @@ struct Index {
               style: BorderStyle.Solid })
             .borderRadius(FACE_BOX_RADIUS)
             .position({ x: b.x, y: b.y })
+            .scale({ x: this.zoomFacing(), y: this.zoomFacing() })
         }, (b: FaceBox) => b.key)
       }
       .width(this.pageWFitLeft(this.spreadShown()))
       .height(this.pageH(this.spreadShown()))
-      .scale({ x: this.zoom * (this.flipH ? -1 : 1), y: this.zoom * (this.flipV ? -1 : 1) })
       .hitTestBehavior(HitTestMode.Transparent)
     }
+  }
+
+  /** 框与图片共用同一套缩放（只取 zoom，不含镜像 —— 镜像会把内容翻出页框）。
+   *  每个框各自以**自身中心**缩放，因此位置仍由 position 决定，不会绕容器中心漂移。 */
+  private zoomFacing(): number {
+    const z: number = this.zoom;
+    return (z > 0 && Number.isFinite(z)) ? z : 1;
   }
 
   /** 主视图：优先画「我们自己解码的 PixelMap」（清晰，且一定是当前这张）；
