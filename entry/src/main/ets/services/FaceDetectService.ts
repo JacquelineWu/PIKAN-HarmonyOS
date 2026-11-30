@@ -34,10 +34,15 @@ const TAG: string = 'PikanFace';
 
 /** 初始化失败后的冷却时间：这段时间内不再尝试（服务可能临时不可用）。 */
 const FACE_INIT_COOLDOWN_MS: number = 60000;
-/** 送检图片长边上限（官方建议 ≤ 2048；这里取 1024，够识别、又快）。 */
-export const FACE_INPUT_MAX_EDGE: number = 1024;
+/** 送检图片长边**起始**尺寸：官方约束要求输入成像质量 720p 以上
+ *  （224 < 高 < 15210，100 < 宽 < 10000），太小的人脸直接被判无效 ⇒ 返回 0 张。
+ *  实测 768×1024 这种「刚好等于 1024」的输入会漏检，因此从 1280 起步。 */
+export const FACE_INPUT_EDGE: number = 1280;
+/** 送检长边阶梯：起点检不到就**放大再试**（不是缩小）—— 漏检的主因是脸太小。 */
+export const FACE_INPUT_EDGES: Array<number> = [1280, 1920, 2560];
+
 /** 单次检测超时：超过就放弃（宁可这次不画框，也不让界面等待）。 */
-const FACE_DETECT_TIMEOUT_MS: number = 4000;
+const FACE_DETECT_TIMEOUT_MS: number = 6000;
 
 /** 一张图的人脸检测结果。 */
 export interface FaceDetectResult {
@@ -50,6 +55,11 @@ export interface FaceDetectResult {
   rects: Array<faceDetector.FaceRectangle>;
   /** 与 rects 一一对应的置信度。 */
   probs: Array<number>;
+  /** 本次检测的真实输入规格（送检图尺寸 / 源格式 / 是否走了格式转换），用于实机排查。 */
+  inputW: number;
+  inputH: number;
+  srcFormat: number;
+  converted: boolean;
 }
 
 export class FaceDetectService {
@@ -105,10 +115,21 @@ export class FaceDetectService {
 
   /**
    * 对一张已解码的 PixelMap 跑人脸检测。
-   * @param src 预览当前显示的那张图（内部会复制成 RGBA_8888 小图，**不修改也不释放 src**）
+   *
+   *  **阶梯重试**：按 `FACE_INPUT_EDGES`（1280 → 1920 → 2560）依次送检，第一个检出结果的
+   *  立即返回。原因：官方约束要求输入成像质量 720p 以上、且人脸占画面要够大；实测把小图
+   *  缩到 1024 会直接返回 0 张（诊断行 `r=0`），放大后再送检才检得出。
+   *  · 只放大不缩小；原图本来就比某档小就按原尺寸送（不插值放大）；
+   *  · 任何一档出错只换下一档，全部失败才返回 ok=false；
+   *  · 每档用完立刻 release 自己建的那张图（源 PixelMap 归缓存所有，绝不 release）。
+   *
+   * @param src 预览当前显示的那张图
    */
   async detect(src: image.PixelMap): Promise<FaceDetectResult> {
-    const empty: FaceDetectResult = { ok: false, width: 0, height: 0, rects: [], probs: [] };
+    const empty: FaceDetectResult = {
+      ok: false, width: 0, height: 0, rects: [], probs: [], inputW: 0, inputH: 0,
+      srcFormat: -1, converted: false
+    };
     const ready: boolean = await this.ensureReady();
     if (!ready) {
       return empty;
@@ -117,18 +138,40 @@ export class FaceDetectService {
     if (info === undefined) {
       return empty;
     }
-    const small: image.PixelMap | undefined = await this.toRgbaSmall(src, info);
+    const srcLong: number = Math.max(info.size.width, info.size.height);
+    let last: FaceDetectResult = empty;
+    for (let i: number = 0; i < FACE_INPUT_EDGES.length; i++) {
+      const edge: number = FACE_INPUT_EDGES[i];
+      // 已经比这一档还小：说明原图本身就小，后续更大的档不会带来更多信息 ⇒ 只试一次。
+      if (i > 0 && srcLong <= FACE_INPUT_EDGES[i - 1]) {
+        break;
+      }
+      const r: FaceDetectResult = await this.detectAtEdge(src, info, edge);
+      last = r;
+      if (r.ok && r.rects.length > 0) {
+        return r;
+      }
+    }
+    return last;
+  }
+
+  /** 单档检测：把 src 转成「RGBA_8888 + 长边 = edge」后送检。 */
+  private async detectAtEdge(src: image.PixelMap, info: image.ImageInfo,
+    edge: number): Promise<FaceDetectResult> {
+    const out: FaceDetectResult = {
+      ok: false, width: 0, height: 0, rects: [], probs: [],
+      inputW: 0, inputH: 0, srcFormat: Number(info.pixelFormat), converted: false
+    };
+    const small: image.PixelMap | undefined = await this.toRgbaSmall(src, info, edge);
     if (small === undefined) {
-      return empty;
+      return out;
     }
     const sInfo: image.ImageInfo | undefined = await this.infoOf(small);
-    const out: FaceDetectResult = {
-      ok: false,
-      width: sInfo !== undefined ? sInfo.size.width : info.size.width,
-      height: sInfo !== undefined ? sInfo.size.height : info.size.height,
-      rects: [],
-      probs: []
-    };
+    out.width = sInfo !== undefined ? sInfo.size.width : info.size.width;
+    out.height = sInfo !== undefined ? sInfo.size.height : info.size.height;
+    out.inputW = out.width;
+    out.inputH = out.height;
+    out.converted = out.width !== info.size.width || out.height !== info.size.height;
     try {
       const visionInfo: faceDetector.VisionInfo = { pixelMap: small };
       const faces: Array<faceDetector.Face> =
@@ -142,14 +185,14 @@ export class FaceDetectService {
         out.probs.push(f.probability);
       }
       out.ok = true;
-      hilog.info(DOMAIN, TAG, 'face detect: %{public}d faces in %{public}dx%{public}d',
-        out.rects.length, out.width, out.height);
+      hilog.info(DOMAIN, TAG, 'face detect: %{public}d faces in %{public}dx%{public}d (fmt=%{public}d)',
+        out.rects.length, out.width, out.height, out.srcFormat);
     } catch (e) {
       const err: BusinessError = e as BusinessError;
-      hilog.warn(DOMAIN, TAG, 'face detect failed: %{public}s', JSON.stringify(err));
+      hilog.warn(DOMAIN, TAG, 'face detect failed @%{public}d: %{public}s',
+        edge, JSON.stringify(err));
       out.ok = false;
     } finally {
-      // 小图是我们自己创建的，必须释放；src 归缓存所有，绝不能在这里 release。
       try {
         await small.release();
       } catch (e) {
@@ -167,7 +210,7 @@ export class FaceDetectService {
     }
   }
 
-  /** 把任意 PixelMap 转成「RGBA_8888 + 长边 ≤ FACE_INPUT_MAX_EDGE」的小图。
+  /** 把任意 PixelMap 转成「RGBA_8888 + 长边 = targetEdge」的送检图。
    *
    *  `detect()` 只接受 RGBA_8888，而预览用的 PixelMap 可能是 NV12 / BGRA 等（系统解码
    *  常见）。这里两步完成「格式统一 + 降采样 + 尺寸精确控制」：
@@ -178,15 +221,17 @@ export class FaceDetectService {
    *     （只给 sourceSize 会让输出取源尺寸；只给 size 又会在部分版本上按源尺寸输出 ——
    *     两者都给才稳。输出尺寸不准会直接导致 rect 换算比例算错、框画歪。）
    *  失败返回 undefined（调用方跳过本次检测，画面不受影响）。 */
-  private async toRgbaSmall(src: image.PixelMap,
-    info: image.ImageInfo): Promise<image.PixelMap | undefined> {
+  private async toRgbaSmall(src: image.PixelMap, info: image.ImageInfo,
+    targetEdge: number): Promise<image.PixelMap | undefined> {
     const w: number = info.size.width;
     const h: number = info.size.height;
     if (!(w > 0) || !(h > 0)) {
       return undefined;
     }
     const long: number = w > h ? w : h;
-    const k: number = long > FACE_INPUT_MAX_EDGE ? (FACE_INPUT_MAX_EDGE / long) : 1;
+    // 目标长边：原图比目标小就**保持原尺寸**（不插值放大，插值只会让像素更糊）。
+    const want: number = (targetEdge > 0 && Number.isFinite(targetEdge)) ? targetEdge : long;
+    const k: number = long > want ? (want / long) : 1;
     const tw: number = Math.max(1, Math.round(w * k));
     const th: number = Math.max(1, Math.round(h * k));
     let buf: ArrayBuffer | undefined = undefined;
