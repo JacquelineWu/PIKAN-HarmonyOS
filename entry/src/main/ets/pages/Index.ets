@@ -281,11 +281,16 @@ import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
   pmExifBadgeVisibleOf, pmPhotoReadyOf, pmExifPanelTitleOf, pmExifEmptyOf,
   pmRightHitOf, pmMenuHeightOf, pmMenuPosOf, pmMenuVisibleOf,
   pmMenuTitleOf, pmStatusOf,
-  PM_ACT_NAME, PM_ACT_FIT, PM_FIT_CONTAIN, PM_FIT_HEIGHT, PM_FIT_WIDTH, PM_FIT_COUNT,
-  pmFitOf, pmFitImageFitNameOf, pmFitRowLabelOf, pmFitLabelOf, pmRowIsPickerOf,
-  // 第一百二十九轮：选择器选项行（展开后追加在「预览适配方式」下面）。
-  PmFitOption, PM_FIT_INDENT
+  PM_ACT_NAME, PM_ACT_FIT, PM_FIT_CONTAIN, PM_FIT_HEIGHT, PM_FIT_WIDTH,
+  pmFitOf, pmFitImageFitNameOf, pmFitLabelOf,
+  pmRowIsPickerOf
 } from '../common/PictureMenu';
+// 第一百三十轮：适配方式的几何真值源（单页 / 并排同一套判据 + 下拉菜单数据）。
+import {
+  PaneBox, SpreadBox, paneBoxOf, spreadBoxOf,
+  FitDdOption, FitDdPos, fitDdOptionsOf, fitDdLabelOf, fitStatusOf, fitContainerHintOf, fitDdPosOf,
+  FIT_DD_ROW_H, FIT_DD_W, FIT_DD_CHEVRON_GAP, FIT_DD_PAD_H, FIT_DD_COUNT
+} from '../common/PreviewFit';
 // 第一百零六轮：底部状态栏「快捷键总表」唯一真值源（纯常量 + 拼串）。
 import { shortcutHintsTextOf } from '../common/Shortcuts';
 
@@ -297,7 +302,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R129';
+const ESC_BUILD_TAG: string = 'R130';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1354,11 +1359,14 @@ struct Index {
   /** 第一百二十九轮：预览图上的档案名总闸（右键菜单「显示档案名」开关控制）。
    *  默认开 —— 与 R128 交付时的表现一致。 */
   @State showImageName: boolean = true;
-  /** 选择器是否展开（展开时在其下方追加三个选项行）。 */
-  @State pmFitOpen: boolean = false;
-  @State pmFitOptions: Array<PmFitOption> = [];
-  /** 预览适配方式：PM_FIT_CONTAIN（按比例）/ HEIGHT（适高）/ WIDTH（适宽）。 */
+  /** 预览适配方式：PM_FIT_CONTAIN（按比例）/ HEIGHT（适高）/ WIDTH（适宽）。
+   *  第一百三十轮：三种模式的渲染框统一由 common/PreviewFit 计算，
+   *  单张与并排**同一套判据**（见 paneBox / spreadPaneBox）。 */
   @State fitMode: number = PM_FIT_CONTAIN;
+  /** 第一百三十轮：右键菜单里的「预览适配方式」改为**真下拉菜单**（点开在行下方浮出三项）。
+   *  `pmFitMenuOpen` = 下拉是否展开；展开时浮层高度另算（见 pmMenuHeightOf 调用点）。 */
+  @State pmFitMenuOpen: boolean = false;
+  @State pmFitDdOptions: Array<FitDdOption> = [];
   @State sortField: number = SF_NAME;
   @State sortNameAsc: boolean = true;
   @State sortDateAsc: boolean = true;
@@ -4466,18 +4474,19 @@ struct Index {
     return pane === LOUPE_PANE_RIGHT ? this.spreadFit().wR : this.spreadFit().wL;
   }
 
-  /** 第一百二十九轮：适配方式 → ArkUI 的 ImageFit。
-   *  · 按比例（Contain）：整图可见，双轴留白最小；
-   *  · 适配高度（Height）：高度铺满、宽度按比例溢出后裁切；
-   *  · 适配宽度（Width） ：宽度铺满、高度按比例溢出后裁切。
-   *  映射表在 PictureMenu.pmFitImageFitNameOf 里（纯字符串，保持 common 层零 SDK 依赖）。 */
+  /** 第一百三十轮：适配方式 → ArkUI 的 ImageFit。**恒 Contain**。
+   *
+   *  为什么不再用 Cover：
+   *    · Cover 是「铺满组件 + 居中裁切」，裁切量由**图片自身比例 vs 组件比例**决定，
+   *      而我们要的是「按容器宽度 / 高度缩放、另一轴**等量**裁切」；
+   *    · 组件框已经由 common/PreviewFit 精确算到「铺满容器的那一轴 = 容器尺寸」，
+   *      再叠一层 Cover 只会二次裁切，并让「适配宽度/高度」两个方向互相串味。
+   *  于是三种模式的差异**全部体现在框的尺寸上**，图片本身只负责等比填满框：
+   *    · 按比例 → 框 = 容器 ⇒ Contain 留白、完整显示；
+   *    · 适配宽度 → 框宽 = 容器宽、框高按比例 ⇒ 上下溢出，容器居中裁切（等量）；
+   *    · 适配高度 → 框高 = 容器高、框宽按比例 ⇒ 左右溢出，容器居中裁切（等量）。
+   *  映射表仍留在 PictureMenu.pmFitImageFitNameOf（纯字符串，common 层零 SDK）。 */
   private previewObjectFit(): ImageFit {
-    const name: string = pmFitImageFitNameOf(this.fitMode);
-    if (name === 'Height') {
-      // 高度铺满：图片按比例放大到高度正好，宽度溢出部分由预览区裁切。
-      return ImageFit.Cover;
-    }
-    // 按比例 / 适配宽度：组件尺寸已按对应口径给出（宽度铺满），Contain 负责等比不拉伸。
     return ImageFit.Contain;
   }
 
@@ -4489,36 +4498,56 @@ struct Index {
     return this.pageBoxW(LOUPE_PANE_RIGHT, half);
   }
 
-  /** 第一百二十九轮：**适配高度**时这一页的宽度 —— 单轴铺满高、按比例算出宽，
-   *  宽度可以超出画布（余下部分由页面裁切）。比例未知时退回 spreadFit 的宽。 */
+  /** 一页的显示宽高比（宽 / 高，已按旋转折算）；≤0 = 尺寸未知。 */
+  private paneAspectOf(pane: number): number {
+    if (pane === LOUPE_PANE_RIGHT) {
+      return spreadAspectOf(this.rightImgW, this.rightImgH, this.rot);
+    }
+    return spreadAspectOf(this.imgW, this.imgH, this.rot);
+  }
+
+  /** 第一百三十轮：**单张 / 单页**的渲染框（适配方式的唯一口径）。
+   *  并排时也用画布宽高做容器 —— 与并排分支同源，见 spreadBoxOf 的分支说明。 */
+  private fitPaneBoxOf(pane: number): PaneBox {
+    return paneBoxOf(this.fitMode, this.frameW(), this.frameH(), this.paneAspectOf(pane));
+  }
+
+  /** 第一百三十轮：**并排两页**的渲染框（同一套判据，合计宽 / 高顶满容器）。
+   *  两页共用同一个 h ⇒ 高度永远一致；适配宽度时合计宽 = 容器宽（按容器宽缩放）。 */
+  private fitSpreadBox(): SpreadBox {
+    return spreadBoxOf(this.fitMode, this.frameW(), this.frameH(),
+      this.paneAspectOf(LOUPE_PANE_LEFT), this.paneAspectOf(LOUPE_PANE_RIGHT));
+  }
+
+  /** 该页渲染框宽（适配方式已计入）。并排 → 取 spread 结果；单张 → 取 pane 结果。 */
+  private fitBoxWOf(pane: number, half: boolean): number {
+    if (!half) {
+      return this.fitPaneBoxOf(pane).w;
+    }
+    const sp: SpreadBox = this.fitSpreadBox();
+    return pane === LOUPE_PANE_RIGHT ? sp.wR : sp.wL;
+  }
+
+  /** 该页渲染框高（适配方式已计入）。并排两页同高。 */
+  private fitBoxHOf(half: boolean): number {
+    if (!half) {
+      return this.fitPaneBoxOf(LOUPE_PANE_LEFT).h;
+    }
+    return this.fitSpreadBox().h;
+  }
+
+  /** 第一百二十九轮留下的名字，**改指向统一口径**（R130）：适配高度时这一页的宽度。 */
   private pageWFitLeft(half: boolean): number {
-    return this.fitPageWOf(LOUPE_PANE_LEFT, half);
+    return this.fitBoxWOf(LOUPE_PANE_LEFT, half);
   }
 
   private pageWFitRight(half: boolean): number {
-    return this.fitPageWOf(LOUPE_PANE_RIGHT, half);
+    return this.fitBoxWOf(LOUPE_PANE_RIGHT, half);
   }
 
-  private fitPageWOf(pane: number, half: boolean): number {
-    const f: number = pmFitOf(this.fitMode);
-    if (f !== PM_FIT_HEIGHT) {
-      return this.pageBoxW(pane, half);
-    }
-    const isRight: boolean = pane === LOUPE_PANE_RIGHT;
-    const ar: number = isRight
-      ? spreadAspectOf(this.rightImgW, this.rightImgH, this.rot)
-      : spreadAspectOf(this.imgW, this.imgH, this.rot);
-    const h: number = this.pageH(half);
-    if (!(ar > 0) || !(h > 0)) {
-      return this.pageBoxW(pane, half);
-    }
-    const w: number = h * ar;
-    return w > 1 ? w : 1;
-  }
-
-  /** 两页统一渲染框高（并排时为适配高度 h；单页时仍是整幅画布高） */
+  /** 该页渲染框高（适配方式已计入）。原 R129 的 pageH 语义已被它完全覆盖。 */
   private pageH(half: boolean): number {
-    return half ? this.spreadFit().h : this.frameH();
+    return this.fitBoxHOf(half);
   }
 
   /** objectFit=Contain 时图片相对**该页真实渲染框**的缩放比。
@@ -4530,6 +4559,8 @@ struct Index {
     }
     const boxW: number = this.pageWLeft(this.spreadShown());
     const boxH: number = this.pageH(this.spreadShown());
+    // 第一百三十轮：框已经按适配方式放大（适配宽度 / 高度时有一轴超出容器），
+    // 1:1 与缩放百分比仍按**框**算 —— 用户看到「铺满」就是 100%，不会出现 173% 这种吓人数字。
     return Math.min(boxW / this.imgW, boxH / this.imgH);
   }
 
@@ -10352,6 +10383,26 @@ struct Index {
     }
   }
 
+  /** 第一百三十轮：适配方式对应的**容器**那一轴尺寸。
+   *
+   *  为什么不再「宽度模式给 undefined、让内容撑开」：
+   *    父级 Column 是 `layoutWeight(1)` 的容器（高度已定），子节点给 undefined 只会拿到
+   *    父级建议高度，图片反而被压回去 —— 这正是「适配宽度没反应」的成因。
+   *  现在一律显式给出「铺满容器那一轴 = 容器尺寸」，另一个轴由 PreviewFit 按比例算出，
+   *  溢出部分交给预览区 `clip(true)` 居中裁切（等量）。三种模式用同一套口径。 */
+  private paneBoxWFitOf(half: boolean): number {
+    const f: number = pmFitOf(this.fitMode);
+    if (f === PM_FIT_WIDTH && !half) {
+      return this.frameW();
+    }
+    return this.pageWFitLeft(half);
+  }
+
+  /** 单页 / 并排两页共用的对齐方式：恒居中 ⇒ 溢出的那一轴左右 / 上下**等量**裁切。 */
+  private paneAlignOf(): Alignment {
+    return Alignment.Center;
+  }
+
   /** 主视图：优先画「我们自己解码的 PixelMap」（清晰，且一定是当前这张）；
    *  只有自解码失败（如某些 uri 打不开）时才回退到 Image(uri) 交给系统解码兜底。
    *
@@ -10364,7 +10415,9 @@ struct Index {
     // 第一百二十六轮：名条改成**无底色浮层** —— 外层因此改回 Stack，
     // 名条与图片以同一个原点（页框左上角）叠放，并排与单张走**完全同一套**代码。
     Stack({ alignContent: Alignment.TopStart }) {
-    Stack() {
+    // 第一百三十轮：内层容器**铺满容器那一轴**（宽度 / 高度 / 双轴，按适配方式），
+    // 溢出部分由外层页面裁切；`alignContent: Center` 让溢出的那一轴等量裁切（上下 / 左右各一半）。
+    Stack({ alignContent: this.paneAlignOf() }) {
       if (this.viewPixelMap !== undefined) {
         Image(this.viewDisplayPx(uri))    // 第六十八轮：系统 native AA 精炼产物优先，失败回退 R62 自解码图源
           .objectFit(this.previewObjectFit())
@@ -10459,8 +10512,9 @@ struct Index {
       // 第十四轮：放大镜浮层排在最后一层（z 序最高），按左页 pane 独立判定。
       this.loupeLayer(LOUPE_PANE_LEFT, uri, half);
     }
-    // 第一百二十九轮：普通预览的宽度也按适配方式走（适配高度时按比例放大、左右裁切）。
-    .width(this.pageWFitLeft(half))
+    // 第一百三十轮：整页框**铺满容器**（宽 / 高一轴按适配方式顶满，另一轴由 PreviewFit 按比例给出），
+    // 溢出的那一轴由根预览区 clip 裁掉 —— 左页、右页、单张三种情形逐条一致。
+    .width(this.paneBoxWFitOf(half))
     .height(this.pageH(half))
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_LEFT))
     // 第一百零六轮：右键先在这里判「按在哪一页」，锁定菜单目标；其余事件原样交给放大镜通道。
@@ -10563,7 +10617,8 @@ struct Index {
     // 第一百二十五轮：与左页同构 —— 图 + 底部名条，名条取**右页自己**那张的名字。
     // 第一百二十六轮：外层 Stack，名条为无底色浮层，与左页逐条一致。
     Stack({ alignContent: Alignment.TopStart }) {
-    Stack() {
+    // 第一百三十轮：与左页同构 —— 内层铺满容器那一轴、居中，溢出由外层页面代裁。
+    Stack({ alignContent: this.paneAlignOf() }) {
       if (this.rightPixelMap !== undefined) {
         Image(this.rightPixelMap!)
           .objectFit(this.previewObjectFit())
@@ -10603,6 +10658,7 @@ struct Index {
       // 与左页各用各的局部坐标与图源，同一时刻只会命中被悬停的那一页。
       this.loupeLayer(LOUPE_PANE_RIGHT, uri, half);
     }
+    // 第一百三十轮：与左页同一口径（适配方式已由 PreviewFit 体现在宽高上）。
     .width(this.pageWFitRight(half))
     .height(this.pageH(half))
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_RIGHT))
@@ -10858,9 +10914,11 @@ struct Index {
                   this.previewImage(this.curItem()!.uri, this.curToken, true)
                   this.rightPageImage(this.items[this.spreadB].uri, true)
                 }
-                // 第一百二十九轮：整组**铺满画布**（不再让 Row 按内容收缩），
-                // 因为「适配高度 / 适配宽度」要求图片自己单向超出并由页面裁切。
-                // 水平居中仍成立：两页合计宽 ≥ 画布宽时撑满，< 画布宽时由 layoutWeight 摊分。
+                // 第一百三十轮：并排整组同样铺满画布，两页宽度由 PreviewFit 统一给出：
+                //   · 按比例   → 统一高度、合计宽 ≤ 画布宽，居中留白；
+                //   · 适配宽度 → 合计宽 = 画布宽（其余轴上下等量裁切）；
+                //   · 适配高度 → 高 = 画布高（合计宽可溢出，左右等量裁切）。
+                // 两页共用同一个 h ⇒ 高度永远一致，不会一高一矮。
                 .width('100%')
                 .height('100%')
                 .justifyContent(FlexAlign.Center)
@@ -10869,10 +10927,15 @@ struct Index {
                 this.previewImage(this.curItem()!.uri, this.curToken, false)
               }
             }
-            // 第一百二十九轮：适配宽度时图片会单向超出，容器高度改由内容撑开
-            // （不再钉死 100%），溢出的部分由预览区 clip 裁掉，视觉上就是「铺满宽度、上下裁切」。
+            // 第一百三十轮：外层固定铺满画布（不再按适配方式改高度）。
+            //  三种适配的差异已全部落在**页面框**上（见 PreviewFit），外层只负责给它们
+            //  一个可裁切的容器：单张时上下溢出 → 垂直居中后再 clip；
+            //  并排时左右溢出 → 水平居中（FlexAlign.Center）后再 clip。
+            //  这样「等量裁切」不依赖任何 flex 副作用，三种模式与并排组合都能稳定成立。
+            //  ⚠️ 不写 border：1vp 边框会压缩内容区，裁切量就对不上「等量」。
             .width('100%')
-            .height(pmFitOf(this.fitMode) === PM_FIT_WIDTH ? undefined : '100%')
+            .height('100%')
+            .clip(true)
             .justifyContent(FlexAlign.Center)
             .alignItems(HorizontalAlign.Center)
             .rotate({ angle: this.rot })
@@ -11545,6 +11608,8 @@ struct Index {
               this.pmMenuOn = false;
               this.pmMenuHover = '';
               this.pmFocusAct = '';
+              // 第一百三十轮：关菜单顺手收掉下拉，下次打开是干净状态。
+              this.pmFitMenuOpen = false;
             })
           Column() {
             Text(this.pmMenuName)
@@ -11556,8 +11621,8 @@ struct Index {
               .height(PM_MENU_TITLE_H)
               .padding({ left: PM_MENU_PAD_H, right: PM_MENU_PAD_H })
             ForEach(this.pmMenuItems, (it: PmMenuItem) => {
-              // 第一百二十九轮：每项外面再套一层 Column —— 选择器行展开时，选项行
-              // 紧跟在它**下面**（同一列），而不是另起一块浮层。
+              // 第一百三十轮：每项仍包一层 Column（保留 R129 的结构，零回归），
+              // 但下拉已改为**独立浮层**（见下方 pmFitMenuOpen 区块），不再往这里插行。
               Column() {
               Row() {
                 if (it.sw) {
@@ -11592,14 +11657,11 @@ struct Index {
                       this.onPmSwitch(it.act, on);
                     })
                 } else if (it.kind === 'picker') {
-                  // 第一百二十九轮：选择器行左侧放「展开 / 收起」箭头，与开关同宽同列，
-                  // 保证七个标签的左边缘严格对齐（不跳）。
-                  Text(this.pmFitOpen ? '▾' : '▸')
-                    .fontSize(13)
-                    .fontColor(it.enabled ? '#d6e5fb' : '#59616f')
+                  // 第一百三十轮：下拉菜单行 —— 左侧留出与开关同宽的列（七个标签左边缘严格对齐），
+                  // 右侧补一个 ▾ 箭头，明确「点开是下拉」。
+                  Row()
                     .width(PM_SWITCH_W)
                     .height(PM_SWITCH_H)
-                    .textAlign(TextAlign.Center)
                 } else {
                   // 纯动作行：与开关同宽的留白列 —— 七个标签的左边缘严格对齐、不跳。
                   Row()
@@ -11619,14 +11681,28 @@ struct Index {
                   .height(PM_MENU_ITEM_H)
                   .textAlign(TextAlign.Start)
                   .margin({ left: PM_SWITCH_GAP })
+                  // 第一百三十轮：下拉行的文字**只负责开下拉**（整行 onClick 不再管它），
+                  // 一次点击只有一条处理路径 ⇒ 不存在「开又立刻关」的抖动。
                   .onClick(() => {
                     // 只有开关行由文字触发切换；动作行（EXIF）由整行 onClick 收口，
                     // 避免文字 → 行冒泡导致同一次点击被执行两遍。
+                    // 下拉行（picker）也在这里接管：点名字 = 展开 / 收起下拉。
+                    if (it.kind === 'picker') {
+                      this.togglePmFitMenu();
+                      return;
+                    }
                     if (!it.sw || !it.enabled) {
                       return;
                     }
                     this.onPmRowTap(it);
                   })
+                // 第一百三十轮：下拉行的 ▾（展开时 ▴），给「这里可以点开」一个视觉提示。
+                if (it.kind === 'picker') {
+                  Text(this.pmFitMenuOpen ? '▴' : '▾')
+                    .fontSize(12)
+                    .fontColor(it.enabled ? '#9fb4d4' : '#59616f')
+                    .margin({ left: FIT_DD_CHEVRON_GAP })
+                }
               }
               .width('100%')
               .height(PM_MENU_ITEM_H)
@@ -11640,9 +11716,10 @@ struct Index {
                 this.pmMenuHover = (on && it.enabled) ? it.act : '';
               })
               .onClick(() => {
-                // 第一百二十九轮：选择器行点整行 = 展开 / 收起（菜单不关）。
+                // 第一百三十轮：下拉菜单行的「整行」只管相片菜单本身（EXIF 动作等）；
+                // 下拉的展开 / 收起走行内那段文字（见 Text.onClick → togglePmFitMenu），
+                // 避免一次点击被两处同时处理成「开→关」而看不见效果。
                 if (it.kind === 'picker') {
-                  this.togglePmFitOpen();
                   return;
                 }
                 // 开关行不接管整行点击：否则与 Toggle 自身的 onChange 叠加，一按翻两次。
@@ -11655,40 +11732,6 @@ struct Index {
                 this.onPictureMenuAction(act);
               })
 
-              // 选择器展开：三个选项行（1. 按比例 / 2. 适配高度 / 3. 适配宽度）。
-              if (it.kind === 'picker' && this.pmFitOpen) {
-                ForEach(this.pmFitOptions, (opt: PmFitOption) => {
-                  Row() {
-                    Text(opt.checked ? '✓' : '')
-                      .fontSize(13)
-                      .fontColor('#3f7fd6')
-                      .width(PM_SWITCH_W)
-                      .height(PM_MENU_ITEM_H)
-                      .textAlign(TextAlign.Center)
-                    Text(opt.label)
-                      .fontSize(13)
-                      .fontColor(opt.checked ? '#d6e5fb' : '#e8ecf4')
-                      .fontWeight(opt.checked ? FontWeight.Medium : FontWeight.Normal)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .layoutWeight(1)
-                      .height(PM_MENU_ITEM_H)
-                      .textAlign(TextAlign.Start)
-                      .margin({ left: PM_SWITCH_GAP })
-                  }
-                  .width('100%')
-                  .height(PM_MENU_ITEM_H)
-                  .padding({ left: PM_MENU_PAD_H + PM_FIT_INDENT, right: PM_MENU_PAD_H })
-                  .backgroundColor(this.pmMenuHover === opt.key ? '#333b4a' : '#00000000')
-                  .borderRadius(6)
-                  .onHover((on: boolean) => {
-                    this.pmMenuHover = on ? opt.key : '';
-                  })
-                  .onClick(() => {
-                    this.onPmFitPick(opt.fit);
-                  })
-                }, (opt: PmFitOption) => opt.key)
-              }
               }
             }, (it: PmMenuItem) => it.act)
           }
@@ -11698,6 +11741,55 @@ struct Index {
           .border({ width: 1, color: '#3a4150' })
           .borderRadius(8)
           .position({ x: this.pmMenuX, y: this.pmMenuY })
+
+          // ---------------- 第一百三十轮：真正的**下拉菜单**（drop down） ----------------
+          // 位置：贴着相片菜单右侧、与「预览适配方式」那一行顶部对齐；放不下则翻到左侧。
+          // 它是独立浮层（不是菜单内嵌行）：菜单高度 / 行序不变，下拉自己弹、自己收。
+          // 不写额外遮罩：父 Stack 已有全屏遮罩负责「点空白关菜单」，
+          // 下拉行只认自己的点击，因此不会一按就同时收起菜单与下拉。
+          if (this.pmFitMenuOpen && pmMenuVisibleOf(this.pmMenuOn, this.pmMenuItems.length)) {
+            Column() {
+              ForEach(this.pmFitDdOptions, (opt: FitDdOption) => {
+                Row() {
+                  Text(opt.label)
+                    .fontSize(13)
+                    .fontColor(opt.checked ? '#d6e5fb' : '#e8ecf4')
+                    .fontWeight(opt.checked ? FontWeight.Medium : FontWeight.Normal)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                    .height(FIT_DD_ROW_H)
+                    .textAlign(TextAlign.Start)
+                  Text(opt.checked ? '✓' : '')
+                    .fontSize(12)
+                    .fontColor('#3f7fd6')
+                    .margin({ left: FIT_DD_CHEVRON_GAP })
+                }
+                .width('100%')
+                .height(FIT_DD_ROW_H)
+                .padding({ left: FIT_DD_PAD_H, right: FIT_DD_PAD_H })
+                .backgroundColor(this.pmMenuHover === opt.key ? '#333b4a' : '#00000000')
+                .borderRadius(6)
+                .onHover((on: boolean) => {
+                  this.pmMenuHover = on ? opt.key : '';
+                })
+                .onClick(() => {
+                  this.onPmFitPick(opt.fit);
+                })
+                .accessibilityText(opt.label)
+                .accessibilityDescription(opt.checked ? '当前已选中' : '点按切换为该适配方式')
+                .accessibilityLevel('yes')
+              }, (opt: FitDdOption) => opt.key)
+            }
+            .width(FIT_DD_W)
+            .padding({ top: PM_MENU_PAD_V, bottom: PM_MENU_PAD_V })
+            .backgroundColor('#2b313c')
+            .border({ width: 1, color: '#3a4150' })
+            .borderRadius(8)
+            .shadow({ radius: 10, color: '#00000088', offsetX: 0, offsetY: 4 })
+            .position({ x: this.pmFitDdX(), y: this.pmFitDdY() })
+            .zIndex(1)
+          }
         }
         .width('100%')
         .height('100%')
@@ -12991,9 +13083,9 @@ struct Index {
     const pos: PmMenuPos = pmMenuPosOf(x, y, this.lastRootW, this.lastRootH, w, h);
     this.pmMenuName = pmMenuTitleOf(this.items[idx].name);
     this.pmMenuItems = items;
-    // 每次打开菜单都从「未展开」开始，并准备好三个选项行。
-    this.pmFitOpen = false;
-    this.pmFitOptions = this.pmFitOptionsOf();
+    // 每次打开菜单都从「下拉收起」开始，并准备好三项（适配宽度 / 适配高度 / 按比例适配）。
+    this.pmFitMenuOpen = false;
+    this.pmFitDdOptions = fitDdOptionsOf(this.fitMode);
     this.pmMenuW = w;
     this.pmMenuX = pos.x;
     this.pmMenuY = pos.y;
@@ -13058,33 +13150,59 @@ struct Index {
     this.clampPmMenu();
   }
 
-  /** 第一百二十九轮：选择器选项行（唯一数据源；checked 取当前 @State 真值）。 */
-  private pmFitOptionsOf(): Array<PmFitOption> {
-    const cur: number = pmFitOf(this.fitMode);
-    const out: Array<PmFitOption> = [];
-    for (let i = 0; i < PM_FIT_COUNT; i++) {
-      out.push({ fit: i, key: PM_ACT_FIT + '_' + i, label: pmFitRowLabelOf(i), checked: cur === i });
+  /** 第一百三十轮：下拉菜单选项（唯一数据源在 PreviewFit.fitDdOptionsOf；
+   *  顺序 = 适配宽度 / 适配高度 / 按比例适配，checked 取当前 @State 真值）。 */
+  private pmFitOptionsOf(): Array<FitDdOption> {
+    return fitDdOptionsOf(this.fitMode);
+  }
+
+  /** 展开 / 收起下拉菜单。**不改选中的适配方式**，只是把三项露出来 / 收回去。
+   *  下拉是独立浮层（不再往相片菜单里插行）⇒ 菜单高度恒定，开关一次不会跳。 */
+  private togglePmFitMenu(): void {
+    this.pmFitMenuOpen = !this.pmFitMenuOpen;
+    this.pmFitDdOptions = this.pmFitOptionsOf();
+    if (this.pmFitMenuOpen) {
+      this.clampPmMenu();
     }
-    return out;
   }
 
-  /** 展开 / 收起选择器。**不改选中的适配方式**，只是把选项行露出来。 */
-  private togglePmFitOpen(): void {
-    this.pmFitOpen = !this.pmFitOpen;
-    this.pmFitOptions = this.pmFitOptionsOf();
-    this.clampPmMenu();
-  }
-
-  /** 选中某个适配方式：写 @State → 立刻重绘预览；菜单**保持打开**，方便连着换看效果。
-   *  再点一次已选中的项也不会出错（幂等）。 */
+  /** 选中某个适配方式：写 @State → **当帧**重绘预览（单张与并排同一套口径）。
+   *  下拉随即收起、相片菜单保持打开（行文案与 ✓ 位置同步刷新）；
+   *  再点一次已选中的项也幂等，不会闪。 */
   private onPmFitPick(fit: number): void {
     this.markUserActive();
     this.fitMode = pmFitOf(fit);
-    this.pmFitOptions = this.pmFitOptionsOf();
-    // 菜单项快照里的选择器文案也跟着更新（`预览适配方式：适配高度`）。
+    this.pmFitDdOptions = this.pmFitOptionsOf();
+    // 菜单项快照里的下拉行文案也跟着更新（`预览适配方式：适配高度`）。
     this.refreshPmItems();
-    this.status = '预览适配：' + pmFitLabelOf(this.fitMode) + ' · ' + ESC_BUILD_TAG;
+    this.pmFitMenuOpen = false;
+    // 「并排两页同步」是可见事实：状态栏按当前形态补一句，用户不用自己去验证。
+    this.status = fitStatusOf(this.fitMode, this.spreadShown(), ESC_BUILD_TAG);
     this.clampPmMenu();
+  }
+
+  /** 下拉浮层相对相片菜单的位置（贴该行右侧，右侧放不下翻到左侧）。 */
+  private pmFitDdPos(): FitDdPos {
+    const idx: number = this.pmFitRowIndexOf();
+    return fitDdPosOf(this.pmMenuX, this.pmMenuY, this.pmMenuW, idx, this.lastRootW);
+  }
+
+  private pmFitDdX(): number {
+    return this.pmFitDdPos().x;
+  }
+
+  private pmFitDdY(): number {
+    return this.pmFitDdPos().y;
+  }
+
+  /** 下拉行在菜单里的下标（菜单项顺序固定，找不到时返回 0 → 至少贴着菜单顶部）。 */
+  private pmFitRowIndexOf(): number {
+    for (let i = 0; i < this.pmMenuItems.length; i++) {
+      if (this.pmMenuItems[i].act === PM_ACT_FIT) {
+        return i;
+      }
+    }
+    return 0;
   }
 
   /** 复用开菜单时的构造逻辑，把菜单项快照刷新到最新状态（选择器文案 / 开关状态）。 */
@@ -13111,9 +13229,8 @@ struct Index {
     if (!this.pmMenuOn) {
       return;
     }
-    // 选择器展开时多出 PM_FIT_COUNT 行 —— 高度按实际行数算，菜单才不会超出窗口。
-    const rows: number = this.pmMenuItems.length +
-      (this.pmFitOpen ? PM_FIT_COUNT : 0);
+    // 第一百三十轮：下拉是独立浮层，不再往菜单里追加行 ⇒ 高度恒按菜单项数算。
+    const rows: number = this.pmMenuItems.length;
     const h: number = pmMenuHeightOf(rows);
     const pos: PmMenuPos = pmMenuPosOf(this.pmMenuX, this.pmMenuY,
       this.lastRootW, this.lastRootH, this.pmMenuW, h);
