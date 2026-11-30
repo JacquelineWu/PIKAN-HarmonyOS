@@ -292,7 +292,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R125';
+const ESC_BUILD_TAG: string = 'R126';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -363,11 +363,17 @@ const PERSIST_POLICY_LIMIT: number = 1;
  *  更容易判断图片边界，也不至于把暗部细节和背景混在一起。想回深色改回 '#0a0b0d' 即可。 */
 const CANVAS_BG: string = '#5F5F5F';
 /** 第一百二十五轮：并排预览两页底部的档案名条（每条只写**自己那一张**的名字）。 */
-const SPREAD_NAME_H: number = 22;          // 条高
+const SPREAD_NAME_H: number = 22;          // 文字行高（仅用于布局占位，不再画底色）
 const SPREAD_NAME_FONT: number = 11;       // 字号
 const SPREAD_NAME_FG: string = '#dfe5f0';
-const SPREAD_NAME_BG: string = '#CC111318'; // 半透明深底：压亮图也够对比
-const SPREAD_NAME_PAD_X: number = 8;
+// 第一百二十六轮：名条**不再有底色**，直接叠在图上。
+// 没了底色就只剩文字本身的对比度 —— 用一圈深色描边把亮图 / 白页压住，
+// 比「半透明底板」更轻、更贴图（文字视觉上直接浮在画面底部）。
+const SPREAD_NAME_STROKE: number = 3;      // 描边宽度
+const SPREAD_NAME_STROKE_COLOR: string = '#000000';
+const SPREAD_NAME_PAD_X: number = 8;       // 左右内边距
+/** 名条距页框底边 / 左右边的最小留白（浮在图上，不贴死边缘）。 */
+const SPREAD_NAME_INSET: number = 6;
 /** 缩放角标的口径：true = 相对「原图像素」的倍率（100% = 1:1，与 ACDSee / Photoshop 一致）；
  *  false = 相对「适应窗口」的倍率（旧行为，适应窗口时显示 100%）。 */
 const ZOOM_PCT_RELATIVE_TO_PIXEL: boolean = true;
@@ -4423,12 +4429,10 @@ struct Index {
    *
    *  规则见 `common/SpreadFit.ts`：统一高度 + 各自原始比例 + 中间零间隙 + 整组居中。 */
   private spreadFit(): SpreadFit {
-    // 第一百二十五轮：底部档案名条从**可用高度**里先扣掉（不做覆盖式叠加）。
-    //  · 两页图因此等比缩到「扣掉名条后的高度」，各自完整可见、名条不会压住图像；
-    //  · 若直接把名条盖在图上，就等于牺牲底部那条像素 —— 用户要求「最大化覆盖、减空白」，
-    //    所以按「图 + 名条」的联合高度做等比适配，数学上仍然是最优解。
-    const availH: number = this.frameH() - SPREAD_NAME_H;
-    return spreadFitOf(this.frameW(), availH > 1 ? availH : 1,
+    // 第一百二十六轮：名条改为**无底色浮层**，不再占布局高度 ⇒ 适配高度恢复成整幅画布高。
+    //  （R125 曾从可用高里扣掉名条，那是「图下面一条实底」的算法；现在名条浮在图上，
+    //    图像应当铺满整页，覆盖率比扣掉时更大，同时位置 / 层级与单张预览完全一致。）
+    return spreadFitOf(this.frameW(), this.frameH(),
       spreadAspectOf(this.imgW, this.imgH, this.rot),
       spreadAspectOf(this.rightImgW, this.rightImgH, this.rot));
   }
@@ -4454,18 +4458,6 @@ struct Index {
   /** 两页统一渲染框高（并排时为适配高度 h；单页时仍是整幅画布高） */
   private pageH(half: boolean): number {
     return half ? this.spreadFit().h : this.frameH();
-  }
-
-  /** 图片段自身高度：并排时扣掉底部名条（名条固定 SPREAD_NAME_H），单页时就是整框高。
-   *  与 layoutWeight(1) 是同一件事的双保险 —— 即便布局引擎忽略了 weight，
-   *  图片段也不会把名条挤出页框（名条永远可见、永远在页底）。 */
-  private pageHPx(half: boolean): number {
-    if (!half) {
-      return this.pageH(false);
-    }
-    const h: number = this.pageH(true) - SPREAD_NAME_H;
-    // 页框极小时别把图片段压成负数（ArkUI 不接受负 width/height）。
-    return h > 1 ? h : 1;
   }
 
   /** objectFit=Contain 时图片相对**该页真实渲染框**的缩放比。
@@ -10295,9 +10287,10 @@ struct Index {
    *  因此这里直接读状态字段、用 `!` 做非空断言。 */
   @Builder
   previewImage(uri: string, token: number, half: boolean) {
-    // 第一百二十五轮：并排时这一页变成「图（吃满剩余高）+ 底部档案名条」两段；
-    // 单张预览保持原来的整幅 Stack（不显示名条，零回归）。
-    Column() {
+    // 第一百二十五轮：这一页变成「图 + 底部档案名条」两段。
+    // 第一百二十六轮：名条改成**无底色浮层** —— 外层因此改回 Stack，
+    // 名条与图片以同一个原点（页框左上角）叠放，并排与单张走**完全同一套**代码。
+    Stack({ alignContent: Alignment.TopStart }) {
     Stack() {
       if (this.viewPixelMap !== undefined) {
         Image(this.viewDisplayPx(uri))    // 第六十八轮：系统 native AA 精炼产物优先，失败回退 R62 自解码图源
@@ -10394,40 +10387,54 @@ struct Index {
       this.loupeLayer(LOUPE_PANE_LEFT, uri, half);
     }
     .width(this.pageWLeft(half))
-    // 并排时让图片段吃满「页框高 − 名条高」，名条永远贴在页底、不被压扁；
-    // 单张预览没有名条，走原高度（pageH）→ 尺寸与之前逐字一致。
-    .layoutWeight(half ? 1 : 0)
-    .height(this.pageHPx(half))
+    // 名条不再占布局高度 ⇒ 图片回到铺满整页（pageH），名条是浮在上面的一层。
+    .height(this.pageH(half))
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_LEFT))
     // 第一百零六轮：右键先在这里判「按在哪一页」，锁定菜单目标；其余事件原样交给放大镜通道。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_LEFT, half))
 
-      // 底部档案名条：只写**左页这一张**自己的名字，宽度跟随该页渲染框。
-      if (half) {
-        this.spreadNameBar(uri, this.pageWLeft(half))
-      }
+      // 底部档案名：无底色，直接叠在图上；只写**这一页**自己的名字。
+      this.spreadNameBar(uri, this.pageWLeft(half), half)
     }
     .width(this.pageWLeft(half))
     .height(this.pageH(half))
   }
 
-  /** 并排时一页底部的档案名条（第一百二十五轮）。
-   *  入参 uri 就是这一页真正画着的那张 —— 左右两页各取各的，名称与图片一一对应。
-   *  单行 + 末尾省略号 + 不换行：宽度不足不会把版式顶开，也不会盖到相邻页。
-   *  HitTestMode.Transparent：名条不截走点击 / 右键 / 悬停，页面交互一字未改。 */
+  /** 一页底部的档案名（第一百二十五轮引入，第一百二十六轮改为**无底色浮层**）。
+   *
+   *  版式（并排两页 / 单张预览**完全相同**，只是宽度不同）：
+   *    · 文字直接叠在图片底部，**没有底板、没有渐变**（背景透明）；
+   *    · 靠深色描边保证压亮图 / 纯白页时依然清楚 —— 底色没了，对比度只能由文字自己带；
+   *    · position 定位在页框内（底部留 SPREAD_NAME_INSET），不再占布局高度，
+   *      所以图片可以铺满整页，名条是「盖在上面的一层」而不是「图下面的一条」；
+   *    · HitTestMode.Transparent：不截走点击 / 右键 / 悬停，页面交互一字未改。
+   *
+   *  入参 uri 就是这一页真正画着的那张 —— 左右两页各取各的，名称与图片一一对应。 */
   @Builder
-  spreadNameBar(uri: string, w: number) {
+  spreadNameBar(uri: string, w: number, halfMode: boolean) {
     Text(this.spreadNameOf(uri))
       .fontSize(SPREAD_NAME_FONT)
       .fontColor(SPREAD_NAME_FG)
+      // 描边 = 文字自己的对比度来源（无底板后必须靠它压住亮背景）。
+      .textShadow({ radius: SPREAD_NAME_STROKE, color: SPREAD_NAME_STROKE_COLOR,
+        offsetX: 0, offsetY: 0 })
       .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
       .textAlign(TextAlign.Center)
       .width(w)
-      .height(SPREAD_NAME_H)
-      .padding({ left: SPREAD_NAME_PAD_X, right: SPREAD_NAME_PAD_X })
-      .backgroundColor(SPREAD_NAME_BG)
+      // 与图片**同一个坐标原点**（页框左上角）—— 两者都按同一套坐标放置，
+      // 所以名条与图像在设计上就是同一层级的两个元素，直接叠在图像底部。
+      .position({ x: 0, y: this.nameTextTopOf(w, halfMode) })
       .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  /** 名条文字的纵向位置：贴近页框底边，留 SPREAD_NAME_INSET 的空气。
+   *  并排时页高 = spreadFit().h；单张时 = 整幅画布高 —— 两种模式只差这个值，
+   *  水平方向、字号、描边、层级（都在图片之上）完全一致。 */
+  private nameTextTopOf(w: number, half: boolean): number {
+    const pageH: number = this.pageH(half);
+    const top: number = pageH - SPREAD_NAME_H - SPREAD_NAME_INSET;
+    return top > 0 ? top : 0;
   }
 
   /** 由 uri 反查档案名（名字与图片严格同源：都取 items 里同一条记录）。 */
@@ -10451,7 +10458,8 @@ struct Index {
   @Builder
   rightPageImage(uri: string, half: boolean) {
     // 第一百二十五轮：与左页同构 —— 图 + 底部名条，名条取**右页自己**那张的名字。
-    Column() {
+    // 第一百二十六轮：外层 Stack，名条为无底色浮层，与左页逐条一致。
+    Stack({ alignContent: Alignment.TopStart }) {
     Stack() {
       if (this.rightPixelMap !== undefined) {
         Image(this.rightPixelMap!)
@@ -10493,15 +10501,12 @@ struct Index {
       this.loupeLayer(LOUPE_PANE_RIGHT, uri, half);
     }
     .width(this.pageWRight(half))
-    .layoutWeight(half ? 1 : 0)
-    .height(this.pageHPx(half))
+    .height(this.pageH(half))
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_RIGHT))
     // 第一百零六轮：右页右键 → 菜单锁到右页那张（左页仍锁 cur），互不串数据。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_RIGHT, half))
 
-      if (half) {
-        this.spreadNameBar(uri, this.pageWRight(half))
-      }
+      this.spreadNameBar(uri, this.pageWRight(half), half)
     }
     .width(this.pageWRight(half))
     .height(this.pageH(half))
