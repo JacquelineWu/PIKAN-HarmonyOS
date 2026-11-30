@@ -295,3 +295,77 @@ export function fitStatusOf(fit: number, spread: boolean, tag: string): string {
   }
   return '预览适配：按比例适配 · 完整显示、不裁切' + where + tail;
 }
+
+// ==================================================================
+// 第一百三十六轮：档案名标签在**可见绘制区**里的落点（并排 / 单张共用）
+// ==================================================================
+
+/** 标签落点（相对页框左上角，vp）。 */
+export interface LabelSpot {
+  /** 横向起点 */
+  x: number;
+  /** 纵向起点 */
+  y: number;
+  /** 可用宽度上限（≥1，绝不产生 0 / 负宽度） */
+  w: number;
+}
+
+/** 单帧最少要有的可见高度（vp）：低于它就整条不画（由调用方用 labelFitsOf 判定）。 */
+export const LABEL_MIN_VISIBLE_H: number = 12;
+
+/**
+ * 计算标签放在哪里，才能保证「始终落在可见范围内」。
+ *
+ *  坐标基准 = **页框左上角**（与图片、放大镜同源）。但页框可能比容器大
+ *  （适配宽度 / 适配高度 / 对称铺满都会有一轴溢出），溢出部分被容器居中裁掉：
+ *
+ *    · 溢出轴：可绘制区中心与页框中心重合 ⇒ 可见区从 `max(0, (框−容器)/2)` 开始，
+ *      宽（或高）= `min(框, 容器)`；
+ *    · 未溢出轴：可见区就是整段 `[0, 框]`。
+ *
+ *  标签因此锚在**可见区的左上角**再内缩，而不是锚在页框左上角 —— 后者在
+ *  「页框横向溢出」时会被裁掉一截（并排时右页尤其明显），「页框不够高」时标签
+ *  又会贴到可见区之外（缩小到很小时看起来「消失」）。
+ *
+ *  @param frameW/frameH  该页框尺寸（paneBoxOf / fillBoxOf 的结果，可能大于容器）
+ *  @param contW/contH    容器尺寸（预览区实际可见区域）
+ *  @param inset          左上内缩（0.5mm 口径）
+ *  @param rightGap       右侧留白（不横跨整张图）
+ *  @param maxLabelW      标签宽度上限（按字号 × 字数估算；≤0 表示不限制）
+ */
+export function labelSpotOf(frameW: number, frameH: number, contW: number, contH: number,
+  inset: number, rightGap: number, maxLabelW: number): LabelSpot {
+  const fw: number = safeLen(frameW);
+  const fh: number = safeLen(frameH);
+  const cw: number = safeLen(contW);
+  const ch: number = safeLen(contH);
+  const pad: number = (inset > 0 && Number.isFinite(inset)) ? inset : 0;
+  const gap: number = (rightGap > 0 && Number.isFinite(rightGap)) ? rightGap : 0;
+  // 可见区（相对页框左上角）：溢出轴居中裁切。
+  const visX: number = (cw > 0 && fw > cw) ? (fw - cw) / 2 : 0;
+  const visY: number = (ch > 0 && fh > ch) ? (fh - ch) / 2 : 0;
+  const visW: number = (cw > 0) ? Math.min(fw, cw) : fw;
+  const visH: number = (ch > 0) ? Math.min(fh, ch) : fh;
+  const avail: number = visW - pad * 2 - gap;
+  let w: number = avail > 1 ? avail : 1;
+  const cap: number = (maxLabelW > 0 && Number.isFinite(maxLabelW)) ? maxLabelW : 0;
+  if (cap > 0 && cap < w) {
+    w = cap > 1 ? cap : 1;
+  }
+  return { x: visX + pad, y: visY + pad, w: w };
+}
+
+/** 这条标签在当前可见区里还剩多少高度可用（不足 LABEL_MIN_VISIBLE_H 就该整条不画）。 */
+export function labelVisibleHOf(frameH: number, contH: number, y: number): number {
+  const fh: number = safeLen(frameH);
+  const ch: number = safeLen(contH);
+  const visH: number = (ch > 0) ? Math.min(fh, ch) : fh;
+  const top: number = (y > 0) ? y : 0;
+  const rest: number = visH - top;
+  return rest > 0 ? rest : 0;
+}
+
+/** 是否有足够可见高度画标签（避免「只剩一条边」或彻底看不见）。 */
+export function labelFitsOf(frameH: number, contH: number, y: number): boolean {
+  return labelVisibleHOf(frameH, contH, y) >= LABEL_MIN_VISIBLE_H;
+}

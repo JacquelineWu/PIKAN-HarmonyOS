@@ -286,9 +286,11 @@ import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
 } from '../common/PictureMenu';
 // 第一百三十轮：适配方式的几何真值源（单页 / 并排同一套判据）。
 // 第一百三十二轮：下拉菜单及其配置已整块移除，这里只保留适配几何。
+// 第一百三十六轮：档案名标签的落点计算（可见区内、随尺寸/缩放重算）。
 import {
   PaneBox, SpreadBox, paneBoxOf, spreadBoxOf,
-  fitPaintWOf, fitPaintHOf
+  fitPaintWOf, fitPaintHOf,
+  LabelSpot, labelSpotOf, labelFitsOf, LABEL_MIN_VISIBLE_H
 } from '../common/PreviewFit';
 // 第一百零六轮：底部状态栏「快捷键总表」唯一真值源（纯常量 + 拼串）。
 import { shortcutHintsTextOf } from '../common/Shortcuts';
@@ -301,7 +303,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R135';
+const ESC_BUILD_TAG: string = 'R136';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -387,6 +389,12 @@ const SPREAD_NAME_PAD_X: number = 8;       // 左右内边距
 const SPREAD_NAME_INSET_MM: number = 0.5;
 /** 名字最多两行：第一行放不下就换行，两行还放不下才省略号（遮挡面积上限）。 */
 const SPREAD_NAME_MAX_LINES: number = 2;
+/** 第一百三十六轮：标签宽度上限（vp）。原来「页宽 − 内缩 − 右留白」在竖图并排时
+ *  几乎等于整页宽，长名字会横跨整张图；改为「页宽上限」与「按字号估算的一行
+ *  文字宽度」两者取小 —— 既能换行，又不会盖住大半个画面。 */
+const SPREAD_NAME_MAX_W_VP: number = 220;
+/** 每个字符的宽度估算系数（中文 ≈ 1em、西文 ≈ 0.55em；取偏大值宁可早换行）。 */
+const SPREAD_NAME_CHAR_EM: number = 0.92;
 /** 右侧留白：标签宽度 = 页宽 − 两侧内缩 − 这个值，不横跨整张图。 */
 const SPREAD_NAME_RIGHT_GAP: number = 12;
 /** 缩放角标的口径：true = 相对「原图像素」的倍率（100% = 1:1，与 ACDSee / Photoshop 一致）；
@@ -10554,13 +10562,14 @@ struct Index {
    *  入参 uri 就是这一页真正画着的那张 —— 左右两页各取各的，名称与图片一一对应。 */
   @Builder
   spreadNameBar(uri: string, w: number, halfMode: boolean) {
-    // 第一百二十七轮：**名称必须跟着当前那张图走**。
-    //  · 名字不再用「按 uri 反查 items」——视图没刷新时 items 可能是旧的、uri 也可能对不上；
-    //  · 左页直接取 curItem()（当前张的镜像），右页由调用方传入 spreadRightItem()，
-    //    两者在任何时刻都与真正画着的那张图同源，切图必然同步。
-    // 水平居中：textAlign(Center) 负责单行文字居中（不换行时它就是唯一生效的居中式），
-    // align(Alignment.Center) 兜住「文字内容框窄于组件」的情况 —— 双保险，
-    // 保证名字永远落在**页面正中央**，而不是靠左。
+    // 第一百二十七轮：**名称必须跟着当前那张图走**（左右两页各取各的 uri）。
+    // 第一百三十八轮修正：标签落点不再是「页框左上角 + 固定内缩」，而是交给纯函数
+    //  labelSpotOf 按**当前页框 / 当前容器 / 当前缩放后的可见区**现算 ——
+    //    · 页框横向溢出（并排 / 适配宽度 / 对称铺满）：可见区从裁切线开始，标签跟着右移，
+    //      不会被裁掉一截；
+    //    · 页框纵向溢出：可见区从裁切线开始，标签同样跟着下移，不会跑出画面；
+    //    · 窗口 / 缩放改变：w 与容器都变 ⇒ 下一次 build 自动重算，无需触发点。
+    // 宽度上限再按「字号 × 字数」收一次：长名字先换行，两行仍放不下才省略。
     Text(this.nameOnPageOf(uri))
       .fontSize(SPREAD_NAME_FONT)
       .fontColor(SPREAD_NAME_FG)
@@ -10572,16 +10581,53 @@ struct Index {
       .textOverflow({ overflow: TextOverflow.Ellipsis })
       .textAlign(TextAlign.Start)
       .align(Alignment.TopStart)
-      .width(this.nameBoxWidthOf(w))
-      // 与图片**同一个坐标原点**（页框左上角）—— 两者都按同一套坐标放置，
-      // 于是标签与图像天然同层叠放，位置只差一个 0.5mm 的内缩。
-      .position({ x: SPREAD_NAME_INSET_MM, y: SPREAD_NAME_INSET_MM })
+      .width(this.nameSpotOf(uri, w, halfMode).w)
+      // 坐标系与图片同源（页框左上角），但 x / y 用的是**可见区**的左上角内缩，
+      // 所以无论放大、缩小、横竖缩放还是并排溢出，标签永远落在看得见的那一块里。
+      .position({ x: this.nameSpotOf(uri, w, halfMode).x,
+        y: this.nameSpotOf(uri, w, halfMode).y })
+      .visibility(labelFitsOf(this.pageH(halfMode), this.contHOf(halfMode),
+        this.nameSpotOf(uri, w, halfMode).y) ? Visibility.Visible : Visibility.Hidden)
       .hitTestBehavior(HitTestMode.Transparent)
   }
 
-  /** 名字标签的宽度上限：页宽 − 两侧内缩 − 右侧留白。
-   *  · 页很宽 → 标签也只占一部分，不横跨整张图（少遮挡主画面）；
-   *  · 页很窄 → 至少留 1vp，绝不出现负宽度（ArkUI 会直接崩布局）。 */
+  /** 第一百三十八轮：标签落点（可见区内 + 宽度上限），**唯一的计算入口**。
+   *  · 页框 = 这一页真正的框（可能比容器大：并排 / 铺满 / 适配宽度）；
+   *  · 容器 = 预览区实际可见区域（单张用整幅画布，并排用画布 —— 两页合并居中后
+   *    每一页可见的就是它自己框与画布的交集）；
+   *  · 宽度上限取「容器可用宽」与「按字号估算的文字宽」的较小值。 */
+  private nameSpotOf(uri: string, pageW: number, half: boolean): LabelSpot {
+    return labelSpotOf(pageW, this.pageH(half), this.frameW(), this.frameH(),
+      SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP,
+      this.nameTextWOf(this.nameOnPageOf(uri)));
+  }
+
+  /** 容器高（两页同高；单张 = 整幅画布高）。用于「标签是否还有可见高度」的判定。 */
+  private contHOf(half: boolean): number {
+    return this.frameH();
+  }
+
+  /** 按字号估算「一行文字自然宽度」：给标签一个合理的换行点，而不是永远贴到页宽。
+   *  中文按 1em、西文按 SPREAD_NAME_CHAR_EM，再乘 1.05 余量；上限 SPREAD_NAME_MAX_W_VP。 */
+  private nameTextWOf(name: string): number {
+    if (name.length === 0) {
+      return SPREAD_NAME_MAX_W_VP;
+    }
+    let em: number = 0;
+    for (let i = 0; i < name.length; i++) {
+      const c: number = name.charCodeAt(i);
+      // 粗略判定：ASCII 半宽字（0x20–0x7E）按 0.55em，其余按 1em。
+      em += (c >= 0x20 && c <= 0x7E) ? 0.55 : 1;
+    }
+    const w: number = Math.ceil(em * SPREAD_NAME_FONT * SPREAD_NAME_CHAR_EM * 1.05);
+    return w > SPREAD_NAME_MAX_W_VP ? SPREAD_NAME_MAX_W_VP : (w > 40 ? w : 40);
+  }
+
+  /** 名字标签的宽度**硬上限**：页宽 − 两侧内缩 − 右侧留白。
+   *  · 页很宽 → 至少不横跨整张图（少遮挡主画面）；
+   *  · 页很窄 → 至少留 1vp，绝不出现负宽度（ArkUI 会直接崩布局）。
+   *  第一百三十六轮起实际宽度还会再被「可见区宽度」与「按字号估算的文字宽」收一次，
+   *  见 nameSpotOf / nameTextWOf —— 这个方法保留为最后一道不越界兜底。 */
   private nameBoxWidthOf(pageW: number): number {
     const w: number = pageW - SPREAD_NAME_INSET_MM * 2 - SPREAD_NAME_RIGHT_GAP;
     return w > 1 ? w : 1;
