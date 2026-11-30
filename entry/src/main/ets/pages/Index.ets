@@ -283,7 +283,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R113';
+const ESC_BUILD_TAG: string = 'R114';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -3180,40 +3180,43 @@ struct Index {
     }
   }
 
-  /** 按下（鼠标左键 / 手指 / 笔）：
-   *  · **展开 / 收起两态都参与拖动**（第一百一十轮）：收起态改的是 collapsedW，
-   *    与展开宽分开记忆，互不覆盖；
-   *  · 双击（两次按下间隔 < SPLIT_DOUBLE_TAP_MS 且上一次没怎么移动）→ 复位当前态自适应；
-   *  · 否则进入拖动：记录起始宽 + 起始绝对 X，**此刻不改宽度**（用户可能只是点一下）。 */
-  private onSplitPointerDown(absX: number): void {
+  /** 双击复位判定（只认「按下」这一拍，绝不参与拖动）：
+   *  两次按下间隔 < SPLIT_DOUBLE_TAP_MS 且上一次位移 ≤ SPLIT_CLICK_TOL_PX → 清当前态记忆。
+   *  拖动完全由 PanGesture 负责，两者不共享任何状态，不会互相打断。 */
+  private onSplitTapCheck(absX: number): void {
     const now: number = Date.now();
     const dbl: boolean = (now - this.splitLastDownMs) < SPLIT_DOUBLE_TAP_MS &&
       this.splitMovedPx <= SPLIT_CLICK_TOL_PX;
     this.splitLastDownMs = now;
     this.splitMovedPx = 0;
+    this.splitStartX = absX;
     if (dbl) {
       this.splitDragActive = false;
+      this.sidebarDragging = false;
       this.resetSidebarW();
-      return;
     }
-    // 当前生效宽度：收起态就是 collapsedW（分隔条此刻紧贴它），展开态就是 listW。
+  }
+
+  /** PanGesture 识别成功（位移已过 1vp 阈值）：进入拖动态。
+   *  · **展开 / 收起两态都参与拖动**（第一百一十轮）：收起态改 collapsedW，与展开宽分开记忆；
+   *  · 起点宽按当前态取，位移量全部来自 event.offsetX（相对手势起点），不做增量累加。 */
+  private onSplitGestureStart(): void {
     this.splitDragCollapsed = this.listCollapsed;
     this.splitDragActive = true;
     this.splitStartW = this.listCollapsed ? this.collapsedW : this.listW;
-    this.splitStartX = absX;
     this.sidebarDragging = true;
     this.markUserActive();
     this.applySplitCursor();
     this.status = splitStatusOf(this.splitStartW, true);
   }
 
-  /** 移动：**每帧都按「起始宽 + 绝对位移」重算**（不做增量累加，丢帧也不会漂）。
-   *  位移由 SidebarSplit.splitDragWOf 夹进 [MIN, max(rootW)]，所以拖不出合法区间。 */
-  private onSplitPointerMove(absX: number): void {
+  /** 拖动中：offsetX 是**相对手势起点**的累计位移（vp），每帧都按「起点宽 + offsetX」重算。
+   *  不做增量累加 —— 丢帧 / 掉帧都不会漂；夹取在 onSplitDragUpdate 里统一做。 */
+  private onSplitGestureUpdate(offsetX: number): void {
     if (!this.splitDragActive) {
       return;
     }
-    const dx: number = absX - this.splitStartX;
+    const dx: number = offsetX === offsetX ? offsetX : 0;
     this.splitMovedPx = Math.abs(dx) > this.splitMovedPx ? Math.abs(dx) : this.splitMovedPx;
     this.onSplitDragUpdate(dx);
   }
@@ -9244,22 +9247,9 @@ struct Index {
    *    也就不会再有任何界面元素因鼠标位置而出现或消失。 */
   private onRootMouse(event: MouseEvent): void {
     this.markUserActive();
-    // 第一百零九轮：拖分隔条时鼠标很快会离开那条 14vp 的窄条 —— 一旦离开，
-    // 分隔条自己收不到 Move（鼠标事件只投给指针所在的那条命中链），拖拽就会「断」。
-    // 根 Stack 覆盖整个窗口，Move / Release 一定会冒泡到这里，于是位移由根容器接力：
-    //   · Move   → 用同一个绝对 X 基准继续改宽（连续跟手）；
-    //   · Release→ 收尾（松手时指针可能停在预览区 / 左栏 / 窗口外沿）。
-    // 分隔条自己也挂了同一套处理，两条路径都调用同一个幂等入口，重复触发不会翻倍。
-    if (this.splitDragActive) {
-      if (event.action === MouseAction.Move) {
-        this.onSplitPointerMove(this.splitMouseAbsX(event));
-        return;
-      }
-      if (event.action === MouseAction.Release) {
-        this.onSplitDragEnd();
-        return;
-      }
-    }
+    // 第一百一十四轮：分隔条拖动已改由 PanGesture **捕获指针**（指针离开 14vp 窄条后
+    // 仍连续回调 onActionUpdate），根容器不再需要接力 Move / Release ——
+    // 原先那套「绝对 X 基准 + 根容器兜底」整条移除，少一条会与手势抢状态的通路。
   }
 
   /** 窗口级真全屏（2026-11-11）：隐藏系统标题栏与 dock（PC 任务栏）、状态栏、导航栏。
@@ -10332,6 +10322,8 @@ struct Index {
           //     · 同时删掉了 R108 的 `responseRegion({ x: -6, width: 26 })`：
           //       它是「替换」而不是「外扩」响应区域，负偏移的超界矩形会让**容器自身**的
           //       命中区失效（只有子节点按钮还能命中）—— 这正是「只有中间按钮能拖」的根因。
+          // 第一百一十四轮：拖动通道再换一次 —— 手工 onMouse/onTouch 拼位移换成 PanGesture
+          //   （详见命中层上的注释），这是「按下有反应、一拖就停」的最终修法。
           Stack({ alignContent: Alignment.Center }) {
             // 命中层：铺满整条栏；拖动 / 悬停 / 双击复位全部挂在它身上（唯一入口）。
             Column()
@@ -10345,34 +10337,41 @@ struct Index {
                 this.sidebarHover = on;
                 this.applySplitCursor();
               })
-              // 鼠标：左键 Press 起拖，Move 实时改宽，Release 收尾。
-              // Press 处 stopPropagation —— 否则这次按下还会被预览 / 根容器当成「点画布」。
+              // 第一百一十四轮：拖动改走 **PanGesture**（本工程正文滚动条用的就是这套，
+              // 已验证在 2in1 上鼠标 / 触摸都能拖）。
+              //   · 之前用 onMouse 的 Press→Move→Release 手工拼拖动，是**拖不动的真因**：
+              //     鼠标事件只投给「指针当前所在」的命中链，这条栏只有 14vp 宽，
+              //     手一甩就离开，父链那次 Move 又拿不到按下点，位移链当场断掉 ——
+              //     表现为「按下有反应、一拖就停、等于不能拖」。
+              //   · PanGesture 一旦识别就**捕获指针**：指针移到预览区 / 左栏 / 窗口外沿，
+              //     onActionUpdate 依旧连续回调，位移量由 event.offsetX（相对手势起点的
+              //     累计值，vp）给出，天然不会漂移。
+              //     阈值 distance: 1 —— 几乎按下即进入拖动，没有「拖了半天才动」的迟滞。
+              .gesture(
+                PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 1 })
+                  .onActionStart(() => {
+                    this.onSplitGestureStart();
+                  })
+                  .onActionUpdate((event: GestureEvent) => {
+                    this.onSplitGestureUpdate(event.offsetX);
+                  })
+                  .onActionEnd(() => {
+                    this.onSplitDragEnd();
+                  })
+                  .onActionCancel(() => {
+                    this.onSplitDragEnd();
+                  })
+              )
+              // 双击复位自适应：只做「两次按下间隔 + 上次位移」判定，不参与拖动
+              // （拖动完全交给上面的 PanGesture，两条通道不抢状态）。
               .onMouse((event: MouseEvent) => {
                 if (event.action === MouseAction.Press && event.button === MouseButton.Left) {
-                  this.onSplitPointerDown(this.splitMouseAbsX(event));
-                  event.stopPropagation();
-                  return;
-                }
-                if (event.action === MouseAction.Move) {
-                  this.onSplitPointerMove(this.splitMouseAbsX(event));
-                  return;
-                }
-                if (event.action === MouseAction.Release) {
-                  this.onSplitDragEnd();
+                  this.onSplitTapCheck(this.splitMouseAbsX(event));
                 }
               })
-              // 触摸 / 手写笔：Down 起拖，Move 实时改宽，Up / Cancel 收尾。
               .onTouch((event: TouchEvent) => {
                 if (event.type === TouchType.Down) {
-                  this.onSplitPointerDown(this.splitTouchAbsX(event));
-                  return;
-                }
-                if (event.type === TouchType.Move) {
-                  this.onSplitPointerMove(this.splitTouchAbsX(event));
-                  return;
-                }
-                if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                  this.onSplitDragEnd();
+                  this.onSplitTapCheck(this.splitTouchAbsX(event));
                 }
               })
               .accessibilityText('左栏与预览区之间的分隔条，左右拖动可调整左栏宽度，双击恢复自适应')
