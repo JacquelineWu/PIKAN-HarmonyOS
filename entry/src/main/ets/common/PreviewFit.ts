@@ -140,6 +140,57 @@ export function portraitPairOf(arL: number, arR: number): boolean {
   return aL <= 1 && aR <= 1;
 }
 
+/** 对称铺满的两种落点（仅用于诊断 / 状态文案，UI 不需要分支）。 */
+export const PF_FILL_BY_WIDTH: number = 0;   // 宽铺满 → 上下各裁同样多
+export const PF_FILL_BY_HEIGHT: number = 1;  // 高铺满 → 左右各裁同样多
+
+/** 对称铺满的结果：两页各自要显示的尺寸（可作为「每页显示区域」）。 */
+export interface FillBox {
+  wL: number;
+  wR: number;
+  h: number;
+  /** 铺满方向判定：PF_FILL_BY_WIDTH / PF_FILL_BY_HEIGHT */
+  by: number;
+}
+
+/**
+ * 第一百三十五轮：**对称铺满（cover）** —— 两页使用一致的展示区域，等比放大到
+ * 「刚好盖满」容器，两个方向都不留白；溢出的那一轴由居中裁切、两侧各一半。
+ *
+ *  规则（与用户的四句要求逐条对应）：
+ *   · 两页共用同一个 s ⇒ **一致的展示区域**（同一高度 + 同一条等比规则），绝不变形；
+ *   · 若「宽铺满」后高度不够（合计宽 = 容器宽 ⇒ h 只占容器高一部分），也就是**上下留白** →
+ *     **铺满高度**，宽度按比例超出，**左右各裁掉相同宽度**；
+ *   · 若「高铺满」后宽度不够（h = 容器高 ⇒ 合计宽 < 容器宽），也就是**左右留白** →
+ *     **铺满宽度**，高度按比例超出，**上下各裁掉相同高度**；
+ *   · 两个方向不会同时留白（等比 + 取 max 缩放即可证明），因此最终**必定无留白、完整铺满**。
+ *
+ *  实现上就是 `s = max(容器高, 容器宽 / (arL + arR))`：哪一个方向「顶不住」就取哪一个，
+ *  取大者后另一轴必然溢出 → 裁切；裁切由居中对齐平分 ⇒ **始终居中对称**。
+ */
+export function fillBoxOf(tw: number, th: number, arL: number, arR: number): FillBox {
+  const boxW: number = safeLen(tw);
+  const boxH: number = safeLen(th);
+  const pair: Array<number> = pairArOf(arL, arR);
+  const aL: number = pair[0];
+  const aR: number = pair[1];
+  if (!(boxW > 0) || !(boxH > 0)) {
+    return { wL: 1, wR: 1, h: 1, by: PF_FILL_BY_WIDTH };
+  }
+  const sByWidth: number = boxW / (aL + aR);
+  const sByHeight: number = boxH;
+  // 高铺满放得下宽度（合计宽 ≤ 容器宽）⇒ 左右会留白 ⇒ 铺满宽度，上下裁。
+  // 否则宽铺满后高度不足（上下留白）⇒ 铺满高度，左右裁。
+  const by: number = (sByHeight * (aL + aR) <= boxW + 1e-9) ? PF_FILL_BY_WIDTH : PF_FILL_BY_HEIGHT;
+  const s: number = sByHeight * (aL + aR) <= boxW + 1e-9 ? sByWidth : sByHeight;
+  return {
+    wL: Math.max(1, s * aL),
+    wR: Math.max(1, s * aR),
+    h: Math.max(1, s),
+    by: by
+  };
+}
+
 /** 并排两页渲染框 —— 与单页同一套公式，只是「容器」由两页共同瓜分：
  *
  *    · 按比例   ：h = min(容器高, 容器宽 / (arL + arR))，两页各自 w = h × ar（整组完整）
@@ -148,9 +199,10 @@ export function portraitPairOf(arL: number, arR: number): boolean {
  *
  *  两页共用同一个 h（同一个 s）⇒ 永远等高、各自等比，不会一高一矮、不会被拉伸。
  *
- *  第一百三十四轮追加：**两侧都是直身构图（ar ≤ 1）时，按比例模式改走「宽铺满」**：
- *  合计宽 = 容器宽，高度按比例超出，上下由居中裁切各一半（仍等量、仍不变形）。
- *  这样两张竖图并排时既没有左右留白、也没有上下黑边（只裁掉顶部 / 底部同样多）。
+ *  第一百三十五轮追加：**两侧都是直身构图（ar ≤ 1）时，按比例模式改走「对称铺满」**：
+ *    · 左右会留白 ⇒ 铺满宽度，上下各裁同样多；
+ *    · 上下会留白 ⇒ 铺满高度，左右各裁同样多；
+ *  两页共用同一个 s ⇒ 一致的展示区域、等比不变形；两个方向都不再留白（见 fillBoxOf）。
  *  任一侧是横图（ar > 1）或尺寸未知 ⇒ 完全沿用原有公式，行为零变化。
  *  @param arL 左页显示宽高比；@param arR 右页显示宽高比（≤0 = 未知，按另一页估）
  */
@@ -166,13 +218,17 @@ export function spreadBoxOf(fit: number, tw: number, th: number,
     return { wL: 1, wR: 1, h: 1, totalW: 2, align: PF_ALIGN_CENTER, clip: PF_CLIP_ON, s: 0 };
   }
   let s: number = 0;
-  // 第一百三十四轮：两侧都是直身构图 ⇒ 按比例模式改走「**宽铺满**」：
-  //   合计宽 = 容器宽（s = 容器宽 / (arL + arR)），高度按比例超出，上下**等量**裁切。
-  //   R133 曾用「高铺满」，但竖图高铺满后合计宽往往小于容器宽 ⇒ 左右反而留白；
-  //   用户的最终口径是「两页都铺满宽度、上下各裁掉同样多」。
+  // 第一百三十五轮：两侧都是直身构图 ⇒ 按比例模式改走**对称铺满（cover）**：
+  //   哪个方向留白就铺满哪个方向，溢出的那一轴由居中裁切、两侧各一半；
+  //   最终两页都无留白、完整铺满，且始终等比、等高（同一个 s）。规则见 fillBoxOf。
   const portraitPair: boolean = portraitPairOf(aL, aR);
-  if (f === PM_FIT_WIDTH || portraitPair) {
-    s = boxW / (aL + aR);          // 合计宽 = 容器宽（直身对开与「适配宽度」同一条式子）
+  if (portraitPair) {
+    const filled: FillBox = fillBoxOf(boxW, boxH, aL, aR);
+    return { wL: filled.wL, wR: filled.wR, h: filled.h, totalW: filled.wL + filled.wR,
+      align: PF_ALIGN_CENTER, clip: PF_CLIP_ON, s: Math.max(filled.wL / aL, filled.h) };
+  }
+  if (f === PM_FIT_WIDTH) {
+    s = boxW / (aL + aR);          // 合计宽 = 容器宽
   } else if (f === PM_FIT_HEIGHT) {
     s = boxH;                      // 高 = 容器高
   } else {
