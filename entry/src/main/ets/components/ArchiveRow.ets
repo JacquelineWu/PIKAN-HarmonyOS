@@ -21,7 +21,7 @@ import { DC_LABEL_PENDING } from '../common/DirCount';
 import { ROW_GAP_VP } from '../common/RowGap';
 import { HoverGuard } from '../common/HoverGuard';
 // 第一百一十八轮：条目颜色 / 行底色的唯一真值源（四种类型 + 状态变体 + 明暗两套主题）。
-import { rowFgOf, ROW_BG_SELECTED, RC_THEME_DARK } from '../common/RowColor';
+import { rowFgOf, ROW_BG_SELECTED, ROW_BG_HIGHLIGHT, RC_THEME_DARK } from '../common/RowColor';
 // 第一百一十八轮：日期列的唯一真值源（把 fs.Stat.mtime 的**秒**换算成毫秒再格式化）。
 import { metaDateTextOf } from '../common/RowMeta';
 import { decodePx, PreviewEntry, TAG, DOMAIN } from '../model/Preview';
@@ -224,6 +224,9 @@ export struct ArchiveRow {
   @Prop kind: number = 0;       // 0=图片 1=上级 2=目录 3=不支持预览
   @Prop idx: number = 0;
   @Prop selected: boolean = false;
+  /** 第一百二十轮：左栏「当前选中项」高亮（与 selected 不同：selected 是正在预览的那张图，
+   *  本标志是目录树里键盘 / 单击选中的行）。选中只高亮，不打开。 */
+  @Prop highlighted: boolean = false;
   /** 第五十九轮：往上层后「返回前所在子目录」的反色标记。与 selected 完全独立：
    *  不参与 cur / select() / onRowTap / 目录切换，只由 SidebarView 按名字 + 行种类算出。 */
   @Prop inverted: boolean = false;
@@ -281,6 +284,10 @@ export struct ArchiveRow {
   private rowBgColor(): string {
     if (this.inverted) {
       return upReturnBgOf(true, ROW_STRIPE_EVEN);
+    }
+    // 第一百二十轮：选中高亮优先于选中预览色（选中 ≠ 打开，两者可以同时存在）。
+    if (this.highlighted) {
+      return ROW_BG_HIGHLIGHT;
     }
     if (this.selected) {
       return ROW_BG_SELECTED;

@@ -54,6 +54,8 @@ export struct SidebarView {
   @Prop rowCount: number = 0;
   @Prop resumeHint: string = '';
   @Prop cur: number = -1;
+  /** 第一百二十轮：目录树当前选中行（单击 / ↑↓ 只移动它，不打开）。 */
+  @Prop selRow: number = -1;
   /** 第五十九轮：Index 下传的「返回前所在子目录名」；空串表示没有行反色。
    *  与 cur / selected 完全独立，不参与常规选中与目录切换。 */
   @Prop upReturnName: string = '';
@@ -112,6 +114,7 @@ export struct SidebarView {
       kind: item.kind ?? ROW_IMAGE,
       idx: idx,
       selected: (item.itemIndex ?? idx) === this.cur,
+      highlighted: idx === this.selRow,
       // 第五十九轮：只对「返回前所在子目录」那一行反色，其余行默认样式不变。
       inverted: upReturnInvertOf(item.name, this.upReturnName,
         item.kind ?? ROW_IMAGE, ROW_FOLDER, ROW_OTHER),

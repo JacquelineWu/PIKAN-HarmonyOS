@@ -66,12 +66,19 @@ export const FC_KIND_BLANK: number = -1;
 // --------------------------------------------------------------------
 export const FC_ACT_NONE: string = '';
 export const FC_ACT_OPEN: string = 'fcOpen';
+/** 第一百二十轮：复制 / 剪切 / 删除（右键菜单与快捷键共用同一组动作码）。 */
+export const FC_ACT_COPY: string = 'fcCopy';
+export const FC_ACT_CUT: string = 'fcCut';
+export const FC_ACT_DELETE: string = 'fcDelete';
 export const FC_ACT_DETAIL: string = 'fcDetail';
 export const FC_ACT_REVEAL: string = 'fcReveal';
 export const FC_ACT_COPY_PATH: string = 'fcCopyPath';
 export const FC_ACT_COPY_NAME: string = 'fcCopyName';
 
 export const FC_LABEL_OPEN: string = '打开';
+export const FC_LABEL_COPY: string = '复制';
+export const FC_LABEL_CUT: string = '剪切';
+export const FC_LABEL_DELETE: string = '删除';
 /** 官方用词「详情」，对应用户所说的「档案 detail」；Alt+Enter 同义。 */
 export const FC_LABEL_DETAIL: string = '详情';
 /** 用户原话；原生对应「打开所在文件夹」/「在文件夹中显示」。 */
@@ -89,10 +96,13 @@ export const FC_FIELD_PATH: string = '完整路径';
 /** 值缺失时的一律兜底文案，绝不返回空串让面板开天窗。 */
 export const FC_UNKNOWN: string = '--';
 
-/** 一个菜单项：动作码 + 显示文案。 */
+/** 一个菜单项：动作码 + 显示文案 + 是否可用。
+ *  第一百二十轮：`enabled` 由「当前是否有选中项」决定 —— 未选中时复制 / 剪切 / 删除
+ *  等针对项目的动作一律灰显不可点（UI 侧按此禁用点击，Index 侧再兜一层闸门）。 */
 export interface FcMenuItem {
   act: string;
   label: string;
+  enabled: boolean;
 }
 
 /** 详情面板的一行字段。 */
@@ -148,16 +158,22 @@ export function fcHitOf(kind: number): boolean {
  * 未命中行返回空数组 —— 调用方据此**根本不绑定** bindContextMenu，空白区零菜单。
  * 每次返回新数组，零共享可变状态。
  */
-export function fcItemsOf(kind: number): Array<FcMenuItem> {
+export function fcItemsOf(kind: number, selOk: boolean = true): Array<FcMenuItem> {
   if (!fcHitOf(kind)) {
     return [];
   }
+  // 第一百二十轮：在「打开」之后插入 复制 / 剪切 / 删除 三项（与系统档案管理员同序），
+  // 可用性统一取 selOk —— 没有选中项时它们不可点。
+  const on: boolean = selOk === true;
   return [
-    { act: FC_ACT_OPEN, label: FC_LABEL_OPEN },
-    { act: FC_ACT_DETAIL, label: FC_LABEL_DETAIL },
-    { act: FC_ACT_REVEAL, label: FC_LABEL_REVEAL },
-    { act: FC_ACT_COPY_PATH, label: FC_LABEL_COPY_PATH },
-    { act: FC_ACT_COPY_NAME, label: FC_LABEL_COPY_NAME }
+    { act: FC_ACT_OPEN, label: FC_LABEL_OPEN, enabled: on },
+    { act: FC_ACT_COPY, label: FC_LABEL_COPY, enabled: on },
+    { act: FC_ACT_CUT, label: FC_LABEL_CUT, enabled: on },
+    { act: FC_ACT_DELETE, label: FC_LABEL_DELETE, enabled: on },
+    { act: FC_ACT_DETAIL, label: FC_LABEL_DETAIL, enabled: on },
+    { act: FC_ACT_REVEAL, label: FC_LABEL_REVEAL, enabled: on },
+    { act: FC_ACT_COPY_PATH, label: FC_LABEL_COPY_PATH, enabled: on },
+    { act: FC_ACT_COPY_NAME, label: FC_LABEL_COPY_NAME, enabled: on }
   ];
 }
 

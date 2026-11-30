@@ -130,6 +130,10 @@ import { SPLIT_DIVIDER_W,
 // 第一百一十九轮：三个排序按钮的状态机 / 图案 / 文案的唯一真值源。
 import { SF_NAME, SF_DATE, SF_SIZE, SortState, sortFieldOf, sortAscFor,
   sortAfterTapOf, sortStatusOf } from '../common/SortFields';
+// 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
+import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnSelAfterRemoveOf,
+  tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
+  tnActionStatusOf, tnDeleteAskOf } from '../common/TreeNav';
 import { decodeEdgeOf, reuseEdgeOf, shouldReuseDecoded,
   decodeKeyOf } from '../common/DecodeCache';
 import { rawPrefetchWanted } from '../common/RawCache';
@@ -287,7 +291,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R119';
+const ESC_BUILD_TAG: string = 'R120';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1317,6 +1321,12 @@ struct Index {
   /** 第一百一十九轮：排序拆成「字段 + 每字段各自的方向」。
    *  · sortField：当前按哪一列排（SF_NAME / SF_DATE / SF_SIZE）；
    *  · 三个方向互相独立 —— 点日期排序不会改 nameAsc，切回档案名仍用原方向。 */
+  /** 第一百二十轮：目录树当前选中行（只高亮，不打开）；-1 = 未选中。 */
+  @State selRow: number = -1;
+  /** 删除二次确认（只读应用里唯一的写操作，必须确认后才执行）。 */
+  @State delAskOn: boolean = false;
+  @State delName: string = '';
+  private delRow: number = -1;
   @State sortField: number = SF_NAME;
   @State sortNameAsc: boolean = true;
   @State sortDateAsc: boolean = true;
@@ -5518,13 +5528,29 @@ struct Index {
 
   /** 点左栏某一行：按行的种类分发（图片 / 上级 / 子文件夹 / 文本 / 不支持预览的文件）。
    *  对应 Win64 FsEntry 的 ItemIndex 单向挂钩。 */
+  /** 第一百二十轮：**单击只选中并高亮，绝不打开**（打开由双击 / 回车触发）。
+   *  与键盘 ↑↓ 完全同一套语义：selRow 是唯一「选中」真值源。 */
   private onRowTap(rowIdx: number): void {
     this.markUserActive();   // 第六十四轮：点左栏档案行不算空闲
     if (rowIdx < 0 || rowIdx >= this.rows.length) {
       return;
     }
     const r: ImageItem = this.rows[rowIdx];
+    this.selRow = rowIdx;
+    this.status = tnSelectStatusOf(r.name) + ' · ' + ESC_BUILD_TAG;
+  }
+
+  /** 第一百二十轮：**打开**当前项（双击 / 回车共用）。目录 → 进入；文件 → 预览。
+   *  打开与选中严格分离：本方法不改变 selRow 的语义，只执行「打开」。 */
+  private openRowAt(rowIdx: number): void {
+    this.markUserActive();
+    if (rowIdx < 0 || rowIdx >= this.rows.length) {
+      this.status = tnOpenHintOf(false, 0) + ' · ' + ESC_BUILD_TAG;
+      return;
+    }
+    const r: ImageItem = this.rows[rowIdx];
     const kind: number = r.kind ?? ROW_IMAGE;
+    this.selRow = rowIdx;
     if (kind === ROW_UP) {
       this.browseUp();
       return;
@@ -9565,6 +9591,35 @@ struct Index {
       this.copyTextSelection();
       return;
     }
+    // 第一百二十轮：目录树键盘交互 —— 与鼠标同一套语义（选中 ≠ 打开）。
+    //  · ↑ / ↓：只移动高亮，绝不打开；
+    //  · 回车：打开当前高亮项；
+    //  · Delete / Backspace：删除（带二次确认）；
+    //  · Ctrl+C / Ctrl+X：复制 / 剪切，与右键菜单走同一收口 applyTreeAction。
+    if (code === KeyCode.KEYCODE_DPAD_UP || code === KeyCode.KEYCODE_DPAD_DOWN) {
+      this.selRow = tnMoveOf(this.selRow, code === KeyCode.KEYCODE_DPAD_UP ? -1 : 1,
+        this.rows.length);
+      if (this.selRow >= 0 && this.selRow < this.rows.length) {
+        this.status = tnSelectStatusOf(this.rows[this.selRow].name) + ' · ' + ESC_BUILD_TAG;
+      }
+      return;
+    }
+    if (code === KeyCode.KEYCODE_ENTER || code === KeyCode.KEYCODE_NUMPAD_ENTER) {
+      this.openSelectedRow();
+      return;
+    }
+    if (code === KeyCode.KEYCODE_FORWARD_DEL || code === KeyCode.KEYCODE_DEL) {
+      this.applyTreeAction(TN_ACT_DELETE, this.selRow);
+      return;
+    }
+    if (this.ctrlDown && code === KeyCode.KEYCODE_C) {
+      this.applyTreeAction(TN_ACT_COPY, this.selRow);
+      return;
+    }
+    if (this.ctrlDown && code === KeyCode.KEYCODE_X) {
+      this.applyTreeAction(TN_ACT_CUT, this.selRow);
+      return;
+    }
     // 第二十五轮：诊断层开关 Ctrl+D（不占任何 UI 空间，回归复查一键展开）。
     if (this.ctrlDown && code === KeyCode.KEYCODE_D) {
       this.toggleDiagOverlay();
@@ -10344,6 +10399,8 @@ struct Index {
             rowCount: this.rowCount,
             resumeHint: this.resumeHint,
             cur: this.cur,
+            // 第一百二十轮：目录树选中行（单击 / ↑↓ 只高亮，不打开）。
+            selRow: this.selRow,
             // 第五十九轮：往上层落地后的反色标记（空串 = 无反色），与 cur 并列下传。
             upReturnName: this.upReturnName,
             listCollapsed: this.listCollapsed,
@@ -10366,12 +10423,10 @@ struct Index {
               this.onRowTap(i);
             },
             onDblTap: (i: number): void => {
-              // Win64 7ff850d：双击档案名切换全屏（只对图片行生效）
-              const r: ImageItem | undefined = this.rows[i];
-              if (r !== undefined && (r.kind ?? ROW_IMAGE) === ROW_IMAGE) {
-                this.undoLastClickZoom();
-                this.toggleFull();
-              }
+              // 第一百二十轮：双击 = **打开**（目录进入 / 文件预览），与回车同一条路径。
+              // 全屏仍由 F / F11 / 双击画布提供，不再占用列表双击。
+              this.undoLastClickZoom();
+              this.openRowAt(i);
             },
             onAction: (act: string): void => {
               this.doAction(act);
@@ -11112,17 +11167,21 @@ struct Index {
               Row() {
                 Text(it.label)
                   .fontSize(13)
-                  .fontColor('#e8ecf4')
+                  // 第一百二十轮：enabled=false（未选中任何项）时灰显，点也不执行。
+                  .fontColor(it.enabled ? '#e8ecf4' : '#59616f')
               }
               .width('100%')
               .height(FC_MENU_ITEM_H)
               .padding({ left: 12, right: 12 })
-              .backgroundColor(this.ctxMenuHover === it.act ? '#333b4a' : '#00000000')
+              .backgroundColor(this.ctxMenuHover === it.act && it.enabled ? '#333b4a' : '#00000000')
               .borderRadius(4)
               .onHover((on: boolean) => {
-                this.ctxMenuHover = on ? it.act : '';
+                this.ctxMenuHover = on && it.enabled ? it.act : '';
               })
               .onClick(() => {
+                if (!it.enabled) {
+                  return;
+                }
                 const act: string = it.act;
                 const idx: number = this.ctxMenuIdx;
                 this.ctxMenuOn = false;
@@ -11142,6 +11201,56 @@ struct Index {
         .height('100%')
         .position({ x: 0, y: 0 })
         .zIndex(21)
+      }
+
+      // 第一百二十轮：删除二次确认（删除不可撤销，必须显式确认）。
+      if (this.delAskOn) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column() {
+            Text(tnDeleteAskOf(this.delName))
+              .fontSize(13)
+              .fontColor('#e8ecf4')
+              .textAlign(TextAlign.Center)
+              .margin({ bottom: 14 })
+            Row() {
+              Button('取消')
+                .type(ButtonType.Normal)
+                .fontSize(12)
+                .fontColor('#cfd6e4')
+                .backgroundColor('#333b4a')
+                .borderRadius(6)
+                .height(28)
+                .padding({ left: 14, right: 14 })
+                .margin({ right: 10 })
+                .onClick(() => {
+                  this.delAskOn = false;
+                  this.delRow = -1;
+                  this.status = '已取消删除 · ' + ESC_BUILD_TAG;
+                })
+              Button('删除')
+                .type(ButtonType.Normal)
+                .fontSize(12)
+                .fontColor('#ffffff')
+                .backgroundColor('#a8443f')
+                .borderRadius(6)
+                .height(28)
+                .padding({ left: 14, right: 14 })
+                .onClick(() => {
+                  this.confirmDelete();
+                })
+            }
+            .justifyContent(FlexAlign.Center)
+          }
+          .width(280)
+          .padding(16)
+          .backgroundColor('#262b35')
+          .border({ width: 1, color: '#3a4150' })
+          .borderRadius(8)
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#00000066')
+        .zIndex(22)
       }
 
       // 第七十六轮：预览区「相片右键菜单」浮层。只由预览区相片上右键 Press 上抛窗口坐标，
@@ -12258,6 +12367,88 @@ struct Index {
    *  · 「打开所在目录」按原生「在文件夹中显示」语义：目标层不同才真实重列举，
    *    已在所在层则直接定位并高亮该档案；父级判不出给明确提示，不静默无反应。
    *  · 复制走既有 pasteboard 链（第五十一轮同款），失败有明确提示。 */
+  // ------------------------------------------------------------------
+  // 第一百二十轮：目录树条目操作（复制 / 剪切 / 删除）的唯一收口
+  // ------------------------------------------------------------------
+
+  /** 复制 / 剪切 / 删除的唯一实现 —— 右键菜单与键盘快捷键都走这里，结果必然一致。
+   *  · 未选中 / 不可操作：明确提示，不静默；
+   *  · 复制 / 剪切：把「真实路径」写进系统剪贴板（可粘贴到文件管理器）；
+   *  · 删除：先弹二次确认，确认后才真正调用 fs 删除（只读授权下会明确失败）。 */
+  private applyTreeAction(act: string, rowIdx: number): void {
+    this.markUserActive();
+    const hasSel: boolean = rowIdx >= 0 && rowIdx < this.rows.length;
+    if (!hasSel) {
+      this.status = tnActionStatusOf(act, '', false) + ' · 未选中任何项 · ' + ESC_BUILD_TAG;
+      return;
+    }
+    const r: ImageItem = this.rows[rowIdx];
+    const kind: number = r.kind ?? ROW_IMAGE;
+    if (!tnActionEnabledOf(true, kind)) {
+      this.status = '该项不支持此操作 · ' + ESC_BUILD_TAG;
+      return;
+    }
+    if (act === TN_ACT_DELETE) {
+      this.delRow = rowIdx;
+      this.delName = r.name;
+      this.delAskOn = true;
+      this.status = tnDeleteAskOf(r.name);
+      return;
+    }
+    const text: string = realPathOf(r.uri);
+    const data: pasteboard.PasteData =
+      pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+    pasteboard.getSystemPasteboard().setData(data)
+      .then(() => {
+        this.status = tnActionStatusOf(act, r.name, true) + ' · ' + ESC_BUILD_TAG;
+      })
+      .catch(() => {
+        this.status = tnActionStatusOf(act, r.name, false) + ' · ' + ESC_BUILD_TAG;
+      });
+  }
+
+  /** 删除确认后的真正执行：目录 rmdir、文件 unlink；成功后从列表移除并修正选中下标。
+   *  失败（只读授权 / 系统拒绝）给明确失败文案，绝不假装成功。 */
+  private confirmDelete(): void {
+    const idx: number = this.delRow;
+    this.delAskOn = false;
+    this.delRow = -1;
+    if (idx < 0 || idx >= this.rows.length) {
+      return;
+    }
+    const r: ImageItem = this.rows[idx];
+    const kind: number = r.kind ?? ROW_IMAGE;
+    const done = (): void => {
+      const next: Array<ImageItem> = [];
+      for (let i = 0; i < this.rows.length; i++) {
+        if (i !== idx) {
+          next.push(this.rows[i]);
+        }
+      }
+      this.rows = next;
+      this.dataSource.reload(this.rows);
+      this.selRow = tnSelAfterRemoveOf(idx, next.length);
+      this.status = tnActionStatusOf(TN_ACT_DELETE, r.name, true) + ' · ' + ESC_BUILD_TAG;
+    };
+    const fail = (): void => {
+      this.status = tnActionStatusOf(TN_ACT_DELETE, r.name, false) + ' · ' + ESC_BUILD_TAG;
+    };
+    if (tnIsDirOf(kind)) {
+      fs.rmdir(r.uri).then(done).catch(fail);
+    } else {
+      fs.unlink(r.uri).then(done).catch(fail);
+    }
+  }
+
+  /** 回车 = 打开当前高亮项（与双击同一条路径）。 */
+  private openSelectedRow(): void {
+    if (this.selRow < 0 || this.selRow >= this.rows.length) {
+      this.status = tnOpenHintOf(false, 0) + ' · ' + ESC_BUILD_TAG;
+      return;
+    }
+    this.openRowAt(this.selRow);
+  }
+
   private onFileContextAction(act: string, rowIdx: number): void {
     this.markUserActive();   // 第六十四轮：菜单动作也算用户输入，空闲闸门重新计时
     if (rowIdx < 0 || rowIdx >= this.rows.length) {
@@ -12273,7 +12464,13 @@ struct Index {
     const hint: string = fcStatusHintOf(act, r.name);
 
     if (act === FC_ACT_OPEN) {
-      this.onRowTap(rowIdx);
+      // 第一百二十轮：「打开」= 真正的打开（与双击 / 回车同一路径），不再是「选中」。
+      this.openRowAt(rowIdx);
+      return;
+    }
+    // 第一百二十轮：复制 / 剪切 / 删除 —— 与 Ctrl+C / Ctrl+X / Delete 共用同一收口。
+    if (act === TN_ACT_COPY || act === TN_ACT_CUT || act === TN_ACT_DELETE) {
+      this.applyTreeAction(act, rowIdx);
       return;
     }
     if (act === FC_ACT_DETAIL) {
@@ -12335,7 +12532,9 @@ struct Index {
     if (!fcHitOf(kind)) {
       return;
     }
-    const items: Array<FcMenuItem> = fcItemsOf(kind);
+    // 第一百二十轮：右键先把该行设为「当前选中项」，菜单的可用状态据此生效。
+    this.selRow = rowIdx;
+    const items: Array<FcMenuItem> = fcItemsOf(kind, true);
     const h: number = fcMenuHeightOf(items.length);
     const pos: FcMenuPos = fcMenuPosOf(x, y, this.lastRootW, this.lastRootH,
       FC_MENU_W, h);

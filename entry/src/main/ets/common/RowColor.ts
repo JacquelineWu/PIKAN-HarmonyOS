@@ -136,6 +136,10 @@ export function rowFgOf(kind: number, selected: boolean, inverted: boolean,
 
 /** 行底色（选中高亮用的那一种）也从这里取，避免组件里再散落色值。 */
 export const ROW_BG_SELECTED: string = '#1f2730';
+/** 第一百二十轮：目录树「选中项」高亮底色（与 selected 的预览色区分：偏蓝、更亮一档）。
+ *  文字色不变 —— 高亮只换底，不动类型色，四类颜色语义仍然可读。 */
+export const ROW_BG_HIGHLIGHT: string = '#2c3f5e';
+
 /** 悬停不改文字色：悬停期间与常态**完全同色**，这里显式给出判据供测试/文档引用。 */
 export function rowFgOnHoverOf(kind: number, selected: boolean, inverted: boolean,
   theme: number = RC_THEME_DARK): string {
