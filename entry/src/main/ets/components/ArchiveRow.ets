@@ -20,6 +20,10 @@ import { DC_LABEL_PENDING } from '../common/DirCount';
 // 第七十六轮：名称栏 → 大小 / 内容数目栏的间距真值源（5mm ↔ 5vp），两个分支共用同一常量。
 import { ROW_GAP_VP } from '../common/RowGap';
 import { HoverGuard } from '../common/HoverGuard';
+// 第一百一十八轮：条目颜色 / 行底色的唯一真值源（四种类型 + 状态变体 + 明暗两套主题）。
+import { rowFgOf, ROW_BG_SELECTED, RC_THEME_DARK } from '../common/RowColor';
+// 第一百一十八轮：日期列的唯一真值源（把 fs.Stat.mtime 的**秒**换算成毫秒再格式化）。
+import { metaDateTextOf } from '../common/RowMeta';
 import { decodePx, PreviewEntry, TAG, DOMAIN } from '../model/Preview';
 
 /** 左栏行种类 */
@@ -42,18 +46,7 @@ export const ROW_TEXT: number = 4;
  *  第七十六轮：名称栏与大小 / 内容数目栏之间统一 5mm（项目 1mm↔1vp 口径 = 5vp）。 */
 const ROW_STRIPE_EVEN: string = '#1e242e';
 const ROW_STRIPE_ODD: string = '#161a21';
-const ROW_SELECTED_BG: string = '#1f2730';
-
-/** 时间戳 → 'YY-MM-DD HH:mm'，用于左栏「日期」列（Win64 三栏档案列表）。 */
-function fmtDate(ms: number): string {
-  if (ms <= 0) {
-    return '--';
-  }
-  const d: Date = new Date(ms);
-  const p = (v: number): string => (v < 10 ? '0' + v : '' + v);
-  return (d.getFullYear() % 100).toString().padStart(2, '0') + '-' + p(d.getMonth() + 1) + '-' +
-    p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
-}
+// 选中行底色：第一百一十八轮起由 common/RowColor.ROW_BG_SELECTED 统一提供（组件内不再写死）。
 
 /** 字节数 → 'B / KB / MB'，左栏「字节」列用；Index 左上角信息浮层也在用（R39 随行组件迁出并导出）。 */
 export function fmtBytes(n: number): string {
@@ -275,25 +268,13 @@ export struct ArchiveRow {
     this.hoverPx = undefined;
   }
 
-  /** 第七十五轮：名称右侧符号列已整体移除，只服务它的专用配色方法一并清理；
-   *  名称 / 字节 / 日期三列配色继续由 labelColor() 与 upReturnFgOf() 逐字保留。 */
+  /** 第一百一十八轮：名称列颜色不再在本组件里写死，统一由 common/RowColor 决定。
+   *  规则与优先级（目录优先于文件类型判定）全部在 `rowClassOf / rowFgOf` 里，
+   *  这里只把「行种类 + 选中态 + 反色态」传进去。
+   *  · 悬停不参与取色（悬停只弹缩略图浮层，行内文字保持原色，避免闪动）；
+   *  · 选中态是同色相提亮一档，不是一律白色 —— 类型色身份与可读性同时保住。 */
   private labelColor(): string {
-    if (this.inverted) {
-      return upReturnFgOf(true, '#8fb8e8');
-    }
-    if (this.selected) {
-      return '#e8ecf4';
-    }
-    if (this.kind === ROW_FOLDER || this.kind === ROW_UP) {
-      return '#8fb8e8';
-    }
-    if (this.kind === ROW_OTHER) {
-      return '#6b7280';
-    }
-    if (this.kind === ROW_TEXT) {
-      return '#d8c78a';
-    }
-    return '#e2a8cf';
+    return rowFgOf(this.kind, this.selected, this.inverted, RC_THEME_DARK);
   }
 
   /** 「梅花间竹」交替底色：选中态优先，其余按 idx 奇偶两色成格（2026-11-11）。 */
@@ -302,7 +283,7 @@ export struct ArchiveRow {
       return upReturnBgOf(true, ROW_STRIPE_EVEN);
     }
     if (this.selected) {
-      return ROW_SELECTED_BG;
+      return ROW_BG_SELECTED;
     }
     return (this.idx % 2) === 0 ? ROW_STRIPE_EVEN : ROW_STRIPE_ODD;
   }
@@ -451,7 +432,9 @@ export struct ArchiveRow {
             .maxLines(1)
             .margin({ left: ROW_GAP_VP })   // R76：档案名栏 ↔ 档案大小栏 5mm
         }
-        Text(this.mtime > 0 ? fmtDate(this.mtime) : '--')
+        // 第一百一十八轮：fs.Stat.mtime 是**秒**，必须换算成毫秒再格式化，
+        // 否则会显示 1970 年（旧代码正是直接 new Date(秒)）。
+        Text(metaDateTextOf(this.mtime))
           .fontSize(10)
           .fontColor(upReturnFgOf(this.inverted, '#6b7385'))
           .width(this.colDateW)   // R77：adaptive 动态列宽（按日期格式内容长度）
