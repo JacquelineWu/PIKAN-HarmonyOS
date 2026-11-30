@@ -160,15 +160,15 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
       checked: playing === true, enabled: true, sw: true, kind: 'toggle' },
     { act: PM_ACT_FULL, label: PM_LABEL_FULL,
       checked: fullscreen === true, enabled: true, sw: true, kind: 'toggle' },
-    // 第一百二十九轮：两个新控制项固定排在最后，前面五项顺序 / 语义一字未改。
+    // 第一百二十九轮：新增控制项「显示档案名」固定排在最后，前面五项顺序 / 语义一字未改。
+    // 第一百三十四轮：菜单里**不再出现「预览适配方式」文字**（下拉菜单已移除），
+    // 适配方式改由用户手动选择 / 内部状态决定，菜单只保留 6 项。
     { act: PM_ACT_NAME, label: PM_LABEL_NAME,
-      checked: nameOn !== false, enabled: true, sw: true, kind: 'toggle' },
-    { act: PM_ACT_FIT, label: PM_LABEL_FIT + '：' + pmFitLabelOf(fit),
-      checked: pmFitOf(fit) !== PM_FIT_CONTAIN, enabled: true, sw: false, kind: 'picker' }
+      checked: nameOn !== false, enabled: true, sw: true, kind: 'toggle' }
   ];
 }
 
-/** 菜单项数（第一百二十九轮起恒 7：1 动作 + 5 开关 + 1 选择器）。 */
+/** 菜单项数（第一百三十四轮起恒 6：1 动作 + 5 开关，无选择器行）。 */
 export function pmItemCountOf(): number {
   return pmItemsOf().length;
 }
@@ -181,14 +181,13 @@ export function pmSwitchActsOf(): Array<string> {
 
 /** 菜单顺序是否严格符合要求 —— 静态契约与 UI 共用的唯一判据。 */
 export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
-  return items.length === 7 &&
+  return items.length === 6 &&
     items[0].act === PM_ACT_EXIF && items[0].sw === false &&
     items[1].act === PM_ACT_SPREAD && items[1].sw === true &&
     items[2].act === PM_ACT_SR && items[2].sw === true &&
     items[3].act === PM_ACT_SLIDE && items[3].sw === true &&
     items[4].act === PM_ACT_FULL && items[4].sw === true &&
-    items[5].act === PM_ACT_NAME && items[5].sw === true && items[5].kind === 'toggle' &&
-    items[6].act === PM_ACT_FIT && items[6].kind === 'picker';
+    items[5].act === PM_ACT_NAME && items[5].sw === true && items[5].kind === 'toggle';
 }
 
 /** 每个开关的默认状态（进入应用、未被用户拨动时的初始值）。
