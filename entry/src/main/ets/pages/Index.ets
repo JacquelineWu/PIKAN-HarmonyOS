@@ -292,7 +292,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R126';
+const ESC_BUILD_TAG: string = 'R127';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7619,6 +7619,18 @@ struct Index {
     return this.spreadB;
   }
 
+  /** 第一百二十七轮：右页此刻的条目。
+   *  下标非法时回落到**左页**（当前张）—— 名条绝不留空，也不会显示上一对残留的名字。
+   *  与图片同源：右页图读的也是 `items[spreadB]`，名条读同一个下标。 */
+  private spreadRightItem(): ImageItem | undefined {
+    const b: number = this.spreadB;
+    if (b >= 0 && b < this.items.length) {
+      return this.items[b];
+    }
+    return this.curItem();
+  }
+
+
   /** 重算对开配对（第五十六轮）：**以左侧图片比例为准**。
    *   · 左图 portrait（h>w）→ 只要还有可配对的另一张，就保留右侧预览图并显示在右侧；
    *     右图是 landscape / portrait / square 一律不参与判断。
@@ -10412,7 +10424,14 @@ struct Index {
    *  入参 uri 就是这一页真正画着的那张 —— 左右两页各取各的，名称与图片一一对应。 */
   @Builder
   spreadNameBar(uri: string, w: number, halfMode: boolean) {
-    Text(this.spreadNameOf(uri))
+    // 第一百二十七轮：**名称必须跟着当前那张图走**。
+    //  · 名字不再用「按 uri 反查 items」——视图没刷新时 items 可能是旧的、uri 也可能对不上；
+    //  · 左页直接取 curItem()（当前张的镜像），右页由调用方传入 spreadRightItem()，
+    //    两者在任何时刻都与真正画着的那张图同源，切图必然同步。
+    // 水平居中：textAlign(Center) 负责单行文字居中（不换行时它就是唯一生效的居中式），
+    // align(Alignment.Center) 兜住「文字内容框窄于组件」的情况 —— 双保险，
+    // 保证名字永远落在**页面正中央**，而不是靠左。
+    Text(this.nameOnPageOf(uri))
       .fontSize(SPREAD_NAME_FONT)
       .fontColor(SPREAD_NAME_FG)
       // 描边 = 文字自己的对比度来源（无底板后必须靠它压住亮背景）。
@@ -10421,11 +10440,31 @@ struct Index {
       .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
       .textAlign(TextAlign.Center)
+      .align(Alignment.Center)
       .width(w)
       // 与图片**同一个坐标原点**（页框左上角）—— 两者都按同一套坐标放置，
       // 所以名条与图像在设计上就是同一层级的两个元素，直接叠在图像底部。
       .position({ x: 0, y: this.nameTextTopOf(w, halfMode) })
       .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  /** 这一页此刻该显示的名字。uri 为空 / 不在序列里时**不返回空串**，
+   *  而是回落到「当前张」的名字 —— 宁可显示近似的名字，也不要在图上留一片空白。 */
+  private nameOnPageOf(uri: string): string {
+    const cur: ImageItem | undefined = this.curItem();
+    const right: ImageItem | undefined = this.spreadRightItem();
+    // 右页优先（它的 uri 由调用方给出且与 items[spreadB] 同源），否则用当前张。
+    if (right !== undefined && right.uri === uri) {
+      return right.name;
+    }
+    if (cur !== undefined && cur.uri === uri) {
+      return cur.name;
+    }
+    // uri 两边都对不上（切图瞬间 / 旧引用）：回落到当前张的名字，绝不留空。
+    if (cur !== undefined) {
+      return cur.name;
+    }
+    return this.spreadNameOf(uri);
   }
 
   /** 名条文字的纵向位置：贴近页框底边，留 SPREAD_NAME_INSET 的空气。
