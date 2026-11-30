@@ -135,6 +135,23 @@ export function faceBoxesOf(rects: Array<RawFaceRect>, probs: Array<number>,
   return out;
 }
 
+/** 一次检测的**完整结果**（可缓存）：原始矩形 + 置信度 + 检测图与显示朝向尺寸。
+ *
+ *  第一百三十九轮：缓存必须存「原始像素矩形」而不是「已经换算成 vp 的框」——
+ *  后者绑定的是检测那一刻的页框尺寸，窗口 / 适配方式一变就对不上（旧实现会让框
+ *  位置漂移，重排时还会把旧基准混进来）。原始矩形与显示朝向一起存，随时按当前页框
+ *  重新换算，永远与图片显示尺寸一致，而且**不需要重新推理**。
+ */
+export interface FaceScan {
+  /** 检测输入图（显示朝向）的像素宽 / 高。 */
+  width: number;
+  height: number;
+  /** 原始矩形（像素，检测输入图坐标系）。 */
+  rects: Array<RawFaceRect>;
+  /** 与 rects 一一对应的置信度。 */
+  probs: Array<number>;
+}
+
 /** 预览内容是否变了（决定要不要重新检测 / 重新换算）。
  *  只有「换了图 / 换了朝向 / 换了页框尺寸」才需要动；纯缩放走图片层 scale，不必重算。 */
 export function faceRescanOf(oldUri: string, newUri: string,
