@@ -291,7 +291,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R120';
+const ESC_BUILD_TAG: string = 'R121';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -9594,8 +9594,12 @@ struct Index {
     // 第一百二十轮：目录树键盘交互 —— 与鼠标同一套语义（选中 ≠ 打开）。
     //  · ↑ / ↓：只移动高亮，绝不打开；
     //  · 回车：打开当前高亮项；
-    //  · Delete / Backspace：删除（带二次确认）；
+    //  · Delete（专用删除键）：删除（带二次确认）；
     //  · Ctrl+C / Ctrl+X：复制 / 剪切，与右键菜单走同一收口 applyTreeAction。
+    // 第一百二十一轮纠偏：R120 误把 **Backspace（KEYCODE_DEL）** 也算进「删除」，
+    //   于是 ①「退格上移一级」被吃掉 ② 手滑按退格会弹出删除确认（有误删风险）。
+    //   现在只有**专用删除键** KEYCODE_FORWARD_DEL 才删；Backspace 交回下方
+    //   `case KEYCODE_DEL / KEYCODE_BACK` → browseUp()（与工具行「←」同一收口）。
     if (code === KeyCode.KEYCODE_DPAD_UP || code === KeyCode.KEYCODE_DPAD_DOWN) {
       this.selRow = tnMoveOf(this.selRow, code === KeyCode.KEYCODE_DPAD_UP ? -1 : 1,
         this.rows.length);
@@ -9608,7 +9612,7 @@ struct Index {
       this.openSelectedRow();
       return;
     }
-    if (code === KeyCode.KEYCODE_FORWARD_DEL || code === KeyCode.KEYCODE_DEL) {
+    if (code === KeyCode.KEYCODE_FORWARD_DEL) {
       this.applyTreeAction(TN_ACT_DELETE, this.selRow);
       return;
     }
@@ -9699,7 +9703,8 @@ struct Index {
         break;
       case KeyCode.KEYCODE_DEL:
       case KeyCode.KEYCODE_BACK:
-        // 退格 = 往上层目录（Win64 77f7b6b）；不在目录浏览态时给一句提示
+        // 退格 / 系统返回键 = 往上层目录（Win64 77f7b6b）；不在目录浏览态时给一句提示。
+        // 第一百二十一轮：这是 Backspace 的**唯一**归宿 —— 删除只走 KEYCODE_FORWARD_DEL。
         this.browseUp();
         break;
       case KeyCode.KEYCODE_F11:
