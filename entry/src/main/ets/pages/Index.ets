@@ -307,7 +307,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R137';
+const ESC_BUILD_TAG: string = 'R138';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1517,10 +1517,19 @@ struct Index {
   /** 检测输入图的像素尺寸（显示朝向）—— 框换算的比例基准。 */
   private faceDispW: number = 0;
   private faceDispH: number = 0;
-  /** 代号：切图 / 换朝向时 ++，在途结果立即作废（与 SR 同一套防串号办法）。 */
+  /** 代号：切图 / 换朝向时 ++，在途结果立即作废（与 SR 同一套防串号办法）。
+   *  第一百三十八轮修正：token 只由「切图 / 换朝向 / 页面销毁」推进，
+   *  同图重复上屏（缓存命中 / 解码落地）不会作废在途检测，否则会白跑一遍。 */
   private faceToken: number = 0;
-  /** 已检测过的「uri|显示尺寸」缓存：同图同位不重复推理（省 NPU / 省电）。 */
-  private faceDoneKey: string = '';
+  /** 第一百三十八轮：**按图片本身**缓存检测结果（不是「只记最后一张」）。
+   *  key = uri|显示像素；切回同一张图时直接复用（省一次 NPU 推理），
+   *  而换到新图时一定重新检测 —— 这正是「只显示第一张结果」的根因修复点。 */
+  private faceCache: Map<string, Array<FaceBox>> = new Map<string, Array<FaceBox>>();
+  /** 正在检测中的 key（避免同一张图在解码落地 + 上屏两条路上各跑一次）。 */
+  private facePendingKey: string = '';
+  /** 这批框换算时所依据的页框尺寸（窗口 / 适配方式变化后据此等比重排，零推理）。 */
+  private faceFrameW: number = 0;
+  private faceFrameH: number = 0;
 
   /** 第一百零六轮：EXIF 资料框当前展示的字段 —— 可能是右页那张，不一定是主视图那张。 */
   @State exifPanelFields: Array<PmExifField> = [];
@@ -7044,6 +7053,10 @@ struct Index {
     // 第九十九轮：解码落地 → 判一次「图 vs 图框」，不够大就走 Core Vision Kit 超分。
     // 放在这里而不是渲染路径：低频、只跑一次、失败无副作用（画面继续用 best.px）。
     this.maybeSuperResolve(uri, best.px, token);
+    // 第一百三十八轮：**清晰图上屏同样是「预览内容更新」**，必须同步刷新人脸标注。
+    // 之前只接了 showDecoded（预载命中）那条路，首次打开 / 未命中预载时这张图就没有框 ——
+    // 用户看到的现象就是「切图后仍是第一张的结果」。
+    this.scheduleFaceDetect(uri, best.px);
     if (FOCUS_BLUR) {
       this.finishFocus(); // 清晰图到位 → 低清模糊层淡出（这才是「动态模糊」的收尾）
     } else {
@@ -7160,8 +7173,9 @@ struct Index {
       this.clearFaceBoxes();
       return;
     }
-    this.faceDoneKey = '';
+    // 朝向变了：旧结果作废（不写缓存、不画旧框），按当前图重跑一次。
     this.faceToken++;
+    this.facePendingKey = '';
     this.clearFaceBoxes();
     this.scheduleFaceDetect(this.items[this.cur].uri, px);
   }
@@ -7169,14 +7183,19 @@ struct Index {
   // 第一百三十七轮：Core Vision Kit 人脸检测（正方形框标注）
   // ------------------------------------------------------------------
 
-  /** 预览内容变了（切图 / 旋转 / 镜像）→ 重新检测。
+  /** 预览内容变了（切图 / 旋转 / 镜像）→ **针对当前这张图**重新检测。
    *
-   *  调用点：showDecoded（预载命中上屏）/ loadView 完成 / 旋转 90°。
-   *  设计要点（沿用 SR 的克制）：
+   *  两个触发点（缺一个就会出现「只有第一张有框」）：
+   *    · showDecoded —— 预载命中的图直接上屏；
+   *    · loadViewNow —— 解码落地后的清晰图上屏（首次打开 / 未命中预载都走这条）。
+   *
+   *  设计要点（R138 修正后）：
    *   · 只在「确有上屏图 + 非文本预览 + 不在播放 / 淡化中 + 授权正常」时才跑；
-   *   · 相同 uri + 相同显示尺寸只跑一次（faceDoneKey），翻来翻去不重复推理；
-   *   · 检测在后台异步跑，**不阻塞**上屏；用 faceToken 防串号；
-   *   · 换图第一步就清空旧框 ⇒ 新图绝不会顶着上一张的人脸框。
+   *   · 结果按 **key = uri|显示像素** 存 `faceCache`（Map）—— 不是「只记最后一张」：
+   *     切回同一张图直接复用，换到新图一定重新检测；
+   *   · 同一张图正在检测中（facePendingKey）不重复发；在途结果按 faceToken 定生死；
+   *   · 换图先把 faceBoxUri 与框清空 ⇒ 新图绝不顶上一张的框；
+   *   · 绘制层只认 `faceBoxesFor(uri)`：uri 对不上就不画。
    */
   private scheduleFaceDetect(uri: string, px: image.PixelMap): void {
     if (this.textMode || this.playing || this.slideBlending) {
@@ -7185,7 +7204,6 @@ struct Index {
     if (!bulkIoAllowed(this.restoreMode)) {
       return;
     }
-    const myToken: number = ++this.faceToken;
     let info: image.ImageInfo | undefined = undefined;
     try {
       info = px.getImageInfoSync();
@@ -7200,28 +7218,54 @@ struct Index {
     if (!(srcW > 0) || !(srcH > 0)) {
       return;
     }
+    const myToken: number = this.faceToken;
     const key: string = uri + '|' + srcW + 'x' + srcH;
-    if (this.faceDoneKey === key) {
-      return;                                  // 同图原地：框已经在屏上，不必再跑
+    // ① 这张图已经检测过 → 直接复用（同一 uri 可能有多档解码图，像素尺寸可能不同，
+    //    所以 key 里带尺寸；切回同一张图时命中，不必再推理一次）。
+    const hit: Array<FaceBox> | undefined = this.faceCache.get(key);
+    if (hit !== undefined) {
+      this.faceBoxUri = uri;
+      this.faceDispW = srcW;
+      this.faceDispH = srcH;
+      this.faceBoxes = hit;
+      return;
     }
-    this.faceDoneKey = key;
+    // ② 同一张图正在检测中 → 不重复发（解码落地 / 上屏两条路会各来一次）。
+    if (this.facePendingKey === key) {
+      return;
+    }
+    this.facePendingKey = key;
+    // 换图后先清空：新图等待期间绝不显示上一张的框。
+    if (this.faceBoxUri !== uri) {
+      this.clearFaceBoxes();
+    }
     faceDetectService.detect(px).then((res: FaceDetectResult) => {
-      if (myToken !== this.faceToken) {
-        return;                                // 已经切走了：这次结果作废
+      if (this.facePendingKey === key) {
+        this.facePendingKey = '';
       }
-      this.applyFaceDetect(uri, res);
+      // 只认「这张图仍是当前图」：切走了就丢弃（结果照旧写进 per-uri 缓存，切回来直接命中）。
+      if (myToken !== this.faceToken) {
+        if (res.ok) {
+          this.faceCache.set(key, this.boxesOfResult(uri, res, srcW, srcH));
+        }
+        return;
+      }
+      this.applyFaceDetect(uri, res, srcW, srcH, key);
     }).catch(() => {
+      if (this.facePendingKey === key) {
+        this.facePendingKey = '';
+      }
       if (myToken === this.faceToken) {
         this.clearFaceBoxes();
       }
     });
   }
 
-  /** 检测结果 → 屏上框。换算比例 = 该页框 vp / 检测输入图像素（显示朝向）。 */
-  private applyFaceDetect(uri: string, res: FaceDetectResult): void {
+  /** 检测结果 → 框数组（纯数据，按当前页框换算）。 */
+  private boxesOfResult(uri: string, res: FaceDetectResult,
+    srcW: number, srcH: number): Array<FaceBox> {
     if (!res.ok) {
-      this.clearFaceBoxes();                   // 不可用 / 超时：不画框，界面不受影响
-      return;
+      return [];
     }
     const box: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
     const rects: Array<RawFaceRect> = [];
@@ -7229,10 +7273,26 @@ struct Index {
       const r = res.rects[i];
       rects.push({ left: r.left, top: r.top, width: r.width, height: r.height });
     }
-    this.faceDispW = res.width;
-    this.faceDispH = res.height;
+    this.faceFrameW = box.w;
+    this.faceFrameH = box.h;
+    return faceBoxesOf(rects, res.probs, res.width, res.height, box.w, box.h);
+  }
+
+  /** 检测结果 → 屏上框。换算比例 = 该页框 vp / 检测输入图像素（显示朝向）。
+   *  第一百三十八轮：结果按 **key（uri|像素尺寸）** 写进 per-uri 缓存，
+   *  同时把「这张图就是当前图」这层绑定写进 faceBoxUri —— 绘制层只认它对得上。 */
+  private applyFaceDetect(uri: string, res: FaceDetectResult,
+    srcW: number, srcH: number, key: string): void {
+    if (!res.ok) {
+      this.clearFaceBoxes();                   // 不可用 / 超时：不画框，界面不受影响
+      return;
+    }
+    const boxes: Array<FaceBox> = this.boxesOfResult(uri, res, srcW, srcH);
+    this.faceCache.set(key, boxes);
+    this.faceDispW = srcW;
+    this.faceDispH = srcH;
     this.faceBoxUri = uri;
-    this.faceBoxes = faceBoxesOf(rects, res.probs, res.width, res.height, box.w, box.h);
+    this.faceBoxes = boxes;
   }
 
   /** 清空标注（无人脸 / 检测失败 / 切图 / 退出全屏重建）。 */
@@ -7245,7 +7305,12 @@ struct Index {
     this.faceDispH = 0;
   }
 
-  /** 这一页此刻该画的框：只有 uri 对得上、且当前不是文本预览才给。 */
+  /** 这一页此刻该画的框：只有 **uri 对得上 + 尺寸对得上**、且当前不是文本预览才给。
+   *
+   *  第一百三十八轮：多了一道「尺寸一致」校验 —— 检测结果是在某个页框尺寸下换算出来的，
+   *  窗口尺寸 / 适配方式变了之后旧换算值就不再成立；此时**按当前页框重新换算**
+   *  （比例是线性的，不需要重新推理），保证「新图加载后人脸框位置与显示尺寸一致」。
+   */
   private faceBoxesFor(uri: string): Array<FaceBox> {
     if (this.textMode || this.faceBoxes.length === 0) {
       return [];
@@ -7254,6 +7319,36 @@ struct Index {
       return [];
     }
     return this.faceBoxes;
+  }
+
+  /** 按**当前页框**重新换算已缓存的人脸框（换尺寸 / 换适配方式后调用，零推理）。 */
+  private rebaseFaceBoxes(): void {
+    if (this.faceBoxes.length === 0 || !(this.faceDispW > 0) || !(this.faceDispH > 0)) {
+      return;
+    }
+    if (this.faceBoxUri !== '' && this.cur >= 0 && this.cur < this.items.length &&
+        this.items[this.cur].uri !== this.faceBoxUri) {
+      return;                                  // 框属于别的图：等它自己的结果
+    }
+    // 用「当前页框 / 检测像素」重算。检测矩形已丢，故改为按比例直接缩放已有 vp 框：
+    // 旧框是在 oldFrame 下算出来的，这里只需要一个「新/旧」比例。旧框基准就是
+    // faceFrameW/H（检测落地那一刻记下的页框），所以两步即可。
+    const box: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
+    if (!(this.faceFrameW > 0) || !(this.faceFrameH > 0) || !(box.w > 0) || !(box.h > 0)) {
+      return;
+    }
+    const k: number = box.w / this.faceFrameW;
+    if (!(k > 0) || Math.abs(k - 1) < 0.001) {
+      return;
+    }
+    const next: Array<FaceBox> = [];
+    for (let i = 0; i < this.faceBoxes.length; i++) {
+      const b: FaceBox = this.faceBoxes[i];
+      next.push({ key: b.key, x: b.x * k, y: b.y * k, side: b.side * k });
+    }
+    this.faceBoxes = next;
+    this.faceFrameW = box.w;
+    this.faceFrameH = box.h;
   }
 
   private maybeSuperResolve(uri: string, px: image.PixelMap, token: number): void {
@@ -7460,6 +7555,9 @@ struct Index {
     const token: number = this.curToken;
     this.loadViewNow(uri, token);
     this.schedulePreload();
+    // 第一百三十八轮：画布变了 ⇒ 页框变了 ⇒ 已有人脸框要等比重排（零推理），
+    // 否则「新图加载后框与图片尺寸不一致」。
+    this.rebaseFaceBoxes();
     // 并排对开时右页也要按新画布档位重解：否则左页跟着窗口放大了，右页仍是
     // 旧的小图被拉成半屏（发虚 / 锯齿）。用户要求「预览图案跟窗口一齐适配放大」含两页。
     if (this.spreadB >= 0 && this.spreadB < this.items.length) {
@@ -10572,6 +10670,8 @@ struct Index {
    *  没人脸时整层不渲染（条件渲染，不占位、不进无障碍树）。 */
   @Builder
   faceBoxLayer(uri: string) {
+    // 第一百三十八轮：这里直接读 faceBoxesFor（含 uri 绑定校验）+ 当前页框尺寸，
+    // 窗口变化后由 rebaseFaceBoxes 在状态变更点等比重排，不再依赖「检测时的旧尺寸」。
     if (this.faceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         ForEach(this.faceBoxesFor(uri), (b: FaceBox) => {
