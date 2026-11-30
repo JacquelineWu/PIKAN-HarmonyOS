@@ -129,7 +129,7 @@ export function splitStatusOf(w: number, dragging: boolean): string {
   if (dragging) {
     return '拖动调整左栏宽度：' + n + '（范围 ' + SPLIT_MIN_W + '–' + SPLIT_MAX_W + '，松开即保存）';
   }
-  return '左栏宽度已保存：' + n + '（双击分隔条恢复自适应）';
+  return '左栏宽度已保存：' + n + '（Ctrl+0 恢复自适应）';
 }
 
 /** 复位后的「用户意图」：0 = 交给 acLayoutOf 的内容宽。 */

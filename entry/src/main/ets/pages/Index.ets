@@ -283,7 +283,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R114';
+const ESC_BUILD_TAG: string = 'R115';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -451,10 +451,11 @@ const LOUPE_RESAMPLE_MIN_GAIN: number = 96;
  *  用户没拖过（sidebarUserW = 0）时仍逐字走上面的自适应。 */
 const SPLIT_W: number = SPLIT_DIVIDER_W;   // 分隔条宽度（不是档案列表列宽）
 /** 第一百零九轮：拖拽手感参数。
- *  · CLICK_TOL：位移不超过它就算「点了一下」（不写盘、也不当成拖动）；
- *  · DOUBLE_TAP：两次按下的间隔上限，落在里面且上一次几乎没动 = 双击（复位自适应）。 */
+ *  · SLOP：PanGesture 的识别阈值 —— 位移不到它就算「点按」（按钮 click 生效）；
+ *          够到它就进入拖动，并压掉这次 click。**点按与拖动的唯一分界线**。
+ *  · CLICK_TOL：拖动结束时的写盘闸门 —— 位移不超过它视为「点了一下」，不写盘。 */
+const SPLIT_DRAG_SLOP: number = 4;
 const SPLIT_CLICK_TOL_PX: number = 3;
-const SPLIT_DOUBLE_TAP_MS: number = 320;
 
 const MIN_SCALE: number = 0.05;
 const MAX_SCALE: number = 16.0;
@@ -1452,17 +1453,16 @@ struct Index {
   @State fullscreen: boolean = false;
 
   /** 第一百零八轮：本次拖拽是否真的在进行（按下 → 移动 → 松开的闸门）。
-   *  非 @State：它不参与渲染，只防「没按下就收到 move / 收起态误拖 / 重复收尾」。 */
+   *  非 @State：它不参与渲染，只防「没按下就收到 move / 收起态误拖 / 重复收尾」。
+   *  第一百一十五轮起它还兼任「按钮 click 的互斥闸门」：拖动中 / 拖动刚结束，
+   *  按钮的 onClick 一律不触发（拖动与缩放不叠加）。 */
   private splitDragActive: boolean = false;
-  /** 本次拖拽的起始宽：每帧都按 start + 绝对位移 算，绝不做增量累加（增量会随丢帧漂移）。 */
+  /** 本次拖拽的起始宽：每帧都按 start + 手势累计位移 算，绝不做增量累加（增量会随丢帧漂移）。 */
   private splitStartW: number = 0;
-  /** 第一百零九轮：按下那一刻的**绝对横坐标**（窗口坐标）。拖动全程只比较
-   *  「当前绝对 X − 起始绝对 X」，因此鼠标冲出 14vp 窄条后依然连续跟手。 */
-  private splitStartX: number = 0;
-  /** 本次按下累计的最大位移：区分「点一下」与「拖动」，也用于双击判据。 */
+  /** 本次按下累计的最大位移（vp）：唯一用来区分「点按」与「拖动」的量。
+   *  · ≤ SPLIT_CLICK_TOL_PX → 点按（按钮 click 生效、不写盘）；
+   *  · 更大 → 拖动（click 被 onClick 首行闸门挡掉）。每次按下清零。 */
   private splitMovedPx: number = 0;
-  /** 上一次按下的时刻（双击复位用）。 */
-  private splitLastDownMs: number = 0;
   /** 第一百一十轮：名称完整显示 + 大小 / 日期两列都在，所需的内容口径总宽。
    *  非 @State —— 只给拖动过程中实时判 hideMeta 用（每帧都要算，不能等重排）。 */
   private autoNeedW: number = 0;
@@ -3143,25 +3143,6 @@ struct Index {
     }
   }
 
-  /** 鼠标事件的**绝对**横坐标（窗口坐标系）。拖拽只认绝对值之差，
-   *  与「鼠标此刻在不在分隔条上」无关 —— 这是「连续跟手」的前提。 */
-  private splitMouseAbsX(event: MouseEvent): number {
-    const v: number = Number(event.displayX ?? event.x);
-    return v === v ? v : this.splitStartX;
-  }
-
-  /** 触摸事件的绝对横坐标。打印 / 手写笔与手指走同一条通道；
-   *  个别设备不给 displayX 时依次退 windowX / x（三者都是同一指头的同一次事件，退级别不会跳）。 */
-  private splitTouchAbsX(event: TouchEvent): number {
-    const list: Array<TouchObject> = event.touches;
-    const t: TouchObject | undefined = (list !== undefined && list.length > 0) ? list[0] : undefined;
-    if (t === undefined) {
-      return this.splitStartX + this.splitMovedPx;
-    }
-    const v: number = Number(t.displayX ?? t.windowX ?? t.x);
-    return v === v ? v : this.splitStartX;
-  }
-
   /** 光标：悬停在分隔条上 / 正在拖动 → 左右双箭头；离开且没在拖 → 还原系统默认。
    *  CursorController 是 API 12 起的 UIContext 能力，2in1 上可用；任何异常只记日志，
    *  绝不让「设不了光标」把拖动本身带崩（拖动不依赖光标）。 */
@@ -3180,24 +3161,8 @@ struct Index {
     }
   }
 
-  /** 双击复位判定（只认「按下」这一拍，绝不参与拖动）：
-   *  两次按下间隔 < SPLIT_DOUBLE_TAP_MS 且上一次位移 ≤ SPLIT_CLICK_TOL_PX → 清当前态记忆。
-   *  拖动完全由 PanGesture 负责，两者不共享任何状态，不会互相打断。 */
-  private onSplitTapCheck(absX: number): void {
-    const now: number = Date.now();
-    const dbl: boolean = (now - this.splitLastDownMs) < SPLIT_DOUBLE_TAP_MS &&
-      this.splitMovedPx <= SPLIT_CLICK_TOL_PX;
-    this.splitLastDownMs = now;
-    this.splitMovedPx = 0;
-    this.splitStartX = absX;
-    if (dbl) {
-      this.splitDragActive = false;
-      this.sidebarDragging = false;
-      this.resetSidebarW();
-    }
-  }
-
-  /** PanGesture 识别成功（位移已过 1vp 阈值）：进入拖动态。
+  /** PanGesture 识别成功（位移已过 SPLIT_DRAG_SLOP 阈值）：进入拖动态。
+   *  一旦走到这里，本次按下的 click 就被 onClick 首行闸门挡掉了（拖动 / 缩放不叠加）。
    *  · **展开 / 收起两态都参与拖动**（第一百一十轮）：收起态改 collapsedW，与展开宽分开记忆；
    *  · 起点宽按当前态取，位移量全部来自 event.offsetX（相对手势起点），不做增量累加。 */
   private onSplitGestureStart(): void {
@@ -3270,7 +3235,8 @@ struct Index {
       this.lastRootW, this.splitMovedPx);
   }
 
-  /** 双击分隔条：清掉**当前态**的记忆，回到 acLayoutOf 的自适应宽（写 0 = 没设过）。 */
+  /** 复位左栏宽度（Ctrl+0）：清掉**当前态**的记忆，回到 acLayoutOf 的自适应宽（写 0 = 没设过）。
+   *  第一百一十五轮：不再挂在分隔条的鼠标操作上 —— 非按钮区域只允许拖动。 */
   private resetSidebarW(): void {
     if (this.listCollapsed) {
       this.sidebarCollapsedUserW = splitResetOf();
@@ -3283,7 +3249,7 @@ struct Index {
       rowNames.push(this.rows[i].name);
     }
     this.refreshAdaptiveLayout(rowNames);
-    this.status = '左栏宽度已恢复自适应 · 双击 / 拖动分隔条可再调整';
+    this.status = '左栏宽度已恢复自适应（Ctrl+0 可再次复位，拖动分隔条可调整）';
   }
 
   /** 第三十六轮：零 IO 恢复「仅目录上下文」—— 退出前停在空 / 无图片目录时，
@@ -9481,6 +9447,13 @@ struct Index {
       this.status = this.listCollapsed ? '已收起左栏（Ctrl+B 展开）' : '已展开左栏';
       return;
     }
+    // Ctrl+0：左栏宽度恢复自适应（第一百一十五轮）。
+    // 为什么搬到键盘：本轮把「点按分隔栏非按钮区域」的行為收窄成**只拖动**，
+    // 原来的「双击空白处复位」属于非拖动行为，已移除；复位能力用快捷键保底。
+    if (this.ctrlDown && code === KeyCode.KEYCODE_0) {
+      this.resetSidebarW();
+      return;
+    }
     // 第五十一轮：Ctrl+C 在文本态且有行段选区时复制所选；无选区不吞键，交给系统。
     if (this.ctrlDown && code === KeyCode.KEYCODE_C && this.textMode && this.textSelAnchor >= 0) {
       this.copyTextSelection();
@@ -10313,72 +10286,33 @@ struct Index {
           // 分隔条正中的 « / »（Win64 45~49 行）：与 Ctrl+B 同效。
           // 收起后按钮仍在原地，再点一下展回来；全屏时随左栏一起整条隐藏。
           //
-          // 第一百一十三轮：**拖动只属于「栏」，不属于按钮**。
-          //   结构 = Stack（整条栏）＋ 铺满整条栏的命中层 ＋ 叠在上面的 « 按钮：
-          //     · 命中层是真实绘制（不透明同色底）的子节点，覆盖整条栏 —— 上 / 下 / 两侧
-          //       任何一个像素按下都能起拖；
-          //     · 按钮是它的**兄弟节点**（在 Stack 里叠在上层），按下命中的是按钮自己，
-          //       事件只会往祖先冒泡、不会落到兄弟命中层 ⇒ 按钮永远不触发拖动，只保留 click；
-          //     · 同时删掉了 R108 的 `responseRegion({ x: -6, width: 26 })`：
-          //       它是「替换」而不是「外扩」响应区域，负偏移的超界矩形会让**容器自身**的
-          //       命中区失效（只有子节点按钮还能命中）—— 这正是「只有中间按钮能拖」的根因。
-          // 第一百一十四轮：拖动通道再换一次 —— 手工 onMouse/onTouch 拼位移换成 PanGesture
-          //   （详见命中层上的注释），这是「按下有反应、一拖就停」的最终修法。
+          // 第一百一十五轮：拖动与「按钮缩放」的判定**彻底分开**，靠位移量分流而不是靠
+          // 「事件投给谁」分流：
+          //   · 拖动：PanGesture **挂在整条栏（Stack）**上 —— 栏内每一个像素（含按钮区域、
+          //     按钮两侧缝隙、最上 / 最下端）都在同一个手势的作用域里，指针离开窄条也继续；
+          //   · 缩放（收起 / 展开）：只属于中间按钮自己的 click；
+          //   · 分流规则（两条互不叠加）：
+          //       位移 < SPLIT_DRAG_SLOP(4vp) 且抬起 → 手势不成立 → 按钮 click 生效 → 缩放；
+          //       位移 ≥ 4vp → 手势接管拖动；此时按钮的 click 被 onClick 首行闸门挡掉
+          //                   （moved > SPLIT_CLICK_TOL_PX 直接 return），绝不会「拖完又收起」；
+          //   · 边界情况：
+          //       按在按钮边缘 / 按钮上按住拖 → 一样走拖动，不会误触缩放（首行闸门）；
+          //       拖动经过中间按钮 → 手势已捕获指针，既不中断、也不会触发按钮；
+          //       点按按钮以外的任何位置 → 没有任何非拖动行为（双击复位已移除，
+          //       改由 Ctrl+0 提供，见 onKey）。
           Stack({ alignContent: Alignment.Center }) {
-            // 命中层：铺满整条栏；拖动 / 悬停 / 双击复位全部挂在它身上（唯一入口）。
+            // 底层：铺满整条栏，只负责底色与悬停光标，不含任何点击 / 拖动语义。
             Column()
               .width('100%')
               .height('100%')
               .backgroundColor(splitActiveOf(this.sidebarDragging, this.sidebarHover)
                 ? '#2f4159' : '#1a1d23')
-              // 悬停：换左右双箭头光标 + 栏体浅高亮。挂在命中层（指针真正落到的节点）上，
-              // 不依赖 onHover 沿祖先链上抛。
               .onHover((on: boolean) => {
                 this.sidebarHover = on;
                 this.applySplitCursor();
               })
-              // 第一百一十四轮：拖动改走 **PanGesture**（本工程正文滚动条用的就是这套，
-              // 已验证在 2in1 上鼠标 / 触摸都能拖）。
-              //   · 之前用 onMouse 的 Press→Move→Release 手工拼拖动，是**拖不动的真因**：
-              //     鼠标事件只投给「指针当前所在」的命中链，这条栏只有 14vp 宽，
-              //     手一甩就离开，父链那次 Move 又拿不到按下点，位移链当场断掉 ——
-              //     表现为「按下有反应、一拖就停、等于不能拖」。
-              //   · PanGesture 一旦识别就**捕获指针**：指针移到预览区 / 左栏 / 窗口外沿，
-              //     onActionUpdate 依旧连续回调，位移量由 event.offsetX（相对手势起点的
-              //     累计值，vp）给出，天然不会漂移。
-              //     阈值 distance: 1 —— 几乎按下即进入拖动，没有「拖了半天才动」的迟滞。
-              .gesture(
-                PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 1 })
-                  .onActionStart(() => {
-                    this.onSplitGestureStart();
-                  })
-                  .onActionUpdate((event: GestureEvent) => {
-                    this.onSplitGestureUpdate(event.offsetX);
-                  })
-                  .onActionEnd(() => {
-                    this.onSplitDragEnd();
-                  })
-                  .onActionCancel(() => {
-                    this.onSplitDragEnd();
-                  })
-              )
-              // 双击复位自适应：只做「两次按下间隔 + 上次位移」判定，不参与拖动
-              // （拖动完全交给上面的 PanGesture，两条通道不抢状态）。
-              .onMouse((event: MouseEvent) => {
-                if (event.action === MouseAction.Press && event.button === MouseButton.Left) {
-                  this.onSplitTapCheck(this.splitMouseAbsX(event));
-                }
-              })
-              .onTouch((event: TouchEvent) => {
-                if (event.type === TouchType.Down) {
-                  this.onSplitTapCheck(this.splitTouchAbsX(event));
-                }
-              })
-              .accessibilityText('左栏与预览区之间的分隔条，左右拖动可调整左栏宽度，双击恢复自适应')
-              .accessibilityLevel('yes')
 
-            // 中间按钮：叠在命中层之上，只负责收起 / 展开。
-            // 它**不挂任何拖动处理**，所以按在按钮上既不会起拖、也不会改宽度。
+            // 中间按钮：唯一能触发「缩放（收起 / 展开）」的区域，尺寸就是它的可视框。
             Button(this.listCollapsed ? '»' : '«')
               .type(ButtonType.Normal)
               .fontSize(13)
@@ -10388,7 +10322,19 @@ struct Index {
               .width(SPLIT_W - 2)
               .height(40)
               .padding(0)
+              // 触摸按下时清零「本次位移」：触摸事件不保证向父级冒泡，
+              // 所以这一步必须挂在按钮自己身上 —— 否则上一次拖动的残值会一直挡着 click。
+              .onTouch((event: TouchEvent) => {
+                if (event.type === TouchType.Down) {
+                  this.splitMovedPx = 0;
+                }
+              })
               .onClick(() => {
+                // 闸门：这次按下只要产生过拖动（含「按在按钮上拖」「拖动经过按钮」），
+                // 就绝不再触发缩放 —— 拖动与缩放互斥，判定不叠加。
+                if (this.splitDragActive || this.splitMovedPx > SPLIT_CLICK_TOL_PX) {
+                  return;
+                }
                 this.listCollapsed = !this.listCollapsed;
                 // 第五十八轮：同上，左栏结构变化后固定栏偏移必须重新采样。
                 this.chromeW = -1;
@@ -10401,9 +10347,36 @@ struct Index {
           }
           .width(SPLIT_W)
           .height('100%')
-          // 父层与命中层同色：任何一帧都不会出现色差。
+          // 父层与底层同色：任何一帧都不会出现色差。
           .backgroundColor(splitActiveOf(this.sidebarDragging, this.sidebarHover)
             ? '#2f4159' : '#1a1d23')
+          // 每次按下先把「本次位移」清零：上一次拖动的残值不能影响这一次的点击判定。
+          // 挂在 Stack 上，因此按钮区域的按下也会冒泡到这里（onMouse / onTouch 都会上抛）。
+          .onMouse((event: MouseEvent) => {
+            if (event.action === MouseAction.Press) {
+              this.splitMovedPx = 0;
+            }
+          })
+          // 拖动：整条栏唯一的拖动入口。distance = 4vp 是「点按 / 拖动」的分界线 ——
+          // 抖动不到 4vp 仍算点按（按钮 click 生效），超过就进入拖动并压掉 click。
+          .gesture(
+            PanGesture({ fingers: 1, direction: PanDirection.Horizontal,
+              distance: SPLIT_DRAG_SLOP })
+              .onActionStart(() => {
+                this.onSplitGestureStart();
+              })
+              .onActionUpdate((event: GestureEvent) => {
+                this.onSplitGestureUpdate(event.offsetX);
+              })
+              .onActionEnd(() => {
+                this.onSplitDragEnd();
+              })
+              .onActionCancel(() => {
+                this.onSplitDragEnd();
+              })
+          )
+          .accessibilityText('左栏与预览区之间的分隔条，左右拖动可调整左栏宽度；中间按钮点按可收起或展开左栏')
+          .accessibilityLevel('yes')
         }
 
         // ---------- 右侧：大图预览（GPU 合成渲染）----------
