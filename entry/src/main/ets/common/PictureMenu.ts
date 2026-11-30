@@ -45,6 +45,77 @@ export const PM_LABEL_SR: string = '超分辨模式';
  *  （开关本身就是状态表达；文案在「播放 / 暂停」之间跳会让读屏与视觉都不稳定）。 */
 export const PM_LABEL_SLIDE: string = '播放幻灯片';
 export const PM_LABEL_FULL: string = '全屏模式';
+// 第一百二十九轮：两个新控制项
+/** 开关：是否在预览图上显示档案名。 */
+export const PM_ACT_NAME: string = 'pmName';
+/** 选择器：预览适配方式（等比 / 适高 / 适宽）。 */
+export const PM_ACT_FIT: string = 'pmFit';
+export const PM_LABEL_NAME: string = '显示档案名';
+export const PM_LABEL_FIT: string = '预览适配方式';
+
+/** 适配方式（选择器三选一，顺序即展示顺序）。 */
+export const PM_FIT_CONTAIN: number = 0;   // 1. 按比例适配（整图可见）
+export const PM_FIT_HEIGHT: number = 1;    // 2. 适配高度（宽度可溢出，左右裁切）
+export const PM_FIT_WIDTH: number = 2;     // 3. 适配宽度（高度可溢出，上下裁切）
+export const PM_FIT_COUNT: number = 3;
+
+/** 适配方式的正名（选择器里的行文案）。 */
+export function pmFitLabelOf(fit: number): string {
+  const f: number = pmFitOf(fit);
+  if (f === PM_FIT_HEIGHT) {
+    return '适配高度';
+  }
+  if (f === PM_FIT_WIDTH) {
+    return '适配宽度';
+  }
+  return '按比例适配';
+}
+
+/** 带序号的完整文案：`1. 按比例适配` / `2. 适配高度` / `3. 适配宽度`。 */
+export function pmFitRowLabelOf(fit: number): string {
+  return (pmFitOf(fit) + 1) + '. ' + pmFitLabelOf(fit);
+}
+
+/** 脏值护栏：非法适配值一律回到「按比例适配」。 */
+export function pmFitOf(fit: number): number {
+  if (fit === PM_FIT_HEIGHT || fit === PM_FIT_WIDTH) {
+    return fit;
+  }
+  return PM_FIT_CONTAIN;
+}
+
+/** 对应 ArkUI 的 ImageFit：Adaptive = 整图可见，Height/Width = 单轴铺满、另一轴裁切。
+ *  返回的是**语义名**（纯字符串），UI 侧再映射到枚举 —— 本模块保持零 SDK 依赖。 */
+export function pmFitImageFitNameOf(fit: number): string {
+  const f: number = pmFitOf(fit);
+  if (f === PM_FIT_HEIGHT) {
+    return 'Height';
+  }
+  if (f === PM_FIT_WIDTH) {
+    return 'Width';
+  }
+  return 'Contain';
+}
+
+/** 选择器展开后的一行选项（UI 直接渲染，纯数据）。 */
+export interface PmFitOption {
+  /** 适配方式值（PM_FIT_*）。 */
+  fit: number;
+  /** 稳定 key（ForEach 用）。 */
+  key: string;
+  /** 文案：`1. 按比例适配` / `2. 适配高度` / `3. 适配宽度`。 */
+  label: string;
+  /** 是否为当前选中项。 */
+  checked: boolean;
+}
+
+/** 选项行相对菜单行的缩进（vp）：视觉上从属于上面的「预览适配方式」。 */
+export const PM_FIT_INDENT: number = 14;
+
+/** 某一行是否是「选择器」行：展开后下面要额外渲染 PM_FIT_COUNT 个选项行。 */
+export function pmRowIsPickerOf(act: string): boolean {
+  return act === PM_ACT_FIT;
+}
 
 /** 一个菜单项：动作码 + 文案 + 状态。
  *  · `sw`      —— 是否以「左侧滑动开关 + 右侧功能名」的行式渲染（false = 纯动作行）；
@@ -60,6 +131,8 @@ export interface PmMenuItem {
   enabled: boolean;
   /** 是否为「滑动开关」项。 */
   sw: boolean;
+  /** 第一百二十九轮：行样式 —— 'toggle'（滑动开关）/ 'picker'（三选一选择器）/ 'action'。 */
+  kind: string;
 }
 
 /** 菜单项真值源：**顺序固定** —— ① EXIF 动作 ② 并排预览 ③ 超分辨 ④ 幻灯片 ⑤ 全屏。
@@ -74,44 +147,57 @@ export interface PmMenuItem {
  *  每次返回新数组（零共享可变状态）。 */
 export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
   fullscreen: boolean = false, srMode: boolean = true,
-  srEnabled: boolean = true): Array<PmMenuItem> {
+  srEnabled: boolean = true, nameOn: boolean = true,
+  fit: number = PM_FIT_CONTAIN): Array<PmMenuItem> {
   return [
     { act: PM_ACT_EXIF, label: PM_LABEL_EXIF,
-      checked: false, enabled: true, sw: false },
+      checked: false, enabled: true, sw: false, kind: 'action' },
     { act: PM_ACT_SPREAD, label: PM_LABEL_SPREAD,
-      checked: spreadOn === true, enabled: true, sw: true },
+      checked: spreadOn === true, enabled: true, sw: true, kind: 'toggle' },
     { act: PM_ACT_SR, label: PM_LABEL_SR,
-      checked: srMode === true, enabled: srEnabled === true, sw: true },
+      checked: srMode === true, enabled: srEnabled === true, sw: true, kind: 'toggle' },
     { act: PM_ACT_SLIDE, label: PM_LABEL_SLIDE,
-      checked: playing === true, enabled: true, sw: true },
+      checked: playing === true, enabled: true, sw: true, kind: 'toggle' },
     { act: PM_ACT_FULL, label: PM_LABEL_FULL,
-      checked: fullscreen === true, enabled: true, sw: true }
+      checked: fullscreen === true, enabled: true, sw: true, kind: 'toggle' },
+    // 第一百二十九轮：两个新控制项固定排在最后，前面五项顺序 / 语义一字未改。
+    { act: PM_ACT_NAME, label: PM_LABEL_NAME,
+      checked: nameOn !== false, enabled: true, sw: true, kind: 'toggle' },
+    { act: PM_ACT_FIT, label: PM_LABEL_FIT + '：' + pmFitLabelOf(fit),
+      checked: pmFitOf(fit) !== PM_FIT_CONTAIN, enabled: true, sw: false, kind: 'picker' }
   ];
 }
 
-/** 菜单项数（恒 5：1 个动作 + 4 个开关）。 */
+/** 菜单项数（第一百二十九轮起恒 7：1 动作 + 5 开关 + 1 选择器）。 */
 export function pmItemCountOf(): number {
   return pmItemsOf().length;
 }
 
 /** 开关项的动作码（顺序即展示顺序）—— 「三个新功能 + 并排」共四项，全是开关。 */
 export function pmSwitchActsOf(): Array<string> {
-  return [PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL];
+  // 第一百二十九轮：新增「显示档案名」开关（选择器不是开关，不进这里）。
+  return [PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_NAME];
 }
 
 /** 菜单顺序是否严格符合要求 —— 静态契约与 UI 共用的唯一判据。 */
 export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
-  return items.length === 5 &&
+  return items.length === 7 &&
     items[0].act === PM_ACT_EXIF && items[0].sw === false &&
     items[1].act === PM_ACT_SPREAD && items[1].sw === true &&
     items[2].act === PM_ACT_SR && items[2].sw === true &&
     items[3].act === PM_ACT_SLIDE && items[3].sw === true &&
-    items[4].act === PM_ACT_FULL && items[4].sw === true;
+    items[4].act === PM_ACT_FULL && items[4].sw === true &&
+    items[5].act === PM_ACT_NAME && items[5].sw === true && items[5].kind === 'toggle' &&
+    items[6].act === PM_ACT_FIT && items[6].kind === 'picker';
 }
 
 /** 每个开关的默认状态（进入应用、未被用户拨动时的初始值）。
  *  这也是「实现说明」里那份默认态清单的唯一真值源，测试直接断言它。 */
 export function pmSwitchDefaultOf(act: string): boolean {
+  // 显示档案名：默认开（R128 起标签本来就在显示；开关只是给它一个总闸）。
+  if (act === PM_ACT_NAME) {
+    return true;
+  }
   // 超分辨：默认开 —— R99 起的「按需自动超分」就是默认行为，开关只是给它一个总闸。
   if (act === PM_ACT_SR) {
     return true;
@@ -137,6 +223,12 @@ export function pmLabelOf(act: string): string {
   }
   if (act === PM_ACT_FULL) {
     return PM_LABEL_FULL;
+  }
+  if (act === PM_ACT_NAME) {
+    return PM_LABEL_NAME;
+  }
+  if (act === PM_ACT_FIT) {
+    return PM_LABEL_FIT;
   }
   return '';
 }
