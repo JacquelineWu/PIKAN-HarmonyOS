@@ -292,7 +292,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R127';
+const ESC_BUILD_TAG: string = 'R128';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -372,8 +372,14 @@ const SPREAD_NAME_FG: string = '#dfe5f0';
 const SPREAD_NAME_STROKE: number = 3;      // 描边宽度
 const SPREAD_NAME_STROKE_COLOR: string = '#000000';
 const SPREAD_NAME_PAD_X: number = 8;       // 左右内边距
-/** 名条距页框底边 / 左右边的最小留白（浮在图上，不贴死边缘）。 */
-const SPREAD_NAME_INSET: number = 6;
+/** 第一百二十八轮：名字改到**左上角**，距图片上边 / 左边各 0.5mm。
+ *  项目沿用「1mm ↔ 1vp」口径（见 README「关于 1mm」），0.5mm = 0.5vp。
+ *  这个值只出现在 position 里，与 zoom / 窗口尺寸无关 ⇒ 相对图片位置恒定。 */
+const SPREAD_NAME_INSET_MM: number = 0.5;
+/** 名字最多两行：第一行放不下就换行，两行还放不下才省略号（遮挡面积上限）。 */
+const SPREAD_NAME_MAX_LINES: number = 2;
+/** 右侧留白：标签宽度 = 页宽 − 两侧内缩 − 这个值，不横跨整张图。 */
+const SPREAD_NAME_RIGHT_GAP: number = 12;
 /** 缩放角标的口径：true = 相对「原图像素」的倍率（100% = 1:1，与 ACDSee / Photoshop 一致）；
  *  false = 相对「适应窗口」的倍率（旧行为，适应窗口时显示 100%）。 */
 const ZOOM_PCT_RELATIVE_TO_PIXEL: boolean = true;
@@ -10412,13 +10418,14 @@ struct Index {
     .height(this.pageH(half))
   }
 
-  /** 一页底部的档案名（第一百二十五轮引入，第一百二十六轮改为**无底色浮层**）。
+  /** 一页**左上角**的档案名（R125 引入 → R126 去底色 → R127 动态取名 → R128 移到左上）。
    *
-   *  版式（并排两页 / 单张预览**完全相同**，只是宽度不同）：
-   *    · 文字直接叠在图片底部，**没有底板、没有渐变**（背景透明）；
-   *    · 靠深色描边保证压亮图 / 纯白页时依然清楚 —— 底色没了，对比度只能由文字自己带；
-   *    · position 定位在页框内（底部留 SPREAD_NAME_INSET），不再占布局高度，
-   *      所以图片可以铺满整页，名条是「盖在上面的一层」而不是「图下面的一条」；
+   *  版式（并排两页 / 单张预览**完全相同**，只是页宽不同）：
+   *    · 文字叠在图片**左上角**，距上边 / 左边各 0.5mm（= 0.5vp，项目 1mm↔1vp 口径）；
+   *    · 位置只由这个常量决定，不随 zoom / 旋转 / 窗口尺寸变化 ⇒ 相对图片位置恒定；
+   *    · 无底板、无渐变（背景透明），靠深色描边压住亮图；宽度上限只占页宽一部分，
+   *      尽量少遮挡主画面；
+   *    · 长名字**先换行（最多两行）**，两行仍放不下才省略号；
    *    · HitTestMode.Transparent：不截走点击 / 右键 / 悬停，页面交互一字未改。
    *
    *  入参 uri 就是这一页真正画着的那张 —— 左右两页各取各的，名称与图片一一对应。 */
@@ -10437,15 +10444,24 @@ struct Index {
       // 描边 = 文字自己的对比度来源（无底板后必须靠它压住亮背景）。
       .textShadow({ radius: SPREAD_NAME_STROKE, color: SPREAD_NAME_STROKE_COLOR,
         offsetX: 0, offsetY: 0 })
-      .maxLines(1)
+      // 两行以内换行显示，再放不下才省略号（R128）。
+      .maxLines(SPREAD_NAME_MAX_LINES)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .textAlign(TextAlign.Center)
-      .align(Alignment.Center)
-      .width(w)
+      .textAlign(TextAlign.Start)
+      .align(Alignment.TopStart)
+      .width(this.nameBoxWidthOf(w))
       // 与图片**同一个坐标原点**（页框左上角）—— 两者都按同一套坐标放置，
-      // 所以名条与图像在设计上就是同一层级的两个元素，直接叠在图像底部。
-      .position({ x: 0, y: this.nameTextTopOf(w, halfMode) })
+      // 于是标签与图像天然同层叠放，位置只差一个 0.5mm 的内缩。
+      .position({ x: SPREAD_NAME_INSET_MM, y: SPREAD_NAME_INSET_MM })
       .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  /** 名字标签的宽度上限：页宽 − 两侧内缩 − 右侧留白。
+   *  · 页很宽 → 标签也只占一部分，不横跨整张图（少遮挡主画面）；
+   *  · 页很窄 → 至少留 1vp，绝不出现负宽度（ArkUI 会直接崩布局）。 */
+  private nameBoxWidthOf(pageW: number): number {
+    const w: number = pageW - SPREAD_NAME_INSET_MM * 2 - SPREAD_NAME_RIGHT_GAP;
+    return w > 1 ? w : 1;
   }
 
   /** 这一页此刻该显示的名字。uri 为空 / 不在序列里时**不返回空串**，
@@ -10465,15 +10481,6 @@ struct Index {
       return cur.name;
     }
     return this.spreadNameOf(uri);
-  }
-
-  /** 名条文字的纵向位置：贴近页框底边，留 SPREAD_NAME_INSET 的空气。
-   *  并排时页高 = spreadFit().h；单张时 = 整幅画布高 —— 两种模式只差这个值，
-   *  水平方向、字号、描边、层级（都在图片之上）完全一致。 */
-  private nameTextTopOf(w: number, half: boolean): number {
-    const pageH: number = this.pageH(half);
-    const top: number = pageH - SPREAD_NAME_H - SPREAD_NAME_INSET;
-    return top > 0 ? top : 0;
   }
 
   /** 由 uri 反查档案名（名字与图片严格同源：都取 items 里同一条记录）。 */
