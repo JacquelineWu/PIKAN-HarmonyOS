@@ -292,7 +292,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R123';
+const ESC_BUILD_TAG: string = 'R124';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -11090,8 +11090,12 @@ struct Index {
       .layoutWeight(1)
 
       // ============================== 状态栏（全屏时隐藏）==============================
+      // 第一百二十四轮：状态栏由「两行」压成**一整行**。
+      //  左：状态文案（页码等，layoutWeight(1) 弹性吸收 → 永远不压到右边的定宽项）；
+      //  右：预载张数 + 快捷键提示（都不换行、都 Ellipsis，窄窗只缩短自己这一段）；
+      //  「AArch64 · HarmonyOS · ArkUI GPU 合成」这串平台字按用户要求整段删除，
+      //  它既不是功能信息、又占掉整条右半边。
       if (!this.fullscreen) {
-        Column() {
         Row() {
           // 第二十轮：把 ESC 链路诊断直接拼在状态栏，真机按两下 ESC 即可截图回传断点。
           Text(this.status + (this.diagOverlayOn && this.escDiag.length > 0 ? '  ·  ' + this.escDiag : ''))
@@ -11100,26 +11104,16 @@ struct Index {
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          // 可观测：预载 N 张，与右下角角标同源（2026-11-11 起不再显示 MB 占用）
+          // 可观测：预载 N 张，与右下角角标同源（2026-11-11 起不再显示 MB 占用）。
+          // 定宽内容 + 不压缩 + 左留白：与左边状态文案之间永远有一段可见间隔。
           Text('预载 ' + this.cacheCount + ' 张')
             .fontSize(11)
             .fontColor('#8b95a8')
-            .margin({ right: 12 })
-          // 注：这里只标注「GPU 合成」——它是平台 RenderService 默认行为，本工程没有写 GPU 代码，
-          //     也没有任何 NPU / AI 推理，故不要在此声称 NPU 加速。runtimeOS 已为 HarmonyOS。
-          Text('AArch64 · HarmonyOS · ArkUI GPU 合成')
-            .fontSize(11)
-            .fontColor('#5a6272')
-        }
-        .width('100%')
-        .height(26)
-        .padding({ left: 16, right: 16 })
-        .backgroundColor('#12161c')
-
-        // 第一百零六轮：快捷键总表 —— 独立第二行，**不覆盖**第一行的状态文案。
-        // 多图并排 / 普通预览都在（都走这段状态栏）；全屏时整条状态栏按既有逻辑隐藏。
-        // 真值源在 common/Shortcuts.ts，界面只负责渲染，不各拼一份。
-        Row() {
+            .maxLines(1)
+            .flexShrink(0)
+            .margin({ left: 16, right: 12 })
+          // 第一百零六轮：快捷键总表（真值源在 common/Shortcuts.ts，界面只渲染）。
+          // 它允许被压缩（Ellipsis），窗口再窄也只缩这一段，不会把页码 / 预载挤出去。
           Text(shortcutHintsTextOf())
             .fontSize(10)
             .fontColor('#6b7484')
@@ -11127,12 +11121,9 @@ struct Index {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .width('100%')
-        .height(18)
+        .height(26)
         .padding({ left: 16, right: 16 })
         .alignItems(VerticalAlign.Center)
-        .backgroundColor('#12161c')
-        }
-        .width('100%')
         .backgroundColor('#12161c')
       }
       }
