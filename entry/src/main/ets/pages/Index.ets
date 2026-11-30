@@ -127,6 +127,9 @@ import { AcLayout, AcMetaFit, acLayoutOf, acWidthSafeOf,
 import { SPLIT_DIVIDER_W,
   splitDragWOf, splitSidebarWOf, splitRestoreWOf, splitPersistOf,
   splitStatusOf, splitResetOf, splitActiveOf } from '../common/SidebarSplit';
+// 第一百一十九轮：三个排序按钮的状态机 / 图案 / 文案的唯一真值源。
+import { SF_NAME, SF_DATE, SF_SIZE, SortState, sortFieldOf, sortAscFor,
+  sortAfterTapOf, sortStatusOf } from '../common/SortFields';
 import { decodeEdgeOf, reuseEdgeOf, shouldReuseDecoded,
   decodeKeyOf } from '../common/DecodeCache';
 import { rawPrefetchWanted } from '../common/RawCache';
@@ -284,7 +287,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R118';
+const ESC_BUILD_TAG: string = 'R119';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1311,7 +1314,13 @@ struct Index {
   /** 第一百零八轮：鼠标悬停在分隔条上（提示「这里可以拖」）。 */
   @State sidebarHover: boolean = false;
   /** 左栏排序方向：true = 升序（自然序） */
-  @State sortAsc: boolean = true;
+  /** 第一百一十九轮：排序拆成「字段 + 每字段各自的方向」。
+   *  · sortField：当前按哪一列排（SF_NAME / SF_DATE / SF_SIZE）；
+   *  · 三个方向互相独立 —— 点日期排序不会改 nameAsc，切回档案名仍用原方向。 */
+  @State sortField: number = SF_NAME;
+  @State sortNameAsc: boolean = true;
+  @State sortDateAsc: boolean = true;
+  @State sortSizeAsc: boolean = true;
   /** 「当前路径是否仍有父级」——只作状态栏文案、诊断串与 browseUp 的行为判据。
    *  ⚠️ 2026-11-11 用户明确要求「不要 grey out、不能禁用」：这个字段**绝不**参与
    *  按钮的 enabled / 颜色 / 透明度；「往上层」按钮任何时候都是亮的、可点的。
@@ -7989,12 +7998,13 @@ struct Index {
           others.push({ uri: child, name: shown, size: size, mtime: mtime, kind: ROW_OTHER, itemIndex: -1 });
         }
       }
-      const cmp = (a: ImageItem, b: ImageItem): number => naturalCompare(a.name, b.name);
+      // 第一百一十九轮：按「当前字段」排，方向取该字段自己的记忆（三方向互相独立）。
+      const cmp = this.sortCmpOf(this.sortField);
       dirs.sort(cmp);
       imgs.sort(cmp);
       texts.sort(cmp);
       others.sort(cmp);
-      if (!this.sortAsc) {
+      if (!this.activeSortAsc()) {
         dirs.reverse();
         imgs.reverse();
         texts.reverse();
@@ -8282,23 +8292,16 @@ struct Index {
         // URI 层级判不出的兜底），结论一致。
         this.browseUp();
         break;
-      case 'sort':
-        this.sortAsc = !this.sortAsc;
-        this.status = '排序：' + (this.sortAsc ? '升序 ↑' : '降序 ↓');
-        if (this.browseBase.length > 0) {
-          this.openFolder(this.browseBase, false);
-        } else {
-          const copy: ImageItem[] = this.items.slice();
-          copy.sort((a: ImageItem, b: ImageItem) => naturalCompare(a.name, b.name));
-          if (!this.sortAsc) {
-            copy.reverse();
-          }
-          for (let i = 0; i < copy.length; i++) {
-            copy[i].itemIndex = i;
-          }
-          this.rows = copy;
-          this.dataSource.reload(this.rows);
-        }
+      // 第一百一十九轮：原来的单个「排列」拆成三个按钮，各管一列。
+      // 点不同的列 = 只切字段（保留该列上次的方向）；点同一列 = 只翻它自己的方向。
+      case 'sortName':
+        this.applySortTap(SF_NAME);
+        break;
+      case 'sortDate':
+        this.applySortTap(SF_DATE);
+        break;
+      case 'sortSize':
+        this.applySortTap(SF_SIZE);
         break;
       case 'collapse':
         this.listCollapsed = !this.listCollapsed;
@@ -8443,10 +8446,63 @@ struct Index {
     return undefined;
   }
 
+  // ------------------------------------------------------------------
+  // 第一百一十九轮：三种排序（档案名 / 日期 / 大小）的收口
+  // ------------------------------------------------------------------
+
+  /** 把四个 @State 收成一份快照（纯函数模块的入参形态）。 */
+  private sortStateOf(): SortState {
+    return {
+      field: this.sortField,
+      nameAsc: this.sortNameAsc,
+      dateAsc: this.sortDateAsc,
+      sizeAsc: this.sortSizeAsc
+    };
+  }
+
+  /** 当前生效方向：取 sortField 对应的那一个（另外两个方向只是记忆，不参与）。 */
+  private activeSortAsc(): boolean {
+    return sortAscFor(this.sortField, this.sortNameAsc, this.sortDateAsc, this.sortSizeAsc);
+  }
+
+  /** 排序比较器：只按 field 比较。
+   *  · 档案名：沿用 naturalCompare（与历史行为逐字一致，a2 排在 a10 前面）；
+   *  · 日期 / 大小：按数值比较，未知值（0 / -1）照常参与，不抛异常。 */
+  private sortCmpOf(field: number): (a: ImageItem, b: ImageItem) => number {
+    const f: number = sortFieldOf(field);
+    if (f === SF_DATE) {
+      return (a: ImageItem, b: ImageItem): number => (a.mtime ?? 0) - (b.mtime ?? 0);
+    }
+    if (f === SF_SIZE) {
+      return (a: ImageItem, b: ImageItem): number => (a.size ?? -1) - (b.size ?? -1);
+    }
+    return (a: ImageItem, b: ImageItem): number => naturalCompare(a.name, b.name);
+  }
+
+  /** 点某个排序按钮的唯一收口：状态机 → 重排 → 状态栏。
+   *  · 点别的列：只切字段，三个方向都不动（各列记住自己上次的方向）；
+   *  · 点当前列：只翻这一列的方向。 */
+  private applySortTap(tapped: number): void {
+    const next: SortState = sortAfterTapOf(this.sortStateOf(), tapped);
+    this.sortField = next.field;
+    this.sortNameAsc = next.nameAsc;
+    this.sortDateAsc = next.dateAsc;
+    this.sortSizeAsc = next.sizeAsc;
+    this.status = sortStatusOf(next);
+    if (this.browseBase.length > 0) {
+      // 目录态走完整重列举（与旧「排列」按钮同一条路径，行为不变）。
+      this.openFolder(this.browseBase, false);
+    } else {
+      const asc: boolean = sortAscFor(next.field, next.nameAsc, next.dateAsc, next.sizeAsc);
+      this.rows = this.resortDirRows(this.rows, next.field, asc);
+      this.dataSource.reload(this.rows);
+    }
+  }
+
   /** 第四十二轮：缓存行按当前排序方向重排（缓存时可能是另一个方向）。
    *  与 openFolder 真实列举的分组排序完全同构：'..' → 文件夹 → 图片（重编
    *  itemIndex）→ 文本 → 其它；纯内存操作，零 IO。 */
-  private resortDirRows(rows: Array<ImageItem>, asc: boolean): Array<ImageItem> {
+  private resortDirRows(rows: Array<ImageItem>, field: number, asc: boolean): Array<ImageItem> {
     const dirs: ImageItem[] = [];
     const imgs: ImageItem[] = [];
     const texts: ImageItem[] = [];
@@ -8467,7 +8523,7 @@ struct Index {
         others.push(r);
       }
     }
-    const cmp = (a: ImageItem, b: ImageItem): number => naturalCompare(a.name, b.name);
+    const cmp = this.sortCmpOf(field);
     dirs.sort(cmp);
     imgs.sort(cmp);
     texts.sort(cmp);
@@ -8503,7 +8559,7 @@ struct Index {
    *  条目变了 → applyItems 保位刷新；列举失败 → 保留缓存视图当离线快照。 */
   private renderDirFromCache(hit: DirRowsCacheEntry, dirUri: string, resetView: boolean,
     keepUri: string): void {
-    const rows: Array<ImageItem> = this.resortDirRows(hit.rows, this.sortAsc);
+    const rows: Array<ImageItem> = this.resortDirRows(hit.rows, this.sortField, this.activeSortAsc());
     const imgs: ImageItem[] = [];
     for (let i = 0; i < rows.length; i++) {
       if ((rows[i].kind ?? ROW_IMAGE) === ROW_IMAGE) {
@@ -10281,7 +10337,10 @@ struct Index {
           // 状态仍归 Index（@Prop 下传 / 回调上抛），UI 描述与拆分前逐行等价。
           SidebarView({
             itemCount: this.itemCount,
-            sortAsc: this.sortAsc,
+            sortField: this.sortField,
+            nameAsc: this.sortNameAsc,
+            dateAsc: this.sortDateAsc,
+            sizeAsc: this.sortSizeAsc,
             rowCount: this.rowCount,
             resumeHint: this.resumeHint,
             cur: this.cur,

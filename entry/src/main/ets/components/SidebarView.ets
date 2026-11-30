@@ -22,6 +22,8 @@ import { SideToolButton } from './SideToolButton';
 import { GalleryDataSource, ImageItem } from '../model/GalleryData';
 // 第五十九轮：往上层后反色标记的行级命中判定（名字严格相等 + 目录类行）。
 import { upReturnInvertOf } from '../common/UpReturn';
+// 第一百一十九轮：三个排序按钮的状态 / 图案 / 读屏文案的唯一真值源。
+import { SF_NAME, SF_DATE, SF_SIZE, sortGlyphOf, sortArrowOf, sortDescOf } from '../common/SortFields';
 // 第七十二轮：档案列表右键菜单的纯函数真值源（命中判定 / 放大镜抑制）。
 // 第七十三轮真机修复：R72 的 bindContextMenu(ResponseType.RightClick) 依赖系统右键手势，
 // 2in1 真机实测「右键完全没反应」；改由 ListItem.onMouse 的右键 Press 直接上抛窗口坐标，
@@ -41,7 +43,12 @@ export struct SidebarView {
   /** 图片张数。第一百零二轮起抬头不再显示「N 张」，此值仅作状态快照保留
    *  （父侧仍下传；删它要连带改 Index 的调用与既有契约，属无收益改动）。 */
   @Prop itemCount: number = 0;
-  @Prop sortAsc: boolean = true;
+  /** 第一百一十九轮：当前按哪一列排序（SF_NAME / SF_DATE / SF_SIZE）。 */
+  @Prop sortField: number = SF_NAME;
+  /** 三个字段**各自**的排序方向：点某一列只改它自己，另外两个原样保留。 */
+  @Prop nameAsc: boolean = true;
+  @Prop dateAsc: boolean = true;
+  @Prop sizeAsc: boolean = true;
   /** 第七十八轮：「APP 内上层xxx」提醒整体移除 —— 左栏不再接收 / 渲染 dirHint 提示条。
    *  Index 侧仍保留 @State dirHint 供右侧预览空态判空，属另一界面区域，行为不变。 */
   @Prop rowCount: number = 0;
@@ -140,18 +147,47 @@ export struct SidebarView {
       //    layoutWeight(1) 三等分 / borderRadius，点击区域大小与位置完全不变；
       //    功能仍由 act → doAction('sort' / 'up' / 'folder') 收口，恒亮恒可点。
       //  · 按下 / 未按下：组件内 down 瞬时高亮 + active 持续高亮两态反馈。
-      Row() {
-        SideToolButton({ glyph: this.sortAsc ? '↑' : '↓', act: 'sort', flex: true,
-          active: !this.sortAsc, onAction: this.onAction })
-        // 「往上层」恒亮恒可点（2026-11-11：不要 grey out、不能禁用）。
-        // canGoUp 只用于状态栏 / 诊断串 / browseUp 行为判据，不传进按钮。
-        SideToolButton({ glyph: '←', act: 'up', flex: true, onAction: this.onAction })
-        SideToolButton({ glyph: '▣', act: 'folder', flex: true, onAction: this.onAction })
+      // 第一百一十九轮：工具栏改为「5 个固定正方形按钮 + 居中」。
+      //  · 每个按钮 side × side（默认 30），**不参与 layoutWeight 均分** ——
+      //    栏拉宽 / 拖窄都不会把按钮拉成长条或压扁，永远是 1:1；
+      //  · 外层横向 Scroll：栏宽够时 Row 撑满并居中（justifyContent.Center），
+      //    拖到比 5×36 还窄时改为可横向滚动 —— 按钮仍然不变形、也点得到；
+      //  · 高度固定 42（30 按钮 + 上下 margin 6 + 底部 padding 6），列表不会被顶着跳动。
+      Scroll() {
+        Row() {
+          // 三个排序按钮：主图案 = 字段（名 / 日 / 大），副图案 = 该字段当前方向（↑ / ↓）。
+          // active 高亮 = 「当前正在按这一列排序」；方向由副图案直接读出来。
+          SideToolButton({ glyph: sortGlyphOf(SF_NAME), sub: sortArrowOf(this.nameAsc),
+            act: 'sortName', active: this.sortField === SF_NAME,
+            desc: sortDescOf({ field: this.sortField, nameAsc: this.nameAsc,
+              dateAsc: this.dateAsc, sizeAsc: this.sizeAsc }, SF_NAME),
+            onAction: this.onAction })
+          SideToolButton({ glyph: sortGlyphOf(SF_DATE), sub: sortArrowOf(this.dateAsc),
+            act: 'sortDate', active: this.sortField === SF_DATE,
+            desc: sortDescOf({ field: this.sortField, nameAsc: this.nameAsc,
+              dateAsc: this.dateAsc, sizeAsc: this.sizeAsc }, SF_DATE),
+            onAction: this.onAction })
+          SideToolButton({ glyph: sortGlyphOf(SF_SIZE), sub: sortArrowOf(this.sizeAsc),
+            act: 'sortSize', active: this.sortField === SF_SIZE,
+            desc: sortDescOf({ field: this.sortField, nameAsc: this.nameAsc,
+              dateAsc: this.dateAsc, sizeAsc: this.sizeAsc }, SF_SIZE),
+            onAction: this.onAction })
+          // 「往上层」恒亮恒可点（2026-11-11：不要 grey out、不能禁用）。
+          // canGoUp 只用于状态栏 / 诊断串 / browseUp 行为判据，不传进按钮。
+          SideToolButton({ glyph: '←', act: 'up', onAction: this.onAction })
+          SideToolButton({ glyph: '▣', act: 'folder', onAction: this.onAction })
+        }
+        .constraintSize({ minWidth: '100%' })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .padding({ left: 6, right: 6, bottom: 6 })
+        .border({ width: { bottom: 1 }, color: '#2a2f3a' })
       }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
       .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 6, right: 6, bottom: 6 })
-      .border({ width: { bottom: 1 }, color: '#2a2f3a' })
+      .height(42)
+      .align(Alignment.Center)
 
       // 第七十八轮：「APP 内上层xxx」提醒及其关联的左栏 dirHint 提示条整体移除，
       //  该文案 / 提示内容在左栏不再出现；下方仍是原来的空态 / LazyForEach 档案列表。

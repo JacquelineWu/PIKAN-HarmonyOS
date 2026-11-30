@@ -47,10 +47,12 @@ export const AC_DATE_GAP_VP: number = 6;
 export const AC_ROW_PAD_VP: number = 6;
 /** 左栏 List 既有右 padding（内边距，不是列宽）。 */
 export const AC_LIST_PAD_VP: number = 8;
-/** 第七十八轮：三个图标按钮并排所需的最小可读宽（按内容推导，不是固定栏宽）。
- *  单个按钮 = padding 左右各 10 + margin 左右各 3 + 图案本身约 16vp。 */
-export const AC_ICON_BTN_MIN_VP: number = 42;
-export const AC_ICON_BTN_COUNT: number = 3;
+/** 图标按钮宽度（第一百一十九轮：按钮固定成 1:1 正方形，边长 30，左右 margin 各 3
+ *  ⇒ 单个按钮占位 36vp。原来 42 是「padding 10 + 图案 16」的拉伸宽度，已随正方形改造作废）。 */
+export const AC_ICON_BTN_MIN_VP: number = 36;
+/** 按钮个数：第一百一十九轮把「排列」拆成「名称 / 日期 / 大小」三个排序按钮，
+ *  与「往上层」「选择文件夹」并排 ⇒ 3 + 2 = 5。收起宽据此撑开，保证 5 个正方形都放得下。 */
+export const AC_ICON_BTN_COUNT: number = 5;
 export const AC_ICON_ROW_PAD_VP: number = 12;
 /** 日期列显示格式（按这个内容长度估宽，而不是写死列宽）。 */
 export const AC_DATE_SAMPLE: string = 'YY-MM-DD HH:mm';
