@@ -307,7 +307,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R141';
+const ESC_BUILD_TAG: string = 'R142';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1528,6 +1528,14 @@ struct Index {
   private faceCache: Map<string, FaceScan> = new Map<string, FaceScan>();
   /** 正在检测中的 key（避免同一张图在解码落地 + 上屏两条路上各跑一次）。 */
   private facePendingKey: string = '';
+  /** 诊断：人脸检测链路在实机上的真实状态（只用于排查，不影响逻辑）。
+   *  排查入口：把 SHOW_DIAG_BADGE 临时改 true，右下角角标会显示这串。 */
+  @State faceDiag: string = 'face: idle';
+  private faceDiagSet(msg: string): void {
+    this.faceDiag = 'face: ' + msg;
+    hilog.info(DOMAIN, TAG, 'FACEDBG %{public}s', msg);
+  }
+
   /** 并排右页的扫描结果与绑定（右页是另一张图，必须独立一套）。 */
   private rightFaceScan: FaceScan | undefined = undefined;
   private rightFaceUri: string = '';
@@ -7313,9 +7321,12 @@ struct Index {
    */
   private scheduleFaceDetect(uri: string, px: image.PixelMap): void {
     if (this.textMode || this.playing || this.slideBlending) {
+      this.faceDiagSet('skip(text=' + (this.textMode ? 1 : 0) + ' play=' + (this.playing ? 1 : 0) +
+        ' fade=' + (this.slideBlending ? 1 : 0) + ')');
       return;
     }
     if (!bulkIoAllowed(this.restoreMode)) {
+      this.faceDiagSet('skip(ro=' + this.restoreMode + ')');
       return;
     }
     let info: image.ImageInfo | undefined = undefined;
@@ -7344,6 +7355,7 @@ struct Index {
       this.faceDispW = hit.width;
       this.faceDispH = hit.height;
       this.faceBoxes = this.boxesOfScan(hit);
+      this.faceDiagSet('cache n=' + this.faceBoxes.length);
       return;
     }
     // ② 同一张图正在检测中 → 不重复发（解码落地 / 上屏两条路会各来一次）。
@@ -7361,6 +7373,8 @@ struct Index {
         this.facePendingKey = '';
       }
       const scan: FaceScan | undefined = this.scanOfResult(res);
+      this.faceDiagSet('res ok=' + (res.ok ? 1 : 0) + ' n=' + res.rects.length +
+        ' ' + res.width + 'x' + res.height);
       if (myToken !== this.faceToken) {
         // 已切走：只把结论写进缓存（切回来直接命中），不改屏上状态。
         if (scan !== undefined) {
@@ -7373,6 +7387,7 @@ struct Index {
       if (this.facePendingKey === key) {
         this.facePendingKey = '';
       }
+      this.faceDiagSet('reject');
       // 失败**不清框**：检测服务抖一下不该让已经在屏上的框闪没。
       // 真正的「没有框」由「换成另一张图」或「结果里 0 张脸」来表达。
     });
@@ -7408,6 +7423,7 @@ struct Index {
     }
     this.faceCache.set(uri, scan);
     this.faceScan = scan;
+    this.faceDiagSet('detect w=' + scan.width + ' h=' + scan.height + ' r=' + scan.rects.length);
     this.faceDispW = scan.width;
     this.faceDispH = scan.height;
     this.faceBoxUri = uri;
@@ -10926,10 +10942,6 @@ struct Index {
       // 若是跟着淡出层一起淡，反而会在过场里闪一下。
       this.srBadgeLayer(uri);
 
-      // 第一百三十七轮：人脸正方形框（与图片同原点、同一 scale ⇒ 跟着缩放 / 镜像走）。
-      // 放在超分标记之后、放大镜之前：框要压在画面上，但不该盖住用户正在用的放大镜。
-      this.faceBoxLayer(uri);
-
       // 第十四轮：放大镜浮层排在最后一层（z 序最高），按左页 pane 独立判定。
       this.loupeLayer(LOUPE_PANE_LEFT, uri, half);
     }
@@ -10940,6 +10952,11 @@ struct Index {
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_LEFT))
     // 第一百零六轮：右键先在这里判「按在哪一页」，锁定菜单目标；其余事件原样交给放大镜通道。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_LEFT, half))
+
+      // 第一百四十二轮：人脸框层挂在**外层** Stack（= 与图片同一个坐标系、同一个可见裁切框）。
+      // 之前放在内层 Stack 里，而内层 Stack 的尺寸是「可见绘制区」且居中——框坐标却是
+      // 相对**页框**左上角算的，两者原点/尺寸不一致，框整体被推到裁切区外 ⇒ 一个框都看不到。
+      this.faceBoxLayer(uri);
 
       // 左上角档案名（第一百二十九轮：受右键菜单「显示档案名」开关控制）。
       if (this.showImageName) {
@@ -11113,9 +11130,6 @@ struct Index {
           .opacity(this.slideOutOpacity)
       }
 
-      // 第一百四十一轮：右页也要画人脸框（之前只画左页 ⇒ 并排时右边那张「没有识别结果」）。
-      this.rightFaceBoxLayer(uri);
-
       // 第十四轮：右页也挂自己的放大镜浮层（按 RIGHT pane 独立判定、取右页图源）。
       // 与左页各用各的局部坐标与图源，同一时刻只会命中被悬停的那一页。
       this.loupeLayer(LOUPE_PANE_RIGHT, uri, half);
@@ -11126,6 +11140,9 @@ struct Index {
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_RIGHT))
     // 第一百零六轮：右页右键 → 菜单锁到右页那张（左页仍锁 cur），互不串数据。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_RIGHT, half))
+
+      // 第一百四十二轮：右页人脸框同样挂在**外层** Stack（与右页图片同一坐标系 / 同一裁切框）。
+      this.rightFaceBoxLayer(uri);
 
       if (this.showImageName) {
         this.spreadNameBar(uri, this.pageWFitRight(half), half)
@@ -11577,6 +11594,20 @@ struct Index {
           // 目录诊断串默认隐藏（SHOW_DIAG_BADGE=false）；诊断层由 Ctrl+D 展开，
           // diagLine 的赋值逻辑一直在，改一行常量即可恢复，不动任何业务流程。
           Column() {
+            // 第一百四十二轮：诊断层（Ctrl+D）里直观看到人脸检测链路的真实状态：
+            //   idle / skip(...) / detect w=..+r=.. / cache n=.. / res ok=..n=.. / reject
+            //   实机排查时先按 Ctrl+D，再看这一行；完整日志同时走 HiLog 的 FACEDBG 标签。
+            if (this.diagOverlayOn) {
+              Text(this.faceDiag)
+                .fontSize(10)
+                .fontColor('#7fd4a8')
+                .maxLines(2)
+                .constraintSize({ maxWidth: 420 })
+                .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                .backgroundColor('#CC111318')
+                .borderRadius(4)
+                .hitTestBehavior(HitTestMode.Transparent)
+            }
             if (SHOW_DIAG_BADGE && this.diagLine.length > 0) {
               Text(this.diagLine)
                 .fontSize(10)
