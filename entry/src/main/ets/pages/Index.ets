@@ -292,7 +292,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R124';
+const ESC_BUILD_TAG: string = 'R125';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -362,6 +362,12 @@ const PERSIST_POLICY_LIMIT: number = 1;
 /** 预览区底色：Win64 版 c42d92b 起由近黑 #0a0b0d 改为中灰 #5F5F5F —— 看竖图 / 白底扫描件时
  *  更容易判断图片边界，也不至于把暗部细节和背景混在一起。想回深色改回 '#0a0b0d' 即可。 */
 const CANVAS_BG: string = '#5F5F5F';
+/** 第一百二十五轮：并排预览两页底部的档案名条（每条只写**自己那一张**的名字）。 */
+const SPREAD_NAME_H: number = 22;          // 条高
+const SPREAD_NAME_FONT: number = 11;       // 字号
+const SPREAD_NAME_FG: string = '#dfe5f0';
+const SPREAD_NAME_BG: string = '#CC111318'; // 半透明深底：压亮图也够对比
+const SPREAD_NAME_PAD_X: number = 8;
 /** 缩放角标的口径：true = 相对「原图像素」的倍率（100% = 1:1，与 ACDSee / Photoshop 一致）；
  *  false = 相对「适应窗口」的倍率（旧行为，适应窗口时显示 100%）。 */
 const ZOOM_PCT_RELATIVE_TO_PIXEL: boolean = true;
@@ -4417,7 +4423,12 @@ struct Index {
    *
    *  规则见 `common/SpreadFit.ts`：统一高度 + 各自原始比例 + 中间零间隙 + 整组居中。 */
   private spreadFit(): SpreadFit {
-    return spreadFitOf(this.frameW(), this.frameH(),
+    // 第一百二十五轮：底部档案名条从**可用高度**里先扣掉（不做覆盖式叠加）。
+    //  · 两页图因此等比缩到「扣掉名条后的高度」，各自完整可见、名条不会压住图像；
+    //  · 若直接把名条盖在图上，就等于牺牲底部那条像素 —— 用户要求「最大化覆盖、减空白」，
+    //    所以按「图 + 名条」的联合高度做等比适配，数学上仍然是最优解。
+    const availH: number = this.frameH() - SPREAD_NAME_H;
+    return spreadFitOf(this.frameW(), availH > 1 ? availH : 1,
       spreadAspectOf(this.imgW, this.imgH, this.rot),
       spreadAspectOf(this.rightImgW, this.rightImgH, this.rot));
   }
@@ -4443,6 +4454,18 @@ struct Index {
   /** 两页统一渲染框高（并排时为适配高度 h；单页时仍是整幅画布高） */
   private pageH(half: boolean): number {
     return half ? this.spreadFit().h : this.frameH();
+  }
+
+  /** 图片段自身高度：并排时扣掉底部名条（名条固定 SPREAD_NAME_H），单页时就是整框高。
+   *  与 layoutWeight(1) 是同一件事的双保险 —— 即便布局引擎忽略了 weight，
+   *  图片段也不会把名条挤出页框（名条永远可见、永远在页底）。 */
+  private pageHPx(half: boolean): number {
+    if (!half) {
+      return this.pageH(false);
+    }
+    const h: number = this.pageH(true) - SPREAD_NAME_H;
+    // 页框极小时别把图片段压成负数（ArkUI 不接受负 width/height）。
+    return h > 1 ? h : 1;
   }
 
   /** objectFit=Contain 时图片相对**该页真实渲染框**的缩放比。
@@ -10272,6 +10295,9 @@ struct Index {
    *  因此这里直接读状态字段、用 `!` 做非空断言。 */
   @Builder
   previewImage(uri: string, token: number, half: boolean) {
+    // 第一百二十五轮：并排时这一页变成「图（吃满剩余高）+ 底部档案名条」两段；
+    // 单张预览保持原来的整幅 Stack（不显示名条，零回归）。
+    Column() {
     Stack() {
       if (this.viewPixelMap !== undefined) {
         Image(this.viewDisplayPx(uri))    // 第六十八轮：系统 native AA 精炼产物优先，失败回退 R62 自解码图源
@@ -10368,10 +10394,50 @@ struct Index {
       this.loupeLayer(LOUPE_PANE_LEFT, uri, half);
     }
     .width(this.pageWLeft(half))
-    .height(this.pageH(half))
+    // 并排时让图片段吃满「页框高 − 名条高」，名条永远贴在页底、不被压扁；
+    // 单张预览没有名条，走原高度（pageH）→ 尺寸与之前逐字一致。
+    .layoutWeight(half ? 1 : 0)
+    .height(this.pageHPx(half))
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_LEFT))
     // 第一百零六轮：右键先在这里判「按在哪一页」，锁定菜单目标；其余事件原样交给放大镜通道。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_LEFT, half))
+
+      // 底部档案名条：只写**左页这一张**自己的名字，宽度跟随该页渲染框。
+      if (half) {
+        this.spreadNameBar(uri, this.pageWLeft(half))
+      }
+    }
+    .width(this.pageWLeft(half))
+    .height(this.pageH(half))
+  }
+
+  /** 并排时一页底部的档案名条（第一百二十五轮）。
+   *  入参 uri 就是这一页真正画着的那张 —— 左右两页各取各的，名称与图片一一对应。
+   *  单行 + 末尾省略号 + 不换行：宽度不足不会把版式顶开，也不会盖到相邻页。
+   *  HitTestMode.Transparent：名条不截走点击 / 右键 / 悬停，页面交互一字未改。 */
+  @Builder
+  spreadNameBar(uri: string, w: number) {
+    Text(this.spreadNameOf(uri))
+      .fontSize(SPREAD_NAME_FONT)
+      .fontColor(SPREAD_NAME_FG)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .textAlign(TextAlign.Center)
+      .width(w)
+      .height(SPREAD_NAME_H)
+      .padding({ left: SPREAD_NAME_PAD_X, right: SPREAD_NAME_PAD_X })
+      .backgroundColor(SPREAD_NAME_BG)
+      .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  /** 由 uri 反查档案名（名字与图片严格同源：都取 items 里同一条记录）。 */
+  private spreadNameOf(uri: string): string {
+    for (let i = 0; i < this.items.length; i++) {
+      if (this.items[i].uri === uri) {
+        return this.items[i].name;
+      }
+    }
+    return '';
   }
 
   /** 对开右页：优先用命中缓存的 PixelMap；未就绪时留中灰占位，不阻塞左页。
@@ -10384,6 +10450,8 @@ struct Index {
    *  现在右页与左页用完全同一套画质属性 + 同一 viewEdge() 档位。 */
   @Builder
   rightPageImage(uri: string, half: boolean) {
+    // 第一百二十五轮：与左页同构 —— 图 + 底部名条，名条取**右页自己**那张的名字。
+    Column() {
     Stack() {
       if (this.rightPixelMap !== undefined) {
         Image(this.rightPixelMap!)
@@ -10425,10 +10493,18 @@ struct Index {
       this.loupeLayer(LOUPE_PANE_RIGHT, uri, half);
     }
     .width(this.pageWRight(half))
-    .height(this.pageH(half))
+    .layoutWeight(half ? 1 : 0)
+    .height(this.pageHPx(half))
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_RIGHT))
     // 第一百零六轮：右页右键 → 菜单锁到右页那张（左页仍锁 cur），互不串数据。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_RIGHT, half))
+
+      if (half) {
+        this.spreadNameBar(uri, this.pageWRight(half))
+      }
+    }
+    .width(this.pageWRight(half))
+    .height(this.pageH(half))
   }
 
   // ------------------------------------------------------------------
@@ -10665,6 +10741,8 @@ struct Index {
             Column() {
               if (this.spreadB >= 0 && this.spreadB < this.items.length) {
                 Row() {
+                  // 第一百二十五轮：两页各自传入**自己那张**的 uri ——
+                  // 名条按它反查 items 里的名字，所以「名称 ↔ 图片」天然一一对应。
                   this.previewImage(this.curItem()!.uri, this.curToken, true)
                   this.rightPageImage(this.items[this.spreadB].uri, true)
                 }

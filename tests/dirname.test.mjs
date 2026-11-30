@@ -1594,7 +1594,7 @@ check('右下角不出现 MB / 上限 / 张数分母 / 缓存账目',
   /fmtBytes|PRELOAD_COUNT|PRELOAD_MAX_BYTES|cacheBytes|cacheCount/.test(BADGE_CODE) === false, true);
 check('缩放百分比只在诊断层角标显示（R55 起正式版右下角无常显项）；构建标记与 keys=N 口径未改',
   /Text\(this\.zoomPercentText\(\) \+ ' · ' \+ ESC_BUILD_TAG/.test(BADGE_CODE) &&
-  /const ESC_BUILD_TAG: string = 'R124';/.test(INDEX) &&
+  /const ESC_BUILD_TAG: string = 'R125';/.test(INDEX) &&
   /' · keys=' \+ this\.keySeen/.test(INDEX) &&
   /const ZOOM_PCT_RELATIVE_TO_PIXEL: boolean = true;/.test(INDEX), true);
 check('状态栏「预载 N 张」保持不变（只删百分比上方那一处），不带 MB 占用',
@@ -2028,7 +2028,8 @@ check('⑤ 根因 A：@Builder 不再按值传宽度数值（改 half 布尔 + b
   /rightPageImage\(uri: string, half: boolean\)/.test(INDEX) &&
   /private viewBoxW\(half: boolean\): number \{\s*return this\.frameW\(\) \* \(half \? 0\.5 : 1\);/.test(INDEX) &&
   !/this\.previewImage\(this\.curItem\(\)!\.uri, this\.curToken, this\.frameW\(\)/.test(INDEX) &&
-  (INDEX.match(/\.width\(this\.pageW(Left|Right)\(half\)\)/g) || []).length === 9, true);
+  // R125：外层 Column 各多一处页宽（名条同宽、放在页框里），9 → 11。
+  (INDEX.match(/\.width\(this\.pageW(Left|Right)\(half\)\)/g) || []).length === 11, true);
 check('⑤ 根因 A：并排两页传 true、单页传 false',
   /this\.previewImage\(this\.curItem\(\)!\.uri, this\.curToken, true\)/.test(INDEX) &&
   /this\.rightPageImage\(this\.items\[this\.spreadB\]\.uri, true\)/.test(INDEX) &&
@@ -4111,7 +4112,7 @@ check('③ R24 按键去重：ESC 只在当前事件循环内去重，非 ESC �
   INDEX.includes('if (this.lastKeyEvent === event) {') &&
   INDEX.includes('FULL_EXIT_ESC_GUARD_MS') === false, true);
 check('③ 诊断层展开时可见 R38 构建标记 + 诊断行（正式版默认收起，只留百分比）',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   /' · ' \+ ESC_BUILD_TAG/.test(INDEX) &&
   INDEX.includes('if (this.escDiag.length > 0 || this.keySeen === 0) {') &&
   INDEX.includes("未收到任何按键") &&
@@ -4199,7 +4200,7 @@ check('④ 诊断层展开时角标显示 keys=N；keys=0 显示红字「未收�
   INDEX.includes("'keys=0 · ' + this.focusDiag + ' · 未收到任何按键'") &&
   INDEX.includes(".fontColor(this.escDiag.length > 0 ? '#ffd479' : '#ff9a9a')"), true);
 check('④ R38 构建标记已升级（R33 / R32 / R31 / R30 / R29 / R28 / R27 / R26 / R25 / R24 / R23 / R22 / R21 旧包可从截图一眼排除）',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R35';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R36';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R33';") === false &&
@@ -4300,7 +4301,7 @@ check('④ 诊断层展开时显示鼠标「退出 APP」入口：不依赖键�
 
 console.log('--- 第二十三轮 ⑤：回归护栏 + 验证边界声明 ---');
 check('⑤ R38 构建标记升级且旧标记已清除（截图一眼排除旧包）',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R35';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R36';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R33';") === false &&
@@ -4379,7 +4380,7 @@ check('④ Ctrl+Q 退出：不依赖 ESC / 焦点重建 / 系统沉浸形态',
   INDEX.includes('if (this.ctrlDown && code === KeyCode.KEYCODE_Q) {') &&
   /if \(this\.ctrlDown && code === KeyCode\.KEYCODE_Q\) \{\s*this\.quitApp\(\);\s*return;/.test(INDEX), true);
 check('④ R38 构建标记且 R33/R32/R31/R30/R29/R28/R27/R26/R25/R24/R23/R22/R21 旧标记全清除',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R35';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R36';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R33';") === false &&
@@ -4434,7 +4435,7 @@ check('② 诊断层切换入口：Ctrl+D + 展开时点全字段角标收起（
 
 console.log('--- 第二十五轮 ③：R38 构建标记 + 既有链路零回归 ---');
 check('③ R38 构建标记，R33/R32/R31/R30/R29/R28/R27/R26/R25/R24/R23/R22/R21 旧标记全清除',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R35';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R36';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R33';") === false &&
@@ -4518,7 +4519,7 @@ check('③ 滚轮翻页仍是 go(d)（Ctrl 才缩放），双指捏合 / 相片�
 
 console.log('--- 第二十六轮 ④：R38 构建标记 + 既有链路零回归 ---');
 check('④ ESC_BUILD_TAG=R35，R33/R32/R31/R30/R29/R28/R27/R26/R25/R24/R23/R22/R21 旧包可从截图一眼排除',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28', 'R27', 'R26', 'R25', 'R24', 'R23', 'R22', 'R21'].every(t =>
     INDEX.includes("const ESC_BUILD_TAG: string = '" + t + "';") === false), true);
 check('④ ESC 两态 / 诊断层开关 / 焦点链路 / 版本 1.0.7 全部未坏',
@@ -4634,7 +4635,7 @@ check('⑤ ESC 两态 / 方向键翻页 / 诊断层 / ro1 闸门 / 版本 1.0.7 
   (INDEX.match(/bulkIoAllowed\(this\.restoreMode\)/g) || []).length >= 9 &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';"), true);
 check('⑤ R38 构建标记，R33/R32/R31/R30/R29/R28/R27/R26/R25/R24/R23/R22/R21 旧包可从截图一眼排除',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28', 'R27', 'R26', 'R25', 'R24', 'R23', 'R22', 'R21'].every(t =>
     INDEX.includes("const ESC_BUILD_TAG: string = '" + t + "';") === false), true);
 console.log('  ⚠️ 本组仍是源码静态契约 + 纯函数回归，不替代真机 NAS 路径验证。');
@@ -4758,7 +4759,7 @@ check('R29 showUpListInApp 仍回填 browseBase / titlePath / canGoUp',
   /this\.titlePath = target;/.test(UPLIST_CODE) &&
   /this\.canGoUp = canGoUpFrom\(target\);/.test(UPLIST_CODE), true);
 check('R38 构建标记，R33 及更早旧标记全清除',
-  /const ESC_BUILD_TAG: string = 'R124';/.test(INDEX) &&
+  /const ESC_BUILD_TAG: string = 'R125';/.test(INDEX) &&
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28', 'R27', 'R26', 'R25', 'R24', 'R23', 'R22', 'R21'].every(t =>
     INDEX.includes("const ESC_BUILD_TAG: string = '" + t + "';") === false), true);
 
@@ -4955,7 +4956,7 @@ check('R29 browseUp 父级真值校验 / 两处 showUpListInApp 收口 / 清旧�
   (UP_FN.match(/this\.showUpListInApp\(/g) || []).length === 2 &&
   /this\.pickRootUri = '';/.test(UP_FN), true);
 check('R38 构建标记且 R33 及更早旧包全部可从截图排除',
-  /const ESC_BUILD_TAG: string = 'R124';/.test(INDEX) &&
+  /const ESC_BUILD_TAG: string = 'R125';/.test(INDEX) &&
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28', 'R27', 'R26', 'R25', 'R24', 'R23', 'R22', 'R21'].every(t =>
     INDEX.includes("const ESC_BUILD_TAG: string = '" + t + "';") === false), true);
 
@@ -5159,7 +5160,7 @@ check('R30 零回归：R27 真异步 / R26 翻页 / R25 诊断开关 / 版本守
   /case KeyCode\.KEYCODE_DPAD_UP:[\s\S]{0,300}this\.go\(-1\)/.test(INDEX) &&
   /const DIAG_OVERLAY_DEFAULT: boolean = false;/.test(INDEX) &&
   /const APP_VERSION: string = '1\.0\.7'/.test(INDEX) &&
-  /const ESC_BUILD_TAG: string = 'R124';/.test(INDEX), true);
+  /const ESC_BUILD_TAG: string = 'R125';/.test(INDEX), true);
 console.log('  ⚠️ 本组仍是源码静态契约 + 纯函数回归，不替代真机重启验证。');
 console.log('  ⚠️ 真机步骤：装 R38 包 → 子目录看图 → 退出重开 → 点「往上层」→ 应落在直接父级并列出全部子目录。');
 
@@ -5217,7 +5218,7 @@ console.log('--- 第三十一轮 ②：Index.ets 静态接线（隔离 / 编码 
 check('R31 接线：DirName import 三个新函数',
   /prefsSafeEncode, prefsSafeDecode, prefsIsLegacyBadCache/.test(INDEX), true);
 check('R35 接线：ESC_BUILD_TAG 升 R38 且源码不再有 R34 定义',
-  /const ESC_BUILD_TAG: string = 'R124';/.test(INDEX) &&
+  /const ESC_BUILD_TAG: string = 'R125';/.test(INDEX) &&
   /const ESC_BUILD_TAG: string = 'R35';/.test(INDEX) === false &&
   /const ESC_BUILD_TAG: string = 'R36';/.test(INDEX) === false, true);
 check('R31 接线：readLastPos 主 try 只 await readBrowseExtras（增强 key 不再内联）',
@@ -5759,7 +5760,7 @@ check('R35 零回归：版本 1.0.7 / 诊断默认关闭 / 往上层恒亮不禁
   /\.enabled\(/.test(CODE_LINES) === false &&
   /isStrictParentOf\(target, current\)/.test(UP_FN), true);
 check('R38 构建标记升 R38，R34 及更早旧包可从截图一眼排除',
-  /const ESC_BUILD_TAG: string = 'R124';/.test(INDEX) &&
+  /const ESC_BUILD_TAG: string = 'R125';/.test(INDEX) &&
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28', 'R27', 'R26', 'R25', 'R24', 'R23', 'R22', 'R21']
     .every(t => INDEX.includes("const ESC_BUILD_TAG: string = '" + t + "';") === false), true);
 console.log('  ⚠️ 本组是静态契约 + 纯函数回归，不替代真机验证；编译校验 ≠ 真机验证。');
@@ -5879,7 +5880,7 @@ check('R36 接线：目录态持久化 key + 全量探索夹界常量',
   /const POS_KEY_DIRCTX: string = 'lastDirCtx';/.test(INDEX) &&
   /const UP_EXPLORE_MAX_FORMS: number = 64;/.test(INDEX), true);
 check('R38 构建标记升 R38，R35 及更早旧包可从截图一眼排除',
-  /const ESC_BUILD_TAG: string = 'R124';/.test(INDEX) &&
+  /const ESC_BUILD_TAG: string = 'R125';/.test(INDEX) &&
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28', 'R27', 'R26', 'R25', 'R24', 'R23', 'R22', 'R21']
     .every(t => INDEX.includes("const ESC_BUILD_TAG: string = '" + t + "';") === false), true);
 check('R36 根因护栏 A：markPos 无图片时不再直接 return，仍排一次写盘',
@@ -6197,7 +6198,7 @@ check('R37 TextDoc.ts 纯函数导出齐全（59 个 export）',
   (TEXTDOC.match(/^export (const|function|interface)/gm) || []).length, 59);
 check('R38 Index import TextDoc 真值源，且构建标记升 R38',
   INDEX.includes("from '../common/TextDoc';") &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 check('R37 新增 ROW_TEXT=4，文本行只进 rows 不进 items',
   /const ROW_TEXT: number = 4;/.test(ARCHIVE) &&
   INDEX.includes('texts.push({ uri: child, name: shown, size: size, mtime: mtime, kind: ROW_TEXT, itemIndex: -1 });') &&
@@ -6319,7 +6320,7 @@ check('R37 零回归：往上层主链 / R36 目录态 / ESC 严格两态 / 诊�
   INDEX.includes('const DIAG_OVERLAY_DEFAULT: boolean = false;') &&
   INDEX.includes('escActionByState(this.fullscreen, this.pendingSystemEcho);'), true);
 check('R38 构建标记 R38，R37 及更早旧包可从截图一眼排除',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28', 'R27', 'R26',
     'R25', 'R24', 'R23', 'R22', 'R21'].every(t =>
     INDEX.includes("const ESC_BUILD_TAG: string = '" + t + "';") === false), true);
@@ -6434,7 +6435,7 @@ check('R38 既有往上层主链 / 全量探索 / R36 目录态 / R37 文本态�
   INDEX.includes("if (this.textMode) {"), true);
 check('R38 版本恒定 1.0.7 / 7，构建标记 R38',
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R37';") === false, true);
 check('R38 旧包排除：R37 及更早旧标记全不在源码里',
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28',
@@ -6749,7 +6750,7 @@ check('R55 全屏退出提示保留（唯一指引，仅全屏出现，样式带
 check('R55 右下角百分比方块取消：无常显分支，缩放百分比只在诊断层（Ctrl+D）角标里出现',
   /Text\(this\.zoomPercentText\(\)\)/.test(INDEX) === false &&
   /Text\(this\.zoomPercentText\(\) \+ ' · ' \+ ESC_BUILD_TAG/.test(INDEX) &&
-  /const ESC_BUILD_TAG: string = 'R124';/.test(INDEX), true);
+  /const ESC_BUILD_TAG: string = 'R125';/.test(INDEX), true);
 check('R55 诊断层入口与内容不变：Ctrl+D 切换、退出 APP 按钮、全字段角标、diagLine 赋值链全保留',
   INDEX.includes('if (this.ctrlDown && code === KeyCode.KEYCODE_D) {') &&
   /Text\('退出 APP'\)/.test(INDEX) &&
@@ -6783,7 +6784,7 @@ const spread56Start = INDEX.indexOf('private refreshSpread(): void {');
 const SPREAD56_FN = INDEX.slice(spread56Start, spread56Start + 2600);
 
 check('R66 构建标记 R66，R64 及更早旧包可从截图一眼排除',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28', 'R27', 'R26', 'R25', 'R24', 'R23', 'R22', 'R21'].every(t =>
     INDEX.includes("const ESC_BUILD_TAG: string = '" + t + "';") === false), true);
 
@@ -6887,7 +6888,7 @@ check('R56 既有翻页 / 右页重试 / 文本预览 / 往上层 / 版本守卫
   /if \(this\.textMode\) \{/.test(INDEX) &&
   /private async browseUp\(\): Promise<void> \{/.test(INDEX) &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 
 console.log('  ⚠️ 本组是静态契约 + 纯函数回归，不替代真机验证；编译校验 ≠ 真机验证。');
 console.log('  ⚠️ 真机步骤 R56-A：打开任意含图目录 → 切到别的应用 / 锁屏再返回 → 左栏应只刷一次、');
@@ -6907,7 +6908,7 @@ const BOOT57_FN = INDEX.slice(boot57Start, boot57End > boot57Start ? boot57End :
 const RESUME56_DECISION_FN = INDEX.slice(r56Start, boot57Start);
 
 check('R64 构建标记 R64，旧包排除数组首位补 R64（R64 旧包截图可一眼排除）',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   /\['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56'/.test(TEST_SELF) === true, true);
 
 // —— 冷启动补刷的独立纯函数决策（R56 决策零回归） ——
@@ -7074,7 +7075,7 @@ check('R58 ViewPlan 新增两纯函数零 SDK / 零 IO / 零 await / 零 throw',
   /@ohos\.|\bfs\./.test(VP58) === false &&
   /\bawait\s|\bthrow\s+/.test(VP58) === false, true);
 check('R66 构建标记 R66 且 R64 / R63 旧标记定义全清除（截图一眼排除旧包）',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R63';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R62';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R61';") === false &&
@@ -7233,7 +7234,7 @@ check('R59 目录切换 / 文本预览 / 并排预览 / 视窗护栏 / 版本守
   INDEX.includes('chromeSampleOf(') && INDEX.includes('canvasResizeAcceptOf(') &&
   INDEX.includes('this.openTextFile(r.uri, r.name);'), true);
 check('R66 构建标记 R66，R64 及更早旧包可从截图一眼排除',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R58';") === false &&
   ['R64', 'R63', 'R62', 'R61', 'R60', 'R57', 'R56', 'R55', 'R54', 'R53', 'R52', 'R51', 'R50', 'R49', 'R48', 'R47', 'R46', 'R45', 'R44', 'R43', 'R42', 'R41', 'R38', 'R37', 'R36', 'R35', 'R34', 'R33', 'R32', 'R31', 'R30', 'R29', 'R28', 'R27', 'R26', 'R25', 'R24', 'R23', 'R22', 'R21'].every(t =>
     INDEX.includes("const ESC_BUILD_TAG: string = '" + t + "';") === false), true);
@@ -7368,7 +7369,7 @@ check('R60 文本预览 / 并排预览 / 视窗护栏 / 版本守卫零回归',
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 check('R66 构建标记 R66，R64 及更早旧包可从截图一眼排除',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R59';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R58';") === false, true);
 
@@ -7494,7 +7495,7 @@ check('R61 全源码裸 scrollToIndex 仍恰好 4 处 / 版本守卫 1.0.7 / 7',
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 check('R66 构建标记 R66，R64 及更早旧包可从截图一眼排除',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R63';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R62';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R61';") === false, true);
@@ -7653,7 +7654,7 @@ check('R62 解码档位 / 缓存 / resize 节流 / 高亮护栏 / 文本预览 /
 check('R64 版本守卫 1.0.7 / 7、构建标记 R66、R63 旧标记定义已清除',
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON) &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R61';") === false, true);
 
 console.log('  ⚠️ 本组是静态契约 + 纯函数 + 一维信号数值验证，不替代真机验证；编译校验 ≠ 真机验证。');
@@ -7915,7 +7916,7 @@ check('R64 DirCount.ts 零 SDK / 零文件 IO / 零异步 / 零异常 / 零全�
 // —— 源码接线 ——
 check('R64 Index 接入 DirCount 真值源：导入 + 构建标记 R66 + 三个展示 @State',
   INDEX.includes("from '../common/DirCount';") &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes('@State dirCountLabels: string[] = [];') &&
   INDEX.includes('@State dirCountVersion: number = 0;') &&
   INDEX.includes('@State dirCountTtlLabel: string ='), true);
@@ -8213,7 +8214,7 @@ check('R65 零回归：new Promise 仍恰 2 处、Promise.race 仍 1 处、版�
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON) &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R64';") === false &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 check('R65 正式界面零新增常显控件：三按钮 / 三栏 / DirCount 四态链 / 文本 scrollbar 全未动',
   (SIDEBAR.match(/ToolButton\(/g) || []).length === 5 &&
   (BADGE_CODE.match(/^\s*Text\(/gm) || []).length === 3 &&
@@ -8414,7 +8415,7 @@ check('R66 nasRetryWait 委托 yieldMacroTask：R44 重试节奏语义不变、I
   INDEX.includes('return yieldMacroTask(ms);') &&
   /private nasRetryWait\(ms: number\): Promise<void> \{\s*return yieldMacroTask\(ms\);/.test(INDEX), true);
 check('R66 零回归：构建标记 R66 / 版本 1.0.7/7 / 普通图片 codec 两行 / R65 旧标记已清',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R65';") === false &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON) &&
@@ -8597,7 +8598,7 @@ check('R67 Index.ets：LoupeQuality 决策 import + 系统缩放 import + 画质
   INDEX.includes("from '../common/LoupeQuality';") &&
   INDEX.includes("import { loupeCapabilityOf, loupeSystemScaledPx } from '../model/Preview';") &&
   INDEX.includes('interface LoupeScalePlan {') &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("'R66';") === false, true);
 check('R67 Index.ets 画质计划：逻辑/有效倍率、内容种类、AA 档、目标边、稳定阈值/真实增益全在',
   INDEX.includes('private loupeSystemPlan(uri: string): LoupeScalePlan') &&
@@ -8627,7 +8628,7 @@ check('R67 显示层：系统级产物优先 + uri/pane 双重对账 + 五个图
   LOUPE13_CODE.split('.objectFit(ImageFit.Contain)').length - 1 === 5 &&
   LOUPE13_CODE.includes('if (this.loupeHiUsable(uri, pane))'), true);
 check('R67 零回归：构建标记 R67 / R66 旧标记已清 / 版本 1.0.7/7 / 三处 autoResize / 三按钮三栏',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R66';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R65';") === false &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
@@ -8829,7 +8830,7 @@ check('R68 Index.ets：真值源 import + 系统精炼 import + 构建标记 R68
   INDEX.includes("from '../common/ViewQuality';") &&
   INDEX.includes("import { viewSystemScaledPx } from '../model/Preview';") &&
   INDEX.includes("import { loupeCapabilityOf, loupeSystemScaledPx } from '../model/Preview';") &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R67';") === false, true);
 check('R68 Index.ets 接线：懒探测能力 / 一次系统精炼 / token 作废迟到结果 / 失败静默回退 R62',
   INDEX.includes('private ensureViewSysPx(uri: string, px: image.PixelMap, token: number): void') &&
@@ -8948,7 +8949,7 @@ check('R69 交互与其它区域零回归：hover / onMouse / 点击 / 双击 / 
   ARCHIVE69.includes('.constraintSize({ minHeight: 26 })') &&
   ARCHIVE69.includes('.width(this.colSizeW)'), true);
 check('R69 构建标记 R69 / 旧标记 R68 已清 / 版本 1.0.7 与 versionCode 7 逐字不变',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R68';") === false &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
   /"versionCode":\s*7/.test(APP_JSON) &&
@@ -9102,7 +9103,7 @@ check('R70 并发与版本零回归：new Promise 仍恰 2 处 / Promise.race �
   /"versionCode":\s*7/.test(APP_JSON) &&
   /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 check('R70 构建标记 R70 / 旧标记 R69 与 R68 已清 / 33 条历史标记断言整批升位',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R69';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R68';") === false, true);
 
@@ -9271,11 +9272,11 @@ check('R71 零回归：R70 HDR 徽标 / 3 处 dynamicRangeMode / R68 系统 AA /
   (INDEX.match(/Promise\.race/g) || []).length === 1 &&
   INDEX.includes('taskpool') === false, true);
 check('R71 构建标记 R71 / 旧标记 R70 与 R69 已清 / 34 条历史标记断言整批升位',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R70';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R69';") === false &&
   (readFileSync(new URL('./dirname.test.mjs', import.meta.url), 'utf8')
-    .match(/const ESC_BUILD_TAG: string = 'R124';/g) || []).length >= 33, true);
+    .match(/const ESC_BUILD_TAG: string = 'R125';/g) || []).length >= 33, true);
 
 console.log('  ⚠️ 本组是源码静态契约 + 真实构造 HEIC 字节解析 + 数值模型，不替代真机 HDR 显示验证；编译校验 ≠ 真机验证。');
 console.log('  ⚠️ 真机步骤 R71-A：装新包后 Ctrl+D 角标必须是 R71；打开 HDR HEIC，预览区正常出图，');
@@ -9492,12 +9493,12 @@ check('R72 零回归：R71 HDR 保真 / R70 徽标 / R69 行高 / R64 四态 / �
   (INDEX.match(/Promise\.race/g) || []).length === 1 &&
   INDEX.includes('taskpool') === false, true);
 check('R74 构建标记 R74 / 旧标记 R73 与 R72 与 R71 已清 / 历史标记断言整批升位',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R73';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R72';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R71';") === false &&
   (readFileSync(new URL('./dirname.test.mjs', import.meta.url), 'utf8')
-    .match(/const ESC_BUILD_TAG: string = 'R124';/g) || []).length >= 33, true);
+    .match(/const ESC_BUILD_TAG: string = 'R125';/g) || []).length >= 33, true);
 
 console.log('  ⚠️ 本组是源码静态契约 + 纯函数数值模型，不替代真机右键菜单验证；编译校验 ≠ 真机验证。');
 console.log('  ⚠️ 真机步骤 R72-A：装新包后 Ctrl+D 角标必须是 R72；左栏右键任一档案 → 弹出系统样式菜单，');
@@ -9637,7 +9638,7 @@ check('R73→R120 菜单文案零回归：fcItemsOf 仍由真值源给出（R120
   INDEX.includes('fcCopyTextOf(act, path, r.name)') &&
   INDEX.includes('pasteboard.getSystemPasteboard().setData(data)'), true);
 check('R73 版本恒定 1.0.7·7 / R71 HDR 保真 / R70 徽标 / R72 详情面板零回归',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
   /"versionCode":\s*7/.test(APP_JSON) &&
   /"versionName":\s*"1\.0\.7"/.test(APP_JSON) &&
@@ -9795,7 +9796,7 @@ check('R74 触发链 / 放大镜 / 详情面板零回归：SidebarView.onMouse �
   INDEX74.includes('if (this.ctxDetailOn) {') &&
   INDEX74.includes('.zIndex(20)'), true);
 check('R74 版本恒定 1.0.7·7 / R71 HDR 保真 / 构建标记 R74 / 旧标记全清',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R73';") === false &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
   /"versionCode":\s*7/.test(APP_JSON) &&
@@ -9938,7 +9939,7 @@ check('R75 纯函数层仍零 SDK / 零 IO / 零异步：common 只产出目录 
   FC74_CODE.includes('export function fcRevealDirUriOf') &&
   FC74_CODE.includes('const current: string = fcNormDirOf(browseBase);'), true);
 check('R76→R77 版本恒定 1.0.7·7 / 构建标记 R77 / 旧标记 R76 与 R75 已清 / HDR 保真零回归',
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R75';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R74';") === false &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
@@ -10174,7 +10175,7 @@ check('⑤ R70–R76 零回归：左栏五项菜单 / 两级 Want / HDR 徽标 /
   INDEX.includes('if (hbVisibleOf(this.viewIsHdr, this.viewPixelMap !== undefined, this.textMode))') &&
   INDEX.split('.dynamicRangeMode(').length - 1 === 3 &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R75';") === false, true);
 
 console.log('  ⚠️ 本组是源码静态契约 + 纯函数回归，不替代真机验证；编译校验 ≠ 真机验证。');
@@ -10347,7 +10348,7 @@ check('③ SidebarView / ArchiveRow：零预设固定列宽，动态宽逐行下
 console.log('--- 第七十七轮 ④：R70–R77 全链路零回归（R77）---');
 check('④ 版本 / 构建标记 / HDR / 三项 picture menu / 左栏五项 / 两级 Want / 放大镜左键零回归',
   INDEX77.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX77.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX77.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX77.includes("const ESC_BUILD_TAG: string = 'R76';") === false &&
   INDEX77.includes("const ESC_BUILD_TAG: string = 'R75';") === false &&
   INDEX77.includes('if (hbVisibleOf(this.viewIsHdr, this.viewPixelMap !== undefined, this.textMode))') &&
@@ -10486,7 +10487,7 @@ check('④ 旧快照兼容：isUpListPseudoName 仍能过滤历史伪行',
 console.log('--- 第七十八轮 ⑤：R70–R77 全链路零回归（R78）---');
 check('⑤ 版本恒定 1.0.7·7 / 构建标记 R79 / 旧标记 R78 与 R77 与 R76 已清',
   INDEX78.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX78.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX78.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX78.includes("const ESC_BUILD_TAG: string = 'R78';") === false &&
   INDEX78.includes("const ESC_BUILD_TAG: string = 'R77';") === false &&
   INDEX78.includes("const ESC_BUILD_TAG: string = 'R76';") === false &&
@@ -10581,7 +10582,7 @@ check('② ResumePlan 仍是零 SDK / 零 IO / 零异步 / 零 throw / 零定时
 console.log('--- 第七十九轮 ③：版本与全链路零回归（R79）---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R79 / 旧标记 R78 与 R77 已清',
   INDEX79.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX79.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX79.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX79.includes("const ESC_BUILD_TAG: string = 'R78';") === false &&
   INDEX79.includes("const ESC_BUILD_TAG: string = 'R77';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
@@ -10679,7 +10680,7 @@ check('② acLayoutOf 不再用 AC_SIDEBAR_RATIO 夹逼，改用 acSidebarCapOf�
 console.log('--- 第八十轮 ③：版本与全链路零回归（R80）---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R80 / 旧标记 R79 与 R78 已清',
   INDEX80.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX80.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX80.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX80.includes("const ESC_BUILD_TAG: string = 'R79';") === false &&
   INDEX80.includes("const ESC_BUILD_TAG: string = 'R78';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
@@ -10749,7 +10750,7 @@ check('② 重解仍走既有收口（refreshForCanvasResize 含并排右页）�
 console.log('--- 第八十二轮 ③：版本与零回归（R82）---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R82 / 旧标记 R81 与 R80 已清',
   INDEX82.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX82.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX82.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX82.includes("const ESC_BUILD_TAG: string = 'R81';") === false &&
   INDEX82.includes("const ESC_BUILD_TAG: string = 'R80';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
@@ -10803,7 +10804,7 @@ check('R84 应用内自绘栏不再显示目录名；R94 起整条栏移除，�
 console.log('--- 第八十三轮 ③：版本与零回归（R83）---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R83 / 旧标记 R82 与 R81 与 R80 已清',
   INDEX83.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX83.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX83.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX83.includes("const ESC_BUILD_TAG: string = 'R82';") === false &&
   INDEX83.includes("const ESC_BUILD_TAG: string = 'R81';") === false &&
   INDEX83.includes("const ESC_BUILD_TAG: string = 'R80';") === false &&
@@ -10864,7 +10865,7 @@ check('② 左栏仍无目录名（R83 口径不变），系统标题栏才是�
 console.log('--- 第八十四轮 ③：版本与零回归（R84）---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R84 / 旧标记 R83 与 R82 已清',
   INDEX84.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX84.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX84.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX84.includes("const ESC_BUILD_TAG: string = 'R83';") === false &&
   INDEX84.includes("const ESC_BUILD_TAG: string = 'R82';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
@@ -10960,15 +10961,18 @@ check('① 纯函数卫生：零 import / 零 SDK / 零 IO / 零异步 / 零 thr
 
 console.log('--- 第八十六轮 ②：布局接线与「派生而非缓存」---');
 check('② 左页 5 处宽 / 右页 4 处宽 / 高 9 处（含 R96+R97 左右淡化层各一）全部按页适配',
-  (INDEX86.match(/\.width\(this\.pageWLeft\(half\)\)/g) || []).length === 5 &&
-  (INDEX86.match(/\.width\(this\.pageWRight\(half\)\)/g) || []).length === 4 &&
+  // R125：左 / 右页各多一层外层 Column（图片段 + 名条），宽各 +1。
+  (INDEX86.match(/\.width\(this\.pageWLeft\(half\)\)/g) || []).length === 6 &&
+  (INDEX86.match(/\.width\(this\.pageWRight\(half\)\)/g) || []).length === 5 &&
   (INDEX86.match(/\.height\(this\.pageH\(half\)\)/g) || []).length === 9, true);
 check('② 渲染框不再用「半幅画布」：viewBoxW(half) 已退出所有 width/height',
   (INDEX86.match(/\.width\(this\.viewBoxW\(half\)\)/g) || []).length === 0 &&
   (INDEX86.match(/\.height\(this\.frameH\(\)\)/g) || []).length === 0, true);
 check('② 派生而非缓存：适配结果每次现算，源码里没有 spreadW / spreadH 的 @State 镜像',
   INDEX86.includes('private spreadFit(): SpreadFit {') &&
-  INDEX86.includes('return spreadFitOf(this.frameW(), this.frameH(),') &&
+  // R125：可用高先扣掉底部名条，其余口径不变。
+  INDEX86.includes('const availH: number = this.frameH() - SPREAD_NAME_H;') &&
+  INDEX86.includes('return spreadFitOf(this.frameW(), availH > 1 ? availH : 1,') &&
   INDEX86.includes('spreadAspectOf(this.imgW, this.imgH, this.rot)') &&
   INDEX86.includes('spreadAspectOf(this.rightImgW, this.rightImgH, this.rot)') &&
   /@State\s+spread(W|H|WL|WR|Total)/.test(INDEX86) === false, true);
@@ -11007,7 +11011,7 @@ check('② 无新增计时器 / 过渡（并排适配是纯几何，不引入动
 console.log('--- 第八十六轮 ③：版本与零回归（R86）---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R86 / 旧标记 R85 与 R84 已清',
   INDEX86.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX86.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX86.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX86.includes("const ESC_BUILD_TAG: string = 'R85';") === false &&
   INDEX86.includes("const ESC_BUILD_TAG: string = 'R84';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
@@ -11104,7 +11108,7 @@ check('② refreshSpread 调用点 12 处（原 10 + R96 播放开始/停止各�
 console.log('--- 第八十七轮 ③：版本与零回归（R87）---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R87 / 旧标记 R86 与 R85 已清',
   INDEX87.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX87.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX87.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX87.includes("const ESC_BUILD_TAG: string = 'R86';") === false &&
   INDEX87.includes("const ESC_BUILD_TAG: string = 'R85';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
@@ -11212,7 +11216,7 @@ check('② 恢复与布局切换同一同步块：没有「先 fit、再延时�
 console.log('--- 第八十八轮 ③：版本与零回归（R88）---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R88 / 旧标记 R87 与 R86 已清',
   INDEX88.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX88.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX88.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX88.includes("const ESC_BUILD_TAG: string = 'R87';") === false &&
   INDEX88.includes("const ESC_BUILD_TAG: string = 'R86';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
@@ -11299,7 +11303,7 @@ check('③ 退出落定后把缩放百分比补进状态栏，且每次退出只
 console.log('--- 第八十九轮 ④：版本与零回归（R89）---');
 check('④ 版本恒定 1.0.7·7 / 构建标记 R89 / 旧标记 R88 与 R87 已清',
   INDEX89.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX89.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX89.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX89.includes("const ESC_BUILD_TAG: string = 'R88';") === false &&
   INDEX89.includes("const ESC_BUILD_TAG: string = 'R87';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
@@ -11341,7 +11345,7 @@ check('① 进入日志在快照冻结之后（这样 pre= 一定等于冻结值
 console.log('--- 第九十轮 ②：版本与零回归（R90）---');
 check('② 版本恒定 1.0.7·7 / 构建标记 R90 / 旧标记 R89 与 R88 已清',
   INDEX90.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX90.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX90.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX90.includes("const ESC_BUILD_TAG: string = 'R89';") === false &&
   INDEX90.includes("const ESC_BUILD_TAG: string = 'R88';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
@@ -11385,7 +11389,7 @@ check('① 采样只读不改：settle2 分支里没有任何 zoom / fitToWindow
 console.log('--- 第九十一轮 ②：版本与零回归（R91）---');
 check('② 版本恒定 1.0.7·7 / 构建标记 R91 / 旧标记 R90 与 R89 已清',
   INDEX91.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX91.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX91.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX91.includes("const ESC_BUILD_TAG: string = 'R90';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 check('② 恢复链 / 并排 / 首尾相接未动',
@@ -11434,7 +11438,7 @@ check('① 诊断串带上当前与进入前的装饰状态（下一轮日志可
 console.log('--- 第九十二轮 ②：版本与零回归（R92）---');
 check('② 版本恒定 1.0.7·7 / 构建标记 R92 / 旧标记 R91 与 R90 已清',
   INDEX92.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX92.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX92.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX92.includes("const ESC_BUILD_TAG: string = 'R91';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 check('② 视图恢复 / 并排 / 首尾相接 / 窗口形态链未动',
@@ -11481,7 +11485,7 @@ check('② 本轮不碰任何布局 / 样式：预览 Stack 仍 layoutWeight(1)+
   INDEX93.includes('.height(this.pageH(half))'), true);
 check('② 版本恒定 1.0.7·7 / 构建标记 R93 / 旧标记 R92 与 R91 已清',
   INDEX93.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX93.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX93.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX93.includes("const ESC_BUILD_TAG: string = 'R92';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -11566,7 +11570,7 @@ check('③ 全屏链路本身未动（F11 / 双击 / ESC 退出仍走同一套�
   INDEX94.includes('this.armFullExitRefit();'), true);
 check('③ 版本恒定 1.0.7·7 / 构建标记 R94 / 旧标记 R93 已清',
   INDEX94.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX94.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX94.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX94.includes("const ESC_BUILD_TAG: string = 'R93';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -11650,7 +11654,7 @@ check('④ 切换期布局 / 画布不错乱（重解兜底 + R93 信任窗仍�
   INDEX95.includes('this.canvasRootTrustUntil = Date.now() + CANVAS_ROOT_TRUST_MS;'), true);
 check('④ 版本恒定 1.0.7·7 / 构建标记 R95 / 旧标记 R94 已清',
   INDEX95.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX95.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX95.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX95.includes("const ESC_BUILD_TAG: string = 'R94';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -11770,7 +11774,7 @@ check('⑤ 定时器改走 slideAdvance（不再是裸 go(1)），间隔仍 SLID
   INDEX96.includes('const SLIDE_INTERVAL: number = 3000;'), true);
 check('⑤ 版本恒定 1.0.7·7 / 构建标记 R96 / 旧标记 R95 已清',
   INDEX96.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX96.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX96.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX96.includes("const ESC_BUILD_TAG: string = 'R95';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -11866,7 +11870,7 @@ check('⑤ 不播放时的形态判据一字未改（快照只在 playing 分支
   INDEX97.includes('if (this.playing && !this.slideSpreadHold) {'), true);
 check('⑤ 版本恒定 1.0.7·7 / 构建标记 R97 / 旧标记 R96 已清',
   INDEX97.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX97.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX97.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX97.includes("const ESC_BUILD_TAG: string = 'R96';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -11936,7 +11940,7 @@ check('⑤ 状态栏明确写出本次是「并排」还是「单张」（与画
   INDEX98.includes("(this.slideSpreadHold ? '并排' : '单张')"), true);
 check('⑤ 版本恒定 1.0.7·7 / 构建标记 R98 / 旧标记 R97 已清',
   INDEX98.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX98.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX98.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX98.includes("const ESC_BUILD_TAG: string = 'R97';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -12085,7 +12089,7 @@ check('⑤ 诊断层能一眼看出超分是否生效（sr=T/长边）',
   INDEX99.includes("' sr=' + (this.viewSrPx !== undefined ? 'T' : 'F') + '/' + this.viewSrEdge"), true);
 check('⑤ 版本恒定 1.0.7·7 / 构建标记 R99 / 旧标记 R98 已清',
   INDEX99.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX99.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX99.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX99.includes("const ESC_BUILD_TAG: string = 'R98';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -12205,7 +12209,7 @@ check('⑥ 标记不参与幻灯片淡化（不带 slideOutOpacity，过场里�
 console.log('--- 第一百轮 ⑦：版本 ---');
 check('⑦ 版本恒定 1.0.7·7 / 构建标记 R100 / 旧标记 R99 已清',
   INDEX100.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX100.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX100.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX100.includes("const ESC_BUILD_TAG: string = 'R99';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -12258,7 +12262,7 @@ check('② 现在只剩空态里那一处 listCollapsed 分支（抬头那处随
 console.log('--- 第一百零三轮 ③：版本 ---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R103 / 旧标记 R102 已清',
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R102';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -12302,7 +12306,7 @@ check('② 空目录仍然有明确空态（rowCount 为 0 → 「还没有图�
 console.log('--- 第一百零四轮 ③：版本 ---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R104 / 旧标记 R103 已清',
   INDEX104.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX104.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX104.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX104.includes("const ESC_BUILD_TAG: string = 'R103';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -12354,7 +12358,7 @@ check('② 状态反馈（按下 / 激活反色）仍由组件内部同一套逻
 console.log('--- 第一百零五轮 ③：版本 ---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R105 / 旧标记 R104 已清',
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R104';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -12445,7 +12449,7 @@ check('③ 状态栏只在非全屏渲染 ⇒ 普通预览与并排都在（全�
 console.log('--- 第一百零六轮 ④：版本 ---');
 check('④ 版本恒定 1.0.7·7 / 构建标记 R107 / 旧标记 R106 已清',
   INDEX106.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX106.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX106.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX106.includes("const ESC_BUILD_TAG: string = 'R106';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -12559,7 +12563,7 @@ check('④ 开关状态一律取实时真值（不复制影子状态，勾了必
 console.log('--- 第一百零七轮 ⑤：版本与既有行为零回归 ---');
 check('⑤ 版本恒定 1.0.7·7 / 构建标记 R107 / 旧标记 R106 已清',
   INDEX107.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX107.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX107.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX107.includes("const ESC_BUILD_TAG: string = 'R106';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 check('⑤ 左栏五项菜单 / 放大镜 / EXIF 图标 / 幻灯片淡化全部未动',
@@ -12695,7 +12699,7 @@ check('⑥ SidebarSplit 零 SDK / 零 IO / 零异步 / 零 throw / 零定时器'
   SS108.includes('fs.') === false, true);
 check('⑥ 版本恒定 1.0.7·7 / 构建标记 R108 / 旧标记 R107 已清',
   INDEX108.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX108.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX108.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX108.includes("const ESC_BUILD_TAG: string = 'R107';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 check('⑥ 既有行为零回归：Ctrl+B 收起 / 三列自适应 / 左栏五项右键菜单 / 相片菜单五个开关',
@@ -12796,7 +12800,7 @@ check('⑤ 布局与样式未动：分隔条宽度仍 14vp、左栏宽度仍由 
   pmItemCountOf() === 5 && fcItemCountOf(FC_KIND_IMAGE) === 8, true);
 check('⑤ 版本恒定 1.0.7·7 / 构建标记 R109 / 旧标记 R108 已清',
   INDEX109.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX109.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX109.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX109.includes("const ESC_BUILD_TAG: string = 'R108';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -12877,7 +12881,7 @@ check('④ 新增判据仍是纯函数：零 SDK / 零 IO / 零异步 / 零 thro
   SS110.includes('setTimeout') === false && SS110.includes('setInterval') === false, true);
 check('④ 版本恒定 1.0.7·7 / 构建标记 R110 / 旧标记 R109 已清',
   INDEX110.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX110.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX110.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX110.includes("const ESC_BUILD_TAG: string = 'R109';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 check('④ 既有布局与交互零回归：分隔条 14vp / 三列自适应 / 左栏五项菜单 / 相片菜单五开关',
@@ -12944,7 +12948,7 @@ check('③ 其余功能不受影响：布局 14vp、左栏宽仍由 listW / coll
   INDEX113.includes('this.applyMetaFitFor(this.listW);'), true);
 check('③ 版本恒定 1.0.7·7 / 构建标记 R116 / 旧标记 R115 已清',
   INDEX113.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX113.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX113.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX113.includes("const ESC_BUILD_TAG: string = 'R110';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -13030,7 +13034,7 @@ check('③ 光标仍由命中层驱动：悬停 / 拖动 → WEST_EAST，离开�
   INDEX114.includes('this.sidebarHover = on;\n                this.applySplitCursor();'), true);
 check('③ 版本恒定 1.0.7·7 / 构建标记 R116 / 旧标记 R115 已清',
   INDEX114.includes("const APP_VERSION: string = '1.0.7';") &&
-  INDEX114.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX114.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX114.includes("const ESC_BUILD_TAG: string = 'R113';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 
@@ -13109,7 +13113,7 @@ check('④ 零回归：栏宽 14vp / 两态分流 / 逐帧重分配三列 / 松�
   INDEX115.includes('this.applyMetaFitFor(w);') &&
   INDEX115.includes('this.persistSidebarWNow();') &&
   INDEX115.includes('pointer.PointerStyle.WEST_EAST') &&
-  INDEX115.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX115.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 
 console.log('  ⚠️ 真机步骤 R115-A：点按中间 « → 收起 / 展开；点按栏的上端 / 下端 / 按钮旁缝隙 → **什么都不发生**（不缩放、不写盘）。');
 console.log('  ⚠️ 真机步骤 R115-B：在栏的最上端按住左右拖 → 连续跟手；在按钮正上按住拖 → 同样拖动，松手后**不会**收起 / 展开。');
@@ -13190,7 +13194,7 @@ check('③ 零回归：栏宽 14vp / 两态宽度各自记忆 / 拖动判定（4
   INDEX116.includes('this.splitStartW = this.listCollapsed ? this.collapsedW : this.listW;') &&
   INDEX116.includes('const SPLIT_DRAG_SLOP: number = 4;') &&
   INDEX116.includes('pointer.PointerStyle.WEST_EAST') &&
-  INDEX116.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX116.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 
 console.log('  ⚠️ 真机步骤 R116-A：放大模式下按钮是 ◀；点一下 → 变成 ▶，左栏缩到「只有名称」。');
 console.log('  ⚠️ 真机步骤 R116-B：放大模式下看三列 —— 名称 / 大小 / 日期都在，右对齐、行高一致、不溢出；名字太长末尾是省略号。');
@@ -13273,7 +13277,7 @@ check('④ 拖动 / 边界 / 两态分流 / 光标 / 三列分配全部未动；
   INDEX117.includes('const w: number = splitDragWOf(this.splitStartW, offsetX, this.lastRootW);') &&
   INDEX117.includes('pointer.PointerStyle.WEST_EAST') &&
   INDEX117.includes('this.applyMetaFitFor(w);') &&
-  INDEX117.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX117.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   INDEX117.includes("const APP_VERSION: string = '1.0.7';"), true);
 
 console.log('  ⚠️ 真机步骤 R117-A：放大模式把左栏拖到很宽 → 点 ▶ 进缩小模式：左栏立刻回到默认窄宽（不带上次拖宽）。');
@@ -13385,7 +13389,7 @@ check('⑤ 三栏 / 条纹 / 悬停 / 点击 / 拖动 / 模式开关全部未动
   ARCHIVE118.includes('if (!this.collapsed) {') &&
   ARCHIVE118.includes('.bindPopup(this.showHover, {') &&
   ARCHIVE118.includes('ROW_STRIPE_EVEN') &&
-  INDEX118.includes("const ESC_BUILD_TAG: string = 'R124';") &&
+  INDEX118.includes("const ESC_BUILD_TAG: string = 'R125';") &&
   pmItemCountOf() === 5, true);
 
 console.log('  ⚠️ 真机步骤 R118-A：目录行名称为黄色、可预览文字为蓝色、图片为灰色、不支持预览为默认色；任一行只能是一种颜色。');
@@ -13494,7 +13498,7 @@ check('④ 列表 / 三栏 / 拖动 / 模式开关 / 菜单全部未动；版本
   INDEX119.includes('const SPLIT_DRAG_SLOP: number = 4;') &&
   INDEX119.includes('this.resetEnteredModeWidth();') &&
   pmItemCountOf() === 5 &&
-  INDEX119.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX119.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 
 console.log('  ⚠️ 真机步骤 R119-A：把左栏从最窄拖到很宽 → 顶部按钮始终是正方形，不变成细长条；整体仍居中。');
 console.log('  ⚠️ 真机步骤 R119-B：点「名」→ 按名称排；点「日」→ 按日期排；点「大」→ 按大小排；三者互不影响。');
@@ -13591,7 +13595,7 @@ check('④ 排序 / 三栏 / 配色 / 拖动 / 模式开关全部未动；版本
   INDEX120.includes('private applySortTap(tapped: number): void {') &&
   INDEX120.includes('this.resetEnteredModeWidth();') &&
   ROW120.includes('rowFgOf(this.kind, this.selected, this.inverted, RC_THEME_DARK)') &&
-  INDEX120.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX120.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 
 console.log('  ⚠️ 真机步骤 R120-A：单击任一目录 / 文件 → 只变高亮，**不进入、不切图**；双击目录 → 进入；双击文件 → 预览。');
 console.log('  ⚠️ 真机步骤 R120-B：只用键盘 ↑ / ↓ → 高亮逐行移动、画面不变；回车 → 打开当前高亮项。');
@@ -13665,7 +13669,7 @@ check('③ 选中 / 打开 / 复制剪切删除 / 排序 / 拖动 / 模式开关
   INDEX121.includes('this.applySortTap(') &&
   INDEX121.includes('const SPLIT_DRAG_SLOP: number = 4;') &&
   ROW121.includes('if (!this.collapsed) {') &&
-  INDEX121.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX121.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 
 console.log('  ⚠️ 真机步骤 R121-A：双击目录行 → 进入该目录（单击仍只高亮，不进入）。');
 console.log('  ⚠️ 真机步骤 R121-B：双击文本 / 图片行 → 打开预览（单击只高亮）。');
@@ -13732,7 +13736,7 @@ check('④ 其余快捷键与交互未动：F/F11 全屏、ESC 分派、Ctrl+B�
   INDEX122.includes('if (code === KeyCode.KEYCODE_FORWARD_DEL) {') &&
   INDEX122.includes('this.applyTreeAction(TN_ACT_COPY, this.selRow);') &&
   INDEX122.includes('const SPLIT_DRAG_SLOP: number = 4;') &&
-  INDEX122.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX122.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 
 console.log('  ⚠️ 真机步骤 R122-A：进全屏后按 Backspace → 画面 / 状态栏 / 目录层级都不变；退全屏后 Backspace 恢复上移一级。');
 console.log('  ⚠️ 真机步骤 R122-B：列表里用 ↓ / ↑ 逐行移到图片 → 预览区立刻换图（不必双击）；移到目录只高亮。');
@@ -13791,7 +13795,7 @@ check('④ 双击 / 回车进全屏、方向键即时预览、全屏退格闸门
   INDEX123.includes('if (this.fullscreen) {\n          break;\n        }') &&
   INDEX123.includes('this.applySortTap(') &&
   INDEX123.includes('const SPLIT_DRAG_SLOP: number = 4;') &&
-  INDEX123.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+  INDEX123.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 
 console.log('  ⚠️ 真机步骤 R123-A：进入任意子目录 → 第一行自动高亮；若第一行是图片 / 文本，右栏立刻显示预览。');
 console.log('  ⚠️ 真机步骤 R123-B：进入「全是子文件夹」的目录 → 第一行高亮但不加载任何预览，右栏保持空态。');
@@ -13828,11 +13832,74 @@ check('③ 不重叠：左侧允许收缩，预载定宽不压缩，捷径允许
 check('④ 平台字样已删除：全工程不再出现 AArch64 / ArkUI GPU 合成',
   INDEX124.includes('AArch64') === false &&
   INDEX124.includes('GPU') === false, true);
-check('⑤ 版本 R124', INDEX124.includes("const ESC_BUILD_TAG: string = 'R124';"), true);
+check('⑤ 版本 R124', INDEX124.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
 
 console.log('  ⚠️ 真机步骤 R124-A：底部只有一行：页码 / 预载 N 张 / 快捷键提示同时可见，互不重叠。');
 console.log('  ⚠️ 真机步骤 R124-B：把窗口拖到很窄 → 页码先省略、快捷键提示再省略，「预载 N 张」始终完整可见。');
 console.log('  ⚠️ 真机步骤 R124-C：确认底部已没有「AArch64 / HarmonyOS / ArkUI GPU 合成」字样。');
+
+
+// ==================================================================
+// 第一百二十五轮：并排两页各带档案名 + 按 aspect ratio 最大化适配（R125）
+// ==================================================================
+const INDEX125 = stripComments(INDEX);
+const FIT125 = stripComments(readFileSync(new URL('../entry/src/main/ets/common/SpreadFit.ts', import.meta.url), 'utf8'));
+
+console.log('\n--- 第一百二十五轮 ①：每页底部显示它自己的档案名 ---');
+check('① 名条由 uri 反查名字（与图片同源：都取 items 里同一条记录）',
+  INDEX125.includes('private spreadNameOf(uri: string): string {') &&
+  /private spreadNameOf\(uri: string\): string \{[\s\S]{0,300}this\.items\[i\]\.uri === uri[\s\S]{0,120}return this\.items\[i\]\.name;/.test(INDEX125), true);
+check('② 左页名条取左页 uri、右页名条取右页 uri（一一对应，不串页）',
+  INDEX125.includes('this.spreadNameBar(uri, this.pageWLeft(half))') &&
+  INDEX125.includes('this.spreadNameBar(uri, this.pageWRight(half))') &&
+  INDEX125.includes('this.previewImage(this.curItem()!.uri, this.curToken, true)') &&
+  INDEX125.includes('this.rightPageImage(this.items[this.spreadB].uri, true)'), true);
+check('③ 名条样式：单行 + 省略号 + 与页同宽 + 不截事件（不挡点击 / 右键 / 悬停）',
+  INDEX125.includes('@Builder\n  spreadNameBar(uri: string, w: number) {') &&
+  INDEX125.includes('.maxLines(1)') &&
+  INDEX125.includes('textOverflow({ overflow: TextOverflow.Ellipsis })') &&
+  INDEX125.includes('.width(w)') &&
+  INDEX125.includes('.height(SPREAD_NAME_H)') &&
+  INDEX125.includes('HitTestMode.Transparent'), true);
+check('④ 单张预览不显示名条（half=false 时整段不渲染，原版式不变）',
+  INDEX125.includes('if (half) {\n        this.spreadNameBar(uri, this.pageWLeft(half))') &&
+  INDEX125.includes('if (half) {\n        this.spreadNameBar(uri, this.pageWRight(half))'), true);
+
+console.log('--- 第一百二十五轮 ②：按可用空间 + aspect ratio 实时适配（最大化覆盖）---');
+check('⑤ 适配仍走 SpreadFit 纯函数：等比、统一高度、两页相靠、只在一个轴留白',
+  // 高度受限：框 1600×700、两页都 1:1 ⇒ h=700、wL=wR=700、左右各留 100、上下零留白。
+  (() => {
+    const a = spreadFitOf(1600, 700, 1, 1);
+    return a.h === 700 && Math.abs(a.wL - 700) < 1e-6 && Math.abs(a.wR - 700) < 1e-6 &&
+      Math.abs(a.padX - 100) < 1e-6 && a.padY === 0 && a.limitedBy === LIMIT_HEIGHT;
+  })() &&
+  // 宽度受限：框 1000×900、两页都 1:2（竖）⇒ h = 1000/1 = 1000 超过 900？ 取 900 ⇒ 仍高受限。
+  // 换成两页 2:1（横）：h = 1000/4 = 250 < 900 ⇒ 宽度受限，合计宽顶满 1000、上下各留 325。
+  (() => {
+    const b = spreadFitOf(1000, 900, 2, 2);
+    return Math.abs(b.h - 250) < 1e-6 && Math.abs(b.totalW - 1000) < 1e-6 &&
+      Math.abs(b.padY - 325) < 1e-6 && b.padX === 0 && b.limitedBy === LIMIT_WIDTH;
+  })(), true);
+check('⑤ 比例绝不被拉伸：wL / wR 恒等于 h × 各自宽高比',
+  (() => {
+    const f = spreadFitOf(1200, 800, 0.75, 1.5);
+    return Math.abs(f.wL - f.h * 0.75) < 1e-6 && Math.abs(f.wR - f.h * 1.5) < 1e-6;
+  })(), true);
+check('⑥ 名条从可用高里扣掉（不覆盖图像）：spreadFit 用 frameH − SPREAD_NAME_H 计算',
+  INDEX125.includes('const availH: number = this.frameH() - SPREAD_NAME_H;') &&
+  INDEX125.includes('return spreadFitOf(this.frameW(), availH > 1 ? availH : 1,') &&
+  INDEX125.includes('private pageHPx(half: boolean): number {') &&
+  INDEX125.includes('const h: number = this.pageH(true) - SPREAD_NAME_H;'), true);
+check('⑦ 窗口 / 旋转 / 换图后自动重算：尺寸全部派生自 frameW/frameH/imgW/imgH，无 @State 镜像',
+  INDEX125.includes('private spreadFit(): SpreadFit {') &&
+  /@State\s+spread(W|H|WL|WR|Total)/.test(INDEX125) === false &&
+  FIT125.includes('export function spreadFitOf(boxW: number, boxH: number, arL: number, arR: number): SpreadFit {'), true);
+check('⑧ 版本 R125', INDEX125.includes("const ESC_BUILD_TAG: string = 'R125';"), true);
+
+console.log('  ⚠️ 真机步骤 R125-A：并排预览 → 两页底部各有一行档案名，左页名字对应左图、右页对应右图。');
+console.log('  ⚠️ 真机步骤 R125-B：窗口拉宽 / 拉高 / 旋转 / 翻页 → 两页尺寸与位置实时跟着变，图片比例不变形。');
+console.log('  ⚠️ 真机步骤 R125-C：名条贴页底、不压住图像；名字很长时末尾省略号，不撑宽、不盖到隔壁页。');
+console.log('  ⚠️ 真机步骤 R125-D：切回单张预览 → 没有名条，版式与之前一致。');
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`);
 if (fail > 0) {
