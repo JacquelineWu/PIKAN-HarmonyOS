@@ -292,7 +292,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R122';
+const ESC_BUILD_TAG: string = 'R123';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -5531,14 +5531,33 @@ struct Index {
    *  对应 Win64 FsEntry 的 ItemIndex 单向挂钩。 */
   /** 第一百二十轮：**单击只选中并高亮，绝不打开**（打开由双击 / 回车触发）。
    *  与键盘 ↑↓ 完全同一套语义：selRow 是唯一「选中」真值源。 */
+  /** 单击某一行的唯一收口：**先选中，能预览就立即显示预览**（第一百二十三轮）。
+   *  · 图片 → select（与翻页 / 方向键同一条加载链）；
+   *  · 文本 → openTextFile；
+   *  · 目录 / 不支持预览 → 只高亮 + 提示，零 IO。
+   *  与「打开目录后自动选中第一行」共用同一个 previewHighlightedRow()，两处行为天然一致。 */
   private onRowTap(rowIdx: number): void {
     this.markUserActive();   // 第六十四轮：点左栏档案行不算空闲
     if (rowIdx < 0 || rowIdx >= this.rows.length) {
       return;
     }
-    const r: ImageItem = this.rows[rowIdx];
     this.selRow = rowIdx;
-    this.status = tnSelectStatusOf(r.name) + ' · ' + ESC_BUILD_TAG;
+    this.previewHighlightedRow();
+  }
+
+  /** 第一百二十三轮：打开目录后自动高亮第一个档案；可预览则立即显示预览。
+   *  空目录 → 清掉选中（selRow = -1），不留一个指向不存在的下标。
+   *  · 预览本身照常发生，但**不覆盖状态栏**：刚进目录时那句「目录 X：N 张可预览…」
+   *    比「已选中 xxx」有用得多，这里先存后还原（select / 文本预览都会写状态栏）。 */
+  private autoSelectFirstRowOfDir(): void {
+    if (this.rows.length === 0) {
+      this.selRow = -1;
+      return;
+    }
+    const keepStatus: string = this.status;
+    this.selRow = 0;
+    this.previewHighlightedRow();
+    this.status = keepStatus;
   }
 
   /** 第一百二十轮：**打开**当前项（双击 / 回车共用）。目录 → 进入；文件 → 预览。
@@ -7861,6 +7880,9 @@ struct Index {
       return false; // 自动重扫：用户操作在途，让路（原行为）
     }
     const myEpoch: number = ++this.openEpoch;
+    // 第一百二十三轮：记住这次打开**之前**是哪一层 —— 只有真正换了目录才自动选中第一行，
+    // 同层重排（排序 / 缓存刷新）不该把用户的高亮重置回第一项。
+    const prevBase: string = this.browseBase;
     if (this.folderBusy) {
       hilog.info(DOMAIN, TAG, 'openFolder: preempt in-flight listing, new=%{public}s', dirUri);
     }
@@ -8185,6 +8207,11 @@ struct Index {
         // 目录表已经显示出来了，再弹多选：取消 → 目录表还在；全选 → 换成图片列表
         this.status = '目录 ' + dirLabel + '：子文件无读取授权 · 目录表已列出，另开选择器全选图片可看图';
         this.chooseFilesInDir(dirUri);
+      }
+      // 第一百二十三轮：真正进入了另一层目录（不是自动重扫、也不是同层重排）→
+      // 自动高亮第一个档案；第一行可预览时 previewHighlightedRow 会立即显示预览。
+      if (isRescan !== true && base !== prevBase) {
+        this.autoSelectFirstRowOfDir();
       }
       hilog.info(DOMAIN, TAG, 'openFolder done: %{public}d imgs, %{public}d rows, base=%{public}s',
         imgs.length, rows.length, base);

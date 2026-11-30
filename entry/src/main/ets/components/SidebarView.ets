@@ -30,6 +30,8 @@ import { SF_NAME, SF_DATE, SF_SIZE, sortGlyphOf, sortArrowOf, sortDescOf } from 
 // 菜单改画成 Index 里的应用内条件浮层（与 R72 详情面板同一套机制，零系统手势依赖）。
 // 只在真实档案 / 文件夹行上绑定，空白区与「..」伪行零菜单。
 import { fcHitOf, fcStopPropagationOf } from '../common/FileContextMenu';
+// 第一百二十三轮：单击 / 双击的时间窗判定（放在列表层：行会被 LazyForEach 重建，行内状态存不住）。
+import { RowClickPlan, rowClickPlanOf } from '../common/RowClick';
 
 /** 第七十七轮：收起态宽度不再是固定 224vp，改由 Index 侧 acLayoutOf 按容器尺寸
  *  动态下传（@Prop collapsedW）；展开宽 / 三列宽同样全部 adaptive，零预设固定宽度。 */
@@ -90,6 +92,27 @@ export struct SidebarView {
     (idx: number, x: number, y: number): void => {
     };
 
+  /** 第一百二十三轮：上一次点击的行号与时刻 —— 只在这里判单击 / 双击。 */
+  private lastClickIdx: number = -1;
+  private lastClickMs: number = 0;
+
+  /** 行的点击仲裁（唯一入口）：
+   *  · 同一行 320ms 内的第二次点击 → 双击（onDblTap：目录进入 / 图片进全屏）；
+   *  · 其余 → 单击（onRowTap：选中 + 可预览就立即预览）。
+   *  状态放在本组件（列表层）而不是行内：单击会触发预览 → 列表重建行组件，
+   *  行内字段会被清零，双击就永远凑不齐第二次。 */
+  private rowClickedOf(idx: number): void {
+    const plan: RowClickPlan = rowClickPlanOf(this.lastClickIdx, this.lastClickMs,
+      idx, Date.now());
+    this.lastClickIdx = plan.nextIdx;
+    this.lastClickMs = plan.nextMs;
+    if (plan.dbl) {
+      this.onDblTap(idx);
+      return;
+    }
+    this.onRowTap(idx);
+  }
+
   /** 第六十四轮：取某一行的内容量文案。读两个 @Prop 建立 V1 依赖，
    *  统计落地换数组 / 版本号 +1 时可见行随之重算；非目录行返回空串。 */
   private dirCountLabelOf(idx: number): string {
@@ -126,11 +149,9 @@ export struct SidebarView {
       // 第七十九轮：名称完整优先 —— 放不下时整列改多行换行，不用 Ellipsis 截断。
       // 第一百一十轮：改为「宽度不足 → 隐藏大小 / 日期两列」，名称严格单行截断。
             thumbDisabled: this.restoreReadonly(),
+      // 第一百二十三轮：行只上报「被点了」，单击 / 双击由 rowClickedOf 仲裁。
       onTap: (i: number) => {
-        this.onRowTap(i);
-      },
-      onDblTap: (i: number) => {
-        this.onDblTap(i);
+        this.rowClickedOf(i);
       }
     })
   }

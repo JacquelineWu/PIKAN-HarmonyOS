@@ -24,8 +24,6 @@ import { HoverGuard } from '../common/HoverGuard';
 import { rowFgOf, ROW_BG_SELECTED, ROW_BG_HIGHLIGHT, RC_THEME_DARK } from '../common/RowColor';
 // 第一百一十八轮：日期列的唯一真值源（把 fs.Stat.mtime 的**秒**换算成毫秒再格式化）。
 import { metaDateTextOf } from '../common/RowMeta';
-// 第一百二十一轮：单击 / 双击的判定真值源（不再依赖 TapGesture 竞技场）。
-import { RowClickPlan, rowClickPlanOf } from '../common/RowClick';
 import { decodePx, PreviewEntry, TAG, DOMAIN } from '../model/Preview';
 
 /** 左栏行种类 */
@@ -251,12 +249,10 @@ export struct ArchiveRow {
   @Prop thumbDisabled: boolean = false;
   // ⚠️ 回调也不能加 private：ArkTS 会报
   //    "Property 'onTap' is private and can not be initialized through the component constructor"。
+  /** 第一百二十三轮：行只上抛「被点击了」，**单击 / 双击由 SidebarView 判**。
+   *  为什么不在行内判：单击会立刻预览 → select() → dataSource.reload() →
+   *  LazyForEach 重建行组件，行内的「上次点击时刻」会被清零，双击永远凑不齐两次。 */
   onTap: (idx: number) => void = () => {};
-  onDblTap: (idx: number) => void = () => {};
-  /** 第一百二十一轮：单击 / 双击改「按时间窗自己判」（TapGesture(count:2) 与内置 click
-   *  在手势竞技场里互抢，2in1 真机上双击几乎永不触发）。这两个字段只记「上一次点击」。 */
-  private lastClickIdx: number = -1;
-  private lastClickMs: number = 0;
   @State showHover: boolean = false;                       // 悬停浮层是否展开
   @State hoverPx: image.PixelMap | undefined = undefined;  // 悬停大图（384px 档）
   private alive: boolean = true;
@@ -516,19 +512,9 @@ export struct ArchiveRow {
       this.showHover = false;
       this.hoverPx = undefined;
       HoverGuard.shared().release(this.rowKey());
-      // 第一百二十一轮：单击 / 双击由**时间窗**判定（见 common/RowClick.ts）。
-      //  · 第一次点击 → 选中（不打开）；
-      //  · 同一行 320ms 内的第二次点击 → 打开目录 / 预览文件；
-      //  · 双击后状态清零 ⇒ 三连击不会连开两次，换行点击也不会误判。
-      // 这样彻底绕开 onClick 与 TapGesture(count:2) 的手势竞技场（双击曾因此不触发）。
-      const plan: RowClickPlan = rowClickPlanOf(this.lastClickIdx, this.lastClickMs,
-        this.idx, Date.now());
-      this.lastClickIdx = plan.nextIdx;
-      this.lastClickMs = plan.nextMs;
-      if (plan.dbl) {
-        this.onDblTap(this.idx);
-        return;
-      }
+      // 第一百二十一轮：不再用 TapGesture（与内置 click 在手势竞技场里互抢，双击不触发）。
+      // 第一百二十三轮：单击 / 双击的判定搬到 SidebarView（列表层，不会被行重建抹掉），
+      // 这里只把「这一行被点了」原样上抛，行内不持有任何点击状态。
       this.onTap(this.idx);
     })
   }
