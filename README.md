@@ -8,7 +8,7 @@
 - **右侧**：大图预览区（**中灰 `#5F5F5F`** 底色，GPU 合成渲染）。左上角信息浮层与右下角
   **缩放百分比**方块（100% = 原图像素 1:1）是 11-11～R54 期间的形态，**R55 起两者均已取消**
   （见下方「真机验证手册」R55 条目）；估算占用 / 上限 / 目录诊断串一律不画。
-  **11-16 起 ESC 排查诊断收成默认关闭的诊断层**，按 `Ctrl+D` 即展开 **`R131`** 构建标记、
+  **11-16 起 ESC 排查诊断收成默认关闭的诊断层**，按 `Ctrl+D` 即展开 **`R132`** 构建标记、
   `full/win/keys/dsp/hk/wf` 诊断与「退出 APP」入口（见第二十五轮章节）
 
 > 2026-11-07 已按 [`PIKAN-Win64`](https://gitee.com/flyercat/PIKAN-Win64) 11-04 版全量对齐，
@@ -663,7 +663,7 @@ cd /storage/Users/currentUser/WorkBuddy/Project/heicviewer
 ### 使用前必读
 
 - **确认装的是新包**：`Ctrl+D` 展开诊断层，角标必须是 **`R108`**。测试里早期轮次写的
-  「装 `R38` 包」是当时的历史锚点，执行时一律替换为当前 `R131` 包。
+  「装 `R38` 包」是当时的历史锚点，执行时一律替换为当前 `R132` 包。
   （`R101` 是一次已回退的超分修复尝试，只存在于本地备份标签，别和当前包混淆。）
   依据：`⚠️ 截图判定：按 Ctrl+D 展开诊断层后须出现 R38，否则说明装的是旧包。`
   （行号随 R130 新增断言顺延，以 `grep -n 真机步骤 R130 tests/dirname.test.mjs` 为准：14273–14276）
@@ -758,6 +758,7 @@ cd /storage/Users/currentUser/WorkBuddy/Project/heicviewer
 | R129 | 相片菜单加「显示档案名」开关 + 「预览适配方式」选择器（按比例/适高/适宽） | 14113–14116 |
 | R130 | 适配方式改真下拉菜单；三模式单页/并排同口径、等量裁切 | 14273–14276 |
 | R131 | 适配高度严格按原图比例算宽；解码档位/放大镜改按可见绘制框 | 14375–14378 |
+| R132 | 移除相片菜单的下拉菜单及三个选项（含配置/事件/样式引用） | 14367–14369 |
 | 附 | R36 / R37 / R38 既有步骤 | 5662–5668 / 6019–6027 / 6455–6461 |
 | 附 | 更早轮次的 9 组散落步骤（见下方附节） | 4337–5462 |
 
@@ -2225,6 +2226,52 @@ Row (44vp 高，整行)
 | R107-E | 拨「全屏模式」 | 进/退全屏；四项开关拨动后菜单不关闭，滑块位移与轨道变色可见 |
 | R107-F | Tab + 空格 | 焦点落到开关时整行蓝色描边，空格/回车切换；读屏播报功能名与开关状态 |
 | R107-G | 窗口拖到手机宽度 | 菜单不出屏、开关仍好点 |
+
+## 第一百三十二轮：移除相片菜单里的下拉菜单及其三个选项（2026-11-30，R132）
+
+> 要求：定位菜单里的 drop down menu，**移除其中的三个选项**，并同步清理与这些选项相关的
+> 菜单配置、事件处理、样式引用；其他菜单项及界面功能保持不变。
+
+### 一、删掉的东西（逐项对应）
+
+| 类别 | 被删内容 |
+| --- | --- |
+| 界面浮层 | 相片菜单右侧那块独立下拉浮层（`ForEach(this.pmFitDdOptions)` 整块 + 其容器样式：宽 / 内边距 / 底色 / 描边 / 圆角 / 阴影 / 定位 / zIndex） |
+| 行内样式引用 | 下拉行的 `▾ / ▴` 箭头、picker 专用左侧留白列分支 |
+| 状态 | `@State pmFitMenuOpen`、`@State pmFitDdOptions` |
+| 事件处理 | 行内文字的 picker 分支（`togglePmFitMenu`）、整行的 picker 拦截、`onPmFitPick`、遮罩关闭时的下拉复位 |
+| 方法 | `pmFitOptionsOf` / `togglePmFitMenu` / `onPmFitPick` / `pmFitDdPos` / `pmFitDdX` / `pmFitDdY` / `pmFitRowIndexOf` |
+| 纯函数与常量 | `fitDdOptionsOf` / `fitDdLabelOf` / `fitDdPosOf` / `FitDdOption` / `FitDdPos` / `FIT_DD_ORDER` / `FIT_DD_COUNT` / `FIT_DD_ROW_H` / `FIT_DD_W` / `FIT_DD_CHEVRON_GAP` / `FIT_DD_PAD_H` / `FIT_DD_TOP_OFFSET` / `FIT_DD_GAP` |
+| 导入 | Index 对上述成员的 import（含随之不再使用的 `pmRowIsPickerOf`、`fitStatusOf`、`fitContainerHintOf`） |
+
+### 二、刻意保留的东西（其他菜单项 / 界面功能不变）
+
+- 相片菜单仍是 **6 项**，顺序与语义一字未改：
+  ① 显示exif资料框 ② 左右并排预览 ③ 超分辨模式 ④ 播放幻灯片 ⑤ 全屏模式 ⑥ 显示档案名；
+- `fitMode` 状态与全部适配几何（`paneBoxOf` / `spreadBoxOf` / `fitPaintWOf` / `fitPaintHOf`、
+  `previewObjectFit` 恒 Contain、外层 `clip(true)`）**原样保留**，只是暂时没有界面入口；
+- `fitStatusOf` / `fitContainerHintOf` 纯函数留在 `common/PreviewFit.ts`（UI 已不引用），
+  后续若要恢复入口可直接复用，不必重写文案；
+- `PictureMenu.pmRowIsPickerOf` / `PM_ACT_FIT` 等纯函数常量保留（供历史回归与后续复用，
+  Index 不再引用）；`pmItemsOf` 仍返回第 7 项，只是不再有 UI 入口点。
+
+### 三、验证（2913 项全绿 + BUILD SUCCESSFUL）
+
+| 项 | 预期 | 证据 |
+| --- | --- | --- |
+| 纯函数层 | PreviewFit 无任何 `fitDd*` / `FIT_DD_*` 导出 | 静态检查（13 个符号） |
+| 界面层 | Index 无 `pmFitMenuOpen` / `pmFitDd*` / `FIT_DD_` / `onPmFitPick` | 静态契约 |
+| 菜单行结构 | 只剩「开关 / 动作」两态，picker 分支与 ▾ 箭头均已删 | 正则结构断言 |
+| 适配零回归 | `fitMode` + 几何 / `previewObjectFit` 仍全在 | 静态契约 |
+| 编译 | clean 全量 `BUILD SUCCESSFUL` | hvigor |
+
+### 四、真机验证步骤
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| R132-A | 右键预览图 | 菜单 6 项，无「预览适配方式」、无 ▾ 箭头、无浮层 |
+| R132-B | 逐项点击 6 个菜单项 | 行为与 R131 完全一致；预览、左栏、状态栏无多余变化 |
+| R132-C | 窗口缩放 / 并排切换 / 全屏进出 | 预览仍按原有等比逻辑正常显示，不裁切异常、不溢出 |
 
 ## 第一百三十一轮：适配高度严格按原图比例算宽（2026-11-30，R131）
 

@@ -282,15 +282,13 @@ import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
   pmRightHitOf, pmMenuHeightOf, pmMenuPosOf, pmMenuVisibleOf,
   pmMenuTitleOf, pmStatusOf,
   PM_ACT_NAME, PM_ACT_FIT, PM_FIT_CONTAIN, PM_FIT_HEIGHT, PM_FIT_WIDTH,
-  pmFitOf, pmFitImageFitNameOf, pmFitLabelOf,
-  pmRowIsPickerOf
+  pmFitOf, pmFitImageFitNameOf, pmFitLabelOf
 } from '../common/PictureMenu';
-// 第一百三十轮：适配方式的几何真值源（单页 / 并排同一套判据 + 下拉菜单数据）。
+// 第一百三十轮：适配方式的几何真值源（单页 / 并排同一套判据）。
+// 第一百三十二轮：下拉菜单及其配置已整块移除，这里只保留适配几何。
 import {
   PaneBox, SpreadBox, paneBoxOf, spreadBoxOf,
-  FitDdOption, FitDdPos, fitDdOptionsOf, fitDdLabelOf, fitStatusOf, fitContainerHintOf, fitDdPosOf,
-  fitPaintWOf, fitPaintHOf,
-  FIT_DD_ROW_H, FIT_DD_W, FIT_DD_CHEVRON_GAP, FIT_DD_PAD_H, FIT_DD_COUNT
+  fitPaintWOf, fitPaintHOf
 } from '../common/PreviewFit';
 // 第一百零六轮：底部状态栏「快捷键总表」唯一真值源（纯常量 + 拼串）。
 import { shortcutHintsTextOf } from '../common/Shortcuts';
@@ -303,7 +301,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R131';
+const ESC_BUILD_TAG: string = 'R132';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1361,13 +1359,11 @@ struct Index {
    *  默认开 —— 与 R128 交付时的表现一致。 */
   @State showImageName: boolean = true;
   /** 预览适配方式：PM_FIT_CONTAIN（按比例）/ HEIGHT（适高）/ WIDTH（适宽）。
-   *  第一百三十轮：三种模式的渲染框统一由 common/PreviewFit 计算，
-   *  单张与并排**同一套判据**（见 paneBox / spreadPaneBox）。 */
+   *  三种模式的渲染框统一由 common/PreviewFit 计算，单张与并排**同一套判据**
+   *  （见 paneBox / spreadPaneBox）。
+   *  第一百三十二轮：按用户要求，相片菜单里的下拉菜单连同三个选项已整块移除；
+   *  该状态与全部适配几何**原样保留**，只是暂时没有界面入口。 */
   @State fitMode: number = PM_FIT_CONTAIN;
-  /** 第一百三十轮：右键菜单里的「预览适配方式」改为**真下拉菜单**（点开在行下方浮出三项）。
-   *  `pmFitMenuOpen` = 下拉是否展开；展开时浮层高度另算（见 pmMenuHeightOf 调用点）。 */
-  @State pmFitMenuOpen: boolean = false;
-  @State pmFitDdOptions: Array<FitDdOption> = [];
   @State sortField: number = SF_NAME;
   @State sortNameAsc: boolean = true;
   @State sortDateAsc: boolean = true;
@@ -11624,8 +11620,6 @@ struct Index {
               this.pmMenuOn = false;
               this.pmMenuHover = '';
               this.pmFocusAct = '';
-              // 第一百三十轮：关菜单顺手收掉下拉，下次打开是干净状态。
-              this.pmFitMenuOpen = false;
             })
           Column() {
             Text(this.pmMenuName)
@@ -11637,8 +11631,7 @@ struct Index {
               .height(PM_MENU_TITLE_H)
               .padding({ left: PM_MENU_PAD_H, right: PM_MENU_PAD_H })
             ForEach(this.pmMenuItems, (it: PmMenuItem) => {
-              // 第一百三十轮：每项仍包一层 Column（保留 R129 的结构，零回归），
-              // 但下拉已改为**独立浮层**（见下方 pmFitMenuOpen 区块），不再往这里插行。
+              // 每项外面套一层 Column（沿用 R129 的结构，零回归；行内不再插任何选项行）。
               Column() {
               Row() {
                 if (it.sw) {
@@ -11672,12 +11665,6 @@ struct Index {
                     .onChange((on: boolean) => {
                       this.onPmSwitch(it.act, on);
                     })
-                } else if (it.kind === 'picker') {
-                  // 第一百三十轮：下拉菜单行 —— 左侧留出与开关同宽的列（七个标签左边缘严格对齐），
-                  // 右侧补一个 ▾ 箭头，明确「点开是下拉」。
-                  Row()
-                    .width(PM_SWITCH_W)
-                    .height(PM_SWITCH_H)
                 } else {
                   // 纯动作行：与开关同宽的留白列 —— 七个标签的左边缘严格对齐、不跳。
                   Row()
@@ -11697,28 +11684,14 @@ struct Index {
                   .height(PM_MENU_ITEM_H)
                   .textAlign(TextAlign.Start)
                   .margin({ left: PM_SWITCH_GAP })
-                  // 第一百三十轮：下拉行的文字**只负责开下拉**（整行 onClick 不再管它），
-                  // 一次点击只有一条处理路径 ⇒ 不存在「开又立刻关」的抖动。
                   .onClick(() => {
                     // 只有开关行由文字触发切换；动作行（EXIF）由整行 onClick 收口，
                     // 避免文字 → 行冒泡导致同一次点击被执行两遍。
-                    // 下拉行（picker）也在这里接管：点名字 = 展开 / 收起下拉。
-                    if (it.kind === 'picker') {
-                      this.togglePmFitMenu();
-                      return;
-                    }
                     if (!it.sw || !it.enabled) {
                       return;
                     }
                     this.onPmRowTap(it);
                   })
-                // 第一百三十轮：下拉行的 ▾（展开时 ▴），给「这里可以点开」一个视觉提示。
-                if (it.kind === 'picker') {
-                  Text(this.pmFitMenuOpen ? '▴' : '▾')
-                    .fontSize(12)
-                    .fontColor(it.enabled ? '#9fb4d4' : '#59616f')
-                    .margin({ left: FIT_DD_CHEVRON_GAP })
-                }
               }
               .width('100%')
               .height(PM_MENU_ITEM_H)
@@ -11732,12 +11705,6 @@ struct Index {
                 this.pmMenuHover = (on && it.enabled) ? it.act : '';
               })
               .onClick(() => {
-                // 第一百三十轮：下拉菜单行的「整行」只管相片菜单本身（EXIF 动作等）；
-                // 下拉的展开 / 收起走行内那段文字（见 Text.onClick → togglePmFitMenu），
-                // 避免一次点击被两处同时处理成「开→关」而看不见效果。
-                if (it.kind === 'picker') {
-                  return;
-                }
                 // 开关行不接管整行点击：否则与 Toggle 自身的 onChange 叠加，一按翻两次。
                 if (it.sw || !it.enabled) {
                   return;
@@ -11758,54 +11725,6 @@ struct Index {
           .borderRadius(8)
           .position({ x: this.pmMenuX, y: this.pmMenuY })
 
-          // ---------------- 第一百三十轮：真正的**下拉菜单**（drop down） ----------------
-          // 位置：贴着相片菜单右侧、与「预览适配方式」那一行顶部对齐；放不下则翻到左侧。
-          // 它是独立浮层（不是菜单内嵌行）：菜单高度 / 行序不变，下拉自己弹、自己收。
-          // 不写额外遮罩：父 Stack 已有全屏遮罩负责「点空白关菜单」，
-          // 下拉行只认自己的点击，因此不会一按就同时收起菜单与下拉。
-          if (this.pmFitMenuOpen && pmMenuVisibleOf(this.pmMenuOn, this.pmMenuItems.length)) {
-            Column() {
-              ForEach(this.pmFitDdOptions, (opt: FitDdOption) => {
-                Row() {
-                  Text(opt.label)
-                    .fontSize(13)
-                    .fontColor(opt.checked ? '#d6e5fb' : '#e8ecf4')
-                    .fontWeight(opt.checked ? FontWeight.Medium : FontWeight.Normal)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                    .height(FIT_DD_ROW_H)
-                    .textAlign(TextAlign.Start)
-                  Text(opt.checked ? '✓' : '')
-                    .fontSize(12)
-                    .fontColor('#3f7fd6')
-                    .margin({ left: FIT_DD_CHEVRON_GAP })
-                }
-                .width('100%')
-                .height(FIT_DD_ROW_H)
-                .padding({ left: FIT_DD_PAD_H, right: FIT_DD_PAD_H })
-                .backgroundColor(this.pmMenuHover === opt.key ? '#333b4a' : '#00000000')
-                .borderRadius(6)
-                .onHover((on: boolean) => {
-                  this.pmMenuHover = on ? opt.key : '';
-                })
-                .onClick(() => {
-                  this.onPmFitPick(opt.fit);
-                })
-                .accessibilityText(opt.label)
-                .accessibilityDescription(opt.checked ? '当前已选中' : '点按切换为该适配方式')
-                .accessibilityLevel('yes')
-              }, (opt: FitDdOption) => opt.key)
-            }
-            .width(FIT_DD_W)
-            .padding({ top: PM_MENU_PAD_V, bottom: PM_MENU_PAD_V })
-            .backgroundColor('#2b313c')
-            .border({ width: 1, color: '#3a4150' })
-            .borderRadius(8)
-            .shadow({ radius: 10, color: '#00000088', offsetX: 0, offsetY: 4 })
-            .position({ x: this.pmFitDdX(), y: this.pmFitDdY() })
-            .zIndex(1)
-          }
         }
         .width('100%')
         .height('100%')
@@ -13099,9 +13018,6 @@ struct Index {
     const pos: PmMenuPos = pmMenuPosOf(x, y, this.lastRootW, this.lastRootH, w, h);
     this.pmMenuName = pmMenuTitleOf(this.items[idx].name);
     this.pmMenuItems = items;
-    // 每次打开菜单都从「下拉收起」开始，并准备好三项（适配宽度 / 适配高度 / 按比例适配）。
-    this.pmFitMenuOpen = false;
-    this.pmFitDdOptions = fitDdOptionsOf(this.fitMode);
     this.pmMenuW = w;
     this.pmMenuX = pos.x;
     this.pmMenuY = pos.y;
@@ -13164,61 +13080,6 @@ struct Index {
       this.status = (on ? '已显示档案名' : '已隐藏档案名') + ' · ' + ESC_BUILD_TAG;
     }
     this.clampPmMenu();
-  }
-
-  /** 第一百三十轮：下拉菜单选项（唯一数据源在 PreviewFit.fitDdOptionsOf；
-   *  顺序 = 适配宽度 / 适配高度 / 按比例适配，checked 取当前 @State 真值）。 */
-  private pmFitOptionsOf(): Array<FitDdOption> {
-    return fitDdOptionsOf(this.fitMode);
-  }
-
-  /** 展开 / 收起下拉菜单。**不改选中的适配方式**，只是把三项露出来 / 收回去。
-   *  下拉是独立浮层（不再往相片菜单里插行）⇒ 菜单高度恒定，开关一次不会跳。 */
-  private togglePmFitMenu(): void {
-    this.pmFitMenuOpen = !this.pmFitMenuOpen;
-    this.pmFitDdOptions = this.pmFitOptionsOf();
-    if (this.pmFitMenuOpen) {
-      this.clampPmMenu();
-    }
-  }
-
-  /** 选中某个适配方式：写 @State → **当帧**重绘预览（单张与并排同一套口径）。
-   *  下拉随即收起、相片菜单保持打开（行文案与 ✓ 位置同步刷新）；
-   *  再点一次已选中的项也幂等，不会闪。 */
-  private onPmFitPick(fit: number): void {
-    this.markUserActive();
-    this.fitMode = pmFitOf(fit);
-    this.pmFitDdOptions = this.pmFitOptionsOf();
-    // 菜单项快照里的下拉行文案也跟着更新（`预览适配方式：适配高度`）。
-    this.refreshPmItems();
-    this.pmFitMenuOpen = false;
-    // 「并排两页同步」是可见事实：状态栏按当前形态补一句，用户不用自己去验证。
-    this.status = fitStatusOf(this.fitMode, this.spreadShown(), ESC_BUILD_TAG);
-    this.clampPmMenu();
-  }
-
-  /** 下拉浮层相对相片菜单的位置（贴该行右侧，右侧放不下翻到左侧）。 */
-  private pmFitDdPos(): FitDdPos {
-    const idx: number = this.pmFitRowIndexOf();
-    return fitDdPosOf(this.pmMenuX, this.pmMenuY, this.pmMenuW, idx, this.lastRootW);
-  }
-
-  private pmFitDdX(): number {
-    return this.pmFitDdPos().x;
-  }
-
-  private pmFitDdY(): number {
-    return this.pmFitDdPos().y;
-  }
-
-  /** 下拉行在菜单里的下标（菜单项顺序固定，找不到时返回 0 → 至少贴着菜单顶部）。 */
-  private pmFitRowIndexOf(): number {
-    for (let i = 0; i < this.pmMenuItems.length; i++) {
-      if (this.pmMenuItems[i].act === PM_ACT_FIT) {
-        return i;
-      }
-    }
-    return 0;
   }
 
   /** 复用开菜单时的构造逻辑，把菜单项快照刷新到最新状态（选择器文案 / 开关状态）。 */
