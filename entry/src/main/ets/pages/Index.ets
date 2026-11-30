@@ -170,7 +170,8 @@ import { SuperResolutionService, SuperResOutcome } from '../services/SuperResolu
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
 // 本页只负责把它摆到预览框左上角，数值一个都不在此处硬编码。
 import {
-  FaceBox, FaceScan, RawFaceRect, faceBoxesOf, faceStatusOf, FACE_MIN_SIDE_VP
+  FaceBox, FaceEdge, FaceScan, RawFaceRect, faceBoxesOf, faceEdgesOf, faceStatusOf,
+  FACE_MIN_SIDE_VP, FACE_EDGE_MIN_VP
 } from '../common/FaceBox';
 import { faceDetectService, FaceDetectResult } from '../services/FaceDetectService';
 import { SR_BADGE_TEXT, SR_BADGE_INSET, SR_BADGE_H, SR_BADGE_PAD_X, SR_BADGE_FONT,
@@ -307,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R142';
+const ESC_BUILD_TAG: string = 'R143';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -10789,18 +10790,23 @@ struct Index {
     if (this.faceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         ForEach(this.faceBoxesFor(uri), (b: FaceBox) => {
-          Row()
-            .width(b.side)
-            .height(b.side)
-            .border({ width: FACE_BOX_BORDER_W, color: FACE_BOX_COLOR,
-              style: BorderStyle.Solid })
-            .borderRadius(FACE_BOX_RADIUS)
-            .position({ x: b.x, y: b.y })
-            .scale({ x: this.zoomFacing(), y: this.zoomFacing() })
+          // 第一百四十三轮：用 4 条**实色边条**拼正方形，替代原来的 .border()。
+          //  · border 画在组件边框内侧，宽度非整数 / 组件被布局压扁时会被压成 0px；
+          //  · 实色条没有这个风险，也不受 .backgroundColor 默认透明的影响；
+          //  · 每条都显式给宽高与 position，父 Stack 尺寸不影响它能否被画出来。
+          ForEach(faceEdgesOf(b, FACE_EDGE_MIN_VP), (e: FaceEdge) => {
+            Row()
+              .width(e.w)
+              .height(e.h)
+              .backgroundColor(FACE_BOX_COLOR)
+              .position({ x: e.x, y: e.y })
+          }, (e: FaceEdge) => e.key)
         }, (b: FaceBox) => b.key)
       }
+      // 显式占满页框：Stack 没有自身尺寸时，子节点 position 的落点不稳定。
       .width(this.pageWFitLeft(this.spreadShown()))
       .height(this.pageH(this.spreadShown()))
+      .zIndex(2)
       .hitTestBehavior(HitTestMode.Transparent)
     }
   }
@@ -10820,18 +10826,18 @@ struct Index {
     if (this.rightFaceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         ForEach(this.rightFaceBoxesFor(uri), (b: FaceBox) => {
-          Row()
-            .width(b.side)
-            .height(b.side)
-            .border({ width: FACE_BOX_BORDER_W, color: FACE_BOX_COLOR,
-              style: BorderStyle.Solid })
-            .borderRadius(FACE_BOX_RADIUS)
-            .position({ x: b.x, y: b.y })
-            .scale({ x: this.zoomFacing(), y: this.zoomFacing() })
+          ForEach(faceEdgesOf(b, FACE_EDGE_MIN_VP), (e: FaceEdge) => {
+            Row()
+              .width(e.w)
+              .height(e.h)
+              .backgroundColor(FACE_BOX_COLOR)
+              .position({ x: e.x, y: e.y })
+          }, (e: FaceEdge) => e.key)
         }, (b: FaceBox) => b.key)
       }
       .width(this.pageWFitRight(true))
       .height(this.pageH(true))
+      .zIndex(2)
       .hitTestBehavior(HitTestMode.Transparent)
     }
   }

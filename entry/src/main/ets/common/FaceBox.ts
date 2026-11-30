@@ -176,3 +176,32 @@ export function faceStatusOf(count: number, ok: boolean): string {
   }
   return '人脸检测：检测到 ' + count + ' 张人脸';
 }
+
+/** 一条框边（相对页框左上角的 vp 矩形）。用 4 条实心细条拼出正方形边框，
+ *  比 `border` 更可靠：`border` 画在组件**边框内侧**、宽度非整数时可能被压成 0 像素；
+ *  实心条没有这个风险，且亮 / 暗底都能看见。 */
+export interface FaceEdge {
+  key: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 正方形框 → 4 条边（上 / 下 / 左 / 右）。thickness = 边框粗细（vp，≥1）。 */
+export function faceEdgesOf(box: FaceBox, thickness: number): Array<FaceEdge> {
+  const t: number = (thickness > 0 && Number.isFinite(thickness)) ? thickness : 2;
+  const x: number = box.x;
+  const y: number = box.y;
+  const s: number = box.side > 0 ? box.side : 1;
+  const k: string = box.key;
+  return [
+    { key: k + '_t', x: x, y: y, w: s, h: t },
+    { key: k + '_b', x: x, y: y + s - t, w: s, h: t },
+    { key: k + '_l', x: x, y: y, w: t, h: s },
+    { key: k + '_r', x: x + s - t, y: y, w: t, h: s }
+  ];
+}
+
+/** 边框最小可见粗细：≥2vp 才在 1vp=1px 的屏幕上稳定看得见。 */
+export const FACE_EDGE_MIN_VP: number = 2;
