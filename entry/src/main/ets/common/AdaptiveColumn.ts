@@ -181,8 +181,53 @@ export function acLayoutOf(rootW: number, names: Array<string>,
   };
 }
 
-/** 下传给 ArkUI 之前的脏值护栏：NaN / 非正数不能进 .width()（会崩布局）。 */
-export function acWidthSafeOf(w: number, fallback: number): number {
+/** 第一百一十六轮：放大模式下，名称列必须保住的最小可读宽（小于它名称只剩省略号）。 */
+export const AC_NAME_MIN_FIT_VP: number = 40;
+/** 大小 / 日期两列被压缩时的绝对下限：再窄就整列看不清，宁可让名称继续截断。 */
+export const AC_META_MIN_VP: number = 26;
+
+/** 放大模式的三列分配结果（只含会被压缩的两列）。 */
+export interface AcMetaFit {
+  sizeW: number;
+  dateW: number;
+}
+
+/** 第一百一十六轮：把「左栏当前可用宽」分给名称 / 大小 / 日期三列。
+ *
+ *  规则（用户要求：三项都要显示，宽度不足时**名称以省略号截断**，不得溢出）：
+ *    · 空间够   → 大小 / 日期各取内容宽（与 acLayoutOf 完全一致），余下全给名称；
+ *    · 空间不够 → 先按比例压缩大小 / 日期，但各自不低于 AC_META_MIN_VP；
+ *                 压缩换来的空间全部让给名称，名称由 layoutWeight(1) + Ellipsis 截断；
+ *    · 极端窄   → 连两列下限都放不下时，两列一起退到预算内（宁可列变窄也不溢出）。
+ *
+ *  纯数值，零 SDK / 零 IO；脏值（NaN / 负数）一律按 0 处理，可用宽未知时原样返回内容宽。 */
+export function acMetaFitOf(availW: number, sizeNeed: number, dateNeed: number): AcMetaFit {
+  const sw: number = posOf(sizeNeed) > 0 ? Math.ceil(sizeNeed) : 0;
+  const dw: number = posOf(dateNeed) > 0 ? Math.ceil(dateNeed) : 0;
+  const aw: number = posOf(availW);
+  if (aw <= 0 || sw + dw === 0) {
+    return { sizeW: sw, dateW: dw };
+  }
+  const total: number = sw + dw;
+  const budget: number = aw - AC_NAME_MIN_FIT_VP;
+  if (budget >= total) {
+    return { sizeW: sw, dateW: dw };    // 名称还能保住最小可读宽 → 两列不动
+  }
+  if (budget <= 0) {
+    return { sizeW: 0, dateW: 0 };      // 连名称的最小宽都放不下 → 两列全让出
+  }
+  const k: number = budget / total;
+  let nsw: number = Math.max(AC_META_MIN_VP, Math.floor(sw * k));
+  let ndw: number = Math.max(AC_META_MIN_VP, Math.floor(dw * k));
+  if (nsw + ndw > budget) {
+    // 两个下限之和仍超预算：按原比例在预算内均分，绝不超出可用宽。
+    nsw = Math.ceil(budget * sw / total);
+    ndw = budget - nsw > 0 ? budget - nsw : 0;
+  }
+  return { sizeW: nsw, dateW: ndw };
+}
+
+/** 下传给 ArkUI 之前的脏值护栏：NaN / 非正数不能进 .width()（会崩布局）。 */export function acWidthSafeOf(w: number, fallback: number): number {
   if (finiteOf(w) && w > 0) {
     return Math.ceil(w);
   }

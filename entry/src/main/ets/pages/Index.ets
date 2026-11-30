@@ -119,13 +119,14 @@ import { ArchiveMeta, WindowRect, encodeMeta, decodeMeta, metaForUri,
   shouldSaveWindowRect, collapsedOf, windowModeFlagOf,
   shouldRestoreMaximized, shouldScheduleWindowRestore } from '../common/SessionState';
 // 第七十七轮：adaptive column width 的唯一真值源（内容长度 + 容器尺寸，零固定宽度）。
-import { AcLayout, acLayoutOf, acWidthSafeOf, acNeedWOf } from '../common/AdaptiveColumn';
+import { AcLayout, AcMetaFit, acLayoutOf, acWidthSafeOf,
+  acOverheadOf, acMetaFitOf } from '../common/AdaptiveColumn';
 // 第一百零八轮：左栏拖拽调宽的唯一真值源（夹取 / 拖动 / 恢复 / 写盘，全纯函数）。
 // 第一百一十三轮：不再引用 SPLIT_HIT_EXTRA_VP —— 超界命中区在设备上会让容器自身失效，
 // 命中改由「铺满整条栏的命中层」提供。
 import { SPLIT_DIVIDER_W,
   splitDragWOf, splitSidebarWOf, splitRestoreWOf, splitPersistOf,
-  splitStatusOf, splitResetOf, splitActiveOf, splitHideMetaOf } from '../common/SidebarSplit';
+  splitStatusOf, splitResetOf, splitActiveOf } from '../common/SidebarSplit';
 import { decodeEdgeOf, reuseEdgeOf, shouldReuseDecoded,
   decodeKeyOf } from '../common/DecodeCache';
 import { rawPrefetchWanted } from '../common/RawCache';
@@ -283,7 +284,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R115';
+const ESC_BUILD_TAG: string = 'R116';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1294,17 +1295,14 @@ struct Index {
   @State colSizeW: number = acLayoutOf(0, ['选择文件夹'], ['12.34 MB']).sizeW;
   @State colDateW: number = acLayoutOf(0, ['选择文件夹'], ['12.34 MB']).dateW;
   /** 第七十九轮：名称列是否改多行换行 —— **第一百一十轮已废除**（名称严格单行 + 截断）。
-   *  换行标志整条移除，改由下方 hideMeta 表达「宽度不够 → 先牺牲大小 / 日期」。 */
+   *  换行标志整条移除；第一百一十六轮起改为「三列恒在 + 名称省略号截断」。 */
   /** 第一百零八轮：用户拖拽设定的左栏展开宽（vp）。0 = 没设过 → 走 acLayoutOf 自适应。
    *  这是**用户意图**，不随窗口大小改写：窗口变窄时只在算 listW 时临时夹取，
    *  窗口放大后能回到原来的宽度。 */
   @State sidebarUserW: number = 0;
   /** 第一百一十轮：收起态被拖出来的宽度（与展开宽分开记忆，互不覆盖）。 */
   @State sidebarCollapsedUserW: number = 0;
-  /** 第一百一十轮：左栏当前宽度放不下「名称 + 大小 + 日期」时，隐藏后两列。
-   *  由 SidebarSplit.splitHideMetaOf(当前宽, 内容所需宽) 判定，拖动中逐帧更新。 */
-  @State hideMeta: boolean = false;
-  /** 第一百零八轮：正在拖分隔条 —— 只驱动分隔条高亮与状态栏文案（不参与布局计算）。 */
+    /** 第一百零八轮：正在拖分隔条 —— 只驱动分隔条高亮与状态栏文案（不参与布局计算）。 */
   @State sidebarDragging: boolean = false;
   /** 第一百零八轮：鼠标悬停在分隔条上（提示「这里可以拖」）。 */
   @State sidebarHover: boolean = false;
@@ -1463,9 +1461,10 @@ struct Index {
    *  · ≤ SPLIT_CLICK_TOL_PX → 点按（按钮 click 生效、不写盘）；
    *  · 更大 → 拖动（click 被 onClick 首行闸门挡掉）。每次按下清零。 */
   private splitMovedPx: number = 0;
-  /** 第一百一十轮：名称完整显示 + 大小 / 日期两列都在，所需的内容口径总宽。
-   *  非 @State —— 只给拖动过程中实时判 hideMeta 用（每帧都要算，不能等重排）。 */
-  private autoNeedW: number = 0;
+  /** 第一百一十六轮：大小 / 日期两列的**内容宽**（acLayoutOf 算出的原始需求）。
+   *  非 @State —— 拖动过程中每帧都要按当前左栏宽重新分配（acMetaFitOf），不能等重排。 */
+  private autoSizeW: number = 0;
+  private autoDateW: number = 0;
   /** 本次拖动改的是哪一态：true = 收起宽（collapsedW），false = 展开宽（listW）。
    *  两态各自记忆、互不覆盖。 */
   private splitDragCollapsed: boolean = false;
@@ -3143,6 +3142,14 @@ struct Index {
     }
   }
 
+  /** 第一百一十六轮：两种显示模式的状态栏文案 —— 按钮点击与 Ctrl+B 共用同一句，
+   *  避免两处措辞不一致（也方便静态契约只查一处）。 */
+  private splitModeStatus(): string {
+    return this.listCollapsed
+      ? '缩小模式：仅显示名称（▶ 或 Ctrl+B 切回放大）'
+      : '放大模式：名称 · 大小 · 日期（◀ 或 Ctrl+B 切回缩小）';
+  }
+
   /** 光标：悬停在分隔条上 / 正在拖动 → 左右双箭头；离开且没在拖 → 还原系统默认。
    *  CursorController 是 API 12 起的 UIContext 能力，2in1 上可用；任何异常只记日志，
    *  绝不让「设不了光标」把拖动本身带崩（拖动不依赖光标）。 */
@@ -3187,8 +3194,9 @@ struct Index {
   }
 
   /** 拖动中的唯一写宽口：按本次拖的是哪一态分别写。
-   *  · 展开态：sidebarUserW + listW，并**逐帧**重判 hideMeta（名称放不下就立刻收起大小 / 日期）；
-   *  · 收起态：sidebarCollapsedUserW + collapsedW（收起态本来就只显示名称，不涉及 hideMeta）。 */
+   *  · 展开态（放大模式）：sidebarUserW + listW，并**逐帧**按新宽度重分配三列
+   *    （名称保住最小可读宽，大小 / 日期按需压缩，名称超出则省略号截断）；
+   *  · 收起态（缩小模式）：sidebarCollapsedUserW + collapsedW（只显示名称，不涉三列分配）。 */
   private onSplitDragUpdate(offsetX: number): void {
     if (!this.splitDragActive) {
       return;
@@ -3200,7 +3208,8 @@ struct Index {
     } else {
       this.sidebarUserW = w;
       this.listW = w;
-      this.hideMeta = splitHideMetaOf(w, this.autoNeedW);
+      // 第一百一十六轮：逐帧按新宽度重分配三列（名称保住最小宽，两列按需压缩）。
+      this.applyMetaFitFor(w);
     }
     this.status = splitStatusOf(w, true);
   }
@@ -3208,7 +3217,7 @@ struct Index {
   /** 松开（或触摸被打断）：落盘 + 复位 chrome 基准 + 重算一次自适应 + 还光标。
    *  · chromeW/H 置 -1：固定栏偏移（根宽 − 预览画布）已经变了，必须让预览回调重采一次，
    *    与「收起 / 展开左栏」完全同一套处理（否则根回调会拿旧偏移反推画布）；
-   *  · 重算一次 refreshAdaptiveLayout：按新的左栏宽对齐两态宽度、hideMeta 与三列宽。 */
+   *  · 重算一次 refreshAdaptiveLayout：按新的左栏宽对齐两态宽度与三列宽。 */
   private onSplitDragEnd(): void {
     const active: boolean = this.splitDragActive;
     this.splitDragActive = false;
@@ -4432,14 +4441,21 @@ struct Index {
     // 第一百一十轮：收起态也支持拖动 → 收起宽同样先看「用户拖出来的值」。
     const autoCollapsedW: number = acWidthSafeOf(a.collapsedW, a.sidebarW);
     this.collapsedW = splitSidebarWOf(this.sidebarCollapsedUserW, autoCollapsedW, this.lastRootW);
-    this.colSizeW = acWidthSafeOf(a.sizeW, a.dateW);
-    this.colDateW = acWidthSafeOf(a.dateW, a.sizeW);
-    // 第一百一十轮：名称严格单行（不再换行）。宽度放不下「名称 + 大小 + 日期」时，
-    // 先自动隐藏大小 / 日期两列，把宽度全让给名称；名称仍超宽才截断。
-    // 判据用**内容口径**的未夹取总宽（acNeedWOf）—— 拿 a.sidebarW 比会因窗口 cap 永远比不出差异。
-    const needW: number = acNeedWOf(rowNames, sizeTexts);
-    this.autoNeedW = needW;
-    this.hideMeta = splitHideMetaOf(this.listW, needW);
+    // 第一百一十六轮：放大模式下三列恒在 —— 列宽按「当前左栏可用宽」重新分配
+    // （名称先保住最小可读宽，大小 / 日期按需压缩），名称再由 layoutWeight + Ellipsis 截断。
+    this.autoSizeW = acWidthSafeOf(a.sizeW, a.dateW);
+    this.autoDateW = acWidthSafeOf(a.dateW, a.sizeW);
+    this.applyMetaFitFor(this.listW);
+  }
+
+  /** 按左栏当前宽把可用宽分给名称 / 大小 / 日期（纯函数 acMetaFitOf 的落地点）。
+   *  · 拖动中每帧调用 ⇒ 列宽随左栏实时收缩，绝不出现「三列顶出行宽」的溢出；
+   *  · 左栏很窄时两列退到下限，名称继续截断（用户规则：宽度不足时截断名称，不隐藏两列）。 */
+  private applyMetaFitFor(w: number): void {
+    const avail: number = w - acOverheadOf();
+    const fit: AcMetaFit = acMetaFitOf(avail, this.autoSizeW, this.autoDateW);
+    this.colSizeW = fit.sizeW;
+    this.colDateW = fit.dateW;
   }
 
   private trySize(uri: string): number {
@@ -9444,7 +9460,7 @@ struct Index {
       this.chromeW = -1;
       this.chromeH = -1;
       this.markWindowRect();
-      this.status = this.listCollapsed ? '已收起左栏（Ctrl+B 展开）' : '已展开左栏';
+      this.status = this.splitModeStatus();
       return;
     }
     // Ctrl+0：左栏宽度恢复自适应（第一百一十五轮）。
@@ -10253,7 +10269,6 @@ struct Index {
             colSizeW: this.colSizeW,
             colDateW: this.colDateW,
             // 第一百一十轮：宽度不够时隐藏大小 / 日期两列（名称严格单行，超出截断）。
-            hideMeta: this.hideMeta,
             onRowTap: (i: number): void => {
               this.onRowTap(i);
             },
@@ -10312,11 +10327,16 @@ struct Index {
                 this.applySplitCursor();
               })
 
-            // 中间按钮：唯一能触发「缩放（收起 / 展开）」的区域，尺寸就是它的可视框。
-            Button(this.listCollapsed ? '»' : '«')
+            // 中间按钮：唯一能触发「模式切换」的区域，尺寸就是它的可视框（两种模式同尺寸，
+            // 切换时整条栏不会因为按钮变化而跳动）。
+            //   放大模式 → ◀（指向左侧，点它缩小）
+            //   缩小模式 → ▶（指向右侧，点它放大）
+            // 三角形用字号 10 绘制：比原来的 « / » 更小、更居中；Button 默认把标签居中，
+            // 所以图标在 12×40 的框里上下左右都居中对齐。
+            Button(this.listCollapsed ? '▶' : '◀')
               .type(ButtonType.Normal)
-              .fontSize(13)
-              .fontColor('#8b95a8')
+              .fontSize(10)
+              .fontColor('#9aa4b8')
               .backgroundColor('#2a2f3a')
               .borderRadius(4)
               .width(SPLIT_W - 2)
@@ -10340,9 +10360,11 @@ struct Index {
                 this.chromeW = -1;
                 this.chromeH = -1;
                 this.markWindowRect();
-                this.status = this.listCollapsed ? '已收起左栏（Ctrl+B / » 展开）' : '已展开左栏';
+                this.status = this.splitModeStatus();
               })
-              .accessibilityText(this.listCollapsed ? '展开左栏' : '收起左栏')
+              .accessibilityText(this.listCollapsed
+                ? '当前为缩小模式，只显示名称；点按切换为放大模式（显示名称、大小、日期）'
+                : '当前为放大模式，显示名称、大小、日期；点按切换为缩小模式（只显示名称）')
               .accessibilityLevel('yes')
           }
           .width(SPLIT_W)

@@ -234,11 +234,11 @@ export struct ArchiveRow {
   /** 第五十九轮：往上层后「返回前所在子目录」的反色标记。与 selected 完全独立：
    *  不参与 cur / select() / onRowTap / 目录切换，只由 SidebarView 按名字 + 行种类算出。 */
   @Prop inverted: boolean = false;
-  @Prop collapsed: boolean = false;  // 收起左栏时只留档案名一列
-  /** 第一百一十轮：空间不足时**自动隐藏大小 / 日期两列**（左栏被拖窄时由 Index 判定下传）。
-   *  与 collapsed 的区别：collapsed 是用户主动「收起」，本标志是「宽度不够」的自适应降级 ——
-   *  两者都只留档案名一列，但触发原因与恢复条件不同。 */
-  @Prop hideMeta: boolean = false;
+  @Prop collapsed: boolean = false;  // 缩小模式（收起左栏）时只留档案名一列
+  /** 第一百一十六轮：**放大模式恒显示名称 / 大小 / 日期三列**。
+   *  R110 那套「宽度不足就隐藏大小 / 日期」已按新的交互规则移除 ——
+   *  宽度不足时改为压缩这两列（下限见 acMetaFitOf）并让名称以省略号截断，
+   *  三项信息始终都在，不会因为拖窄而少两项。 */
   /** 第七十七轮：大小 / 内容数目列与日期列的 adaptive 动态宽（Index → SidebarView → 本行）。
    *  不再有 .width(66) / .width(88) 之类的预设固定宽度；0 表示首帧容器尺寸还没到手，
    *  由 ArkUI 按内容自适应，onAreaChange 后立刻换成动态计算值。 */
@@ -421,9 +421,9 @@ export struct ArchiveRow {
         .layoutWeight(1)
         .constraintSize({ minHeight: 26 })   // 行高锚点：单行恒 26vp，与换行路径删除前一致
 
-      // 三栏的另外两栏：字节 / 日期（Win64 30599ac）。收起时隐藏。
-      // 第一百一十轮：**宽度不够也隐藏** —— 名称放不下完整内容时（hideMeta），
-      // 把两列整块让给名称，避免「三列都被挤成省略号」；名称仍超宽则单行截断。
+      // 三栏的另外两栏：字节 / 日期（Win64 30599ac）。**缩小模式**（collapsed）整块不渲染。
+      // 第一百一十六轮：放大模式下这两列**恒显示** —— 宽度不够时由 acMetaFitOf 压缩列宽，
+      // 名称再用 layoutWeight(1) + Ellipsis 截断，三项信息不缺失、也绝不溢出。
       // 第六十四轮：目录行在既有「字节」列位改画内容量统计结果 —— 同字号 10 /
       // 同颜色 / 同为 adaptive 动态宽 / 同右对齐，不新增列、不改行高、不改三栏起始位置。
       // 非目录行（图片 / 文本 / 灰行 / 上层）的 fmtBytes 链路逐字保留，交互零回归。
@@ -431,7 +431,7 @@ export struct ArchiveRow {
       // 各加 5mm（= ROW_GAP_VP = 5vp）间距，两处共用同一常量保证严格一致（间距不是列宽，
       // 第七十七轮移除固定列宽时逐字保留）；
       // 日期列既有 .margin({ left: 6 })、字段、数据展示、点击 / 双击 / hover / 条纹全部不变。
-      if (!this.collapsed && !this.hideMeta) {
+      if (!this.collapsed) {
         if (this.kind === ROW_FOLDER) {
           Text(this.countText.length > 0 ? this.countText : DC_LABEL_PENDING)
             .fontSize(10)
