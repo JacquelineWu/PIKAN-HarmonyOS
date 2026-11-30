@@ -307,7 +307,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R140';
+const ESC_BUILD_TAG: string = 'R141';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1528,6 +1528,10 @@ struct Index {
   private faceCache: Map<string, FaceScan> = new Map<string, FaceScan>();
   /** 正在检测中的 key（避免同一张图在解码落地 + 上屏两条路上各跑一次）。 */
   private facePendingKey: string = '';
+  /** 并排右页的扫描结果与绑定（右页是另一张图，必须独立一套）。 */
+  private rightFaceScan: FaceScan | undefined = undefined;
+  private rightFaceUri: string = '';
+  private rightFacePending: string = '';
   /** 当前这张图最近一次的扫描结果（原始像素矩形）；绘制时按当前页框现算。
    *  没有它就无法在窗口尺寸变化后重新换算（而 vp 框一旦按旧页框算好就不对了）。 */
   private faceScan: FaceScan | undefined = undefined;
@@ -1936,7 +1940,11 @@ struct Index {
   // 原因：Image(uri) 换源时，解码完成前组件可能仍显示上一张（快速翻页时表现为「图片移位」）；
   // 而「上一张的 onComplete 迟到」又会把预览层的撤除标志置错，导致低清预览一直盖在上面（变模糊）。
   // 自己解码 + 代号校验后，显示哪一张、什么时候换，完全由我们原子控制，没有竞态。
-  @State viewPixelMap: image.PixelMap | undefined = undefined; // 当前实际显示的清晰图像素
+  /** 第一百四十轮：**唯一可靠的检测触发点** —— 监听「上屏图源」本身的变化。
+   *  旧实现只在 showDecoded / loadViewNow 两处手工调用，任何一条路径漏了（缓存命中、
+   *  系统解码兜底、并排右页、全屏重建…）就整张图没有检测结果。改成 @Watch 之后，
+   *  「图真的换了」这件事只在这一个状态上体现，触发必然覆盖全部路径。 */
+  @State @Watch('onViewPixelMapChanged') viewPixelMap: image.PixelMap | undefined = undefined; // 当前实际显示的清晰图像素
   private viewOwned: image.PixelMap | undefined = undefined;   // 自己解码的那张（需 release）
   /** 对开时的右页：命中预载缓存就直接引用缓存的 PixelMap（所有权仍归缓存），
    *  否则自己解一张并记在 rightOwned 里。切图 / 换源时按所有权分别释放。 */
@@ -4406,6 +4414,8 @@ struct Index {
         // 第八十六轮：右页原始宽高随解码结果更新，并排适配据此重算（派生值自动生效）。
         this.rightImgW = best.w;
         this.rightImgH = best.h;
+        // 第一百四十一轮：右页解码就绪 → 触发它自己的人脸检测。
+        this.scheduleRightFaceDetect();
         if (attempt > 0) {
           hilog.info(DOMAIN, TAG, 'loadRightPage: decoded ok on retry %{public}d uri=%{public}s', attempt, uri);
         }
@@ -4428,6 +4438,7 @@ struct Index {
     // 第八十六轮：右页尺寸一并收掉 —— 留着上一对的宽高会把并排布局算成上一对的形状。
     this.rightImgW = 0;
     this.rightImgH = 0;
+    this.clearRightFace();   // 第一百四十一轮：右页收掉时人脸结果一并清空
   }
 
   /** 丢弃尚未执行的合并跳转，并把滚轮状态复位 */
@@ -6761,6 +6772,7 @@ struct Index {
     this.rightToken++;        // 作废在途的右页解码回调，别让它把旧图盖回来
     this.rightPixelMap = undefined;
     this.releaseRightOwned(); // 自解码的右页不进缓存，单独释放
+    this.clearRightFace();    // 第一百四十一轮：换源时右页人脸结果一并作废
     // 全量预载链：换数据源必须作废旧批次（旧 uri 已失效），并允许新源重新铺满。
     // 第十二轮起统一走 resetAllPreloadChain()，与 applyItems 的换源收口同源。
     this.resetAllPreloadChain();
@@ -7179,6 +7191,107 @@ struct Index {
     this.facePendingKey = '';
     this.clearFaceBoxes();
     this.scheduleFaceDetect(this.items[this.cur].uri, px);
+  }
+
+  /** 上屏图源变化 → 触发检测（**所有预览路径都经过这里**）。
+   *  故意不在此处判断 textMode / playing：那些判据在 scheduleFaceDetect 内部统一收口，
+   *  这里只负责「图变了就通知一次」。 */
+  private onViewPixelMapChanged(): void {
+    const px: image.PixelMap | undefined = this.viewPixelMap;
+    if (px === undefined) {
+      return;                                  // 切图瞬间被清空：框已由 showPreviewOf 处理
+    }
+    if (this.cur < 0 || this.cur >= this.items.length) {
+      return;
+    }
+    this.scheduleFaceDetect(this.items[this.cur].uri, px);
+    // 并排时右页是另一张图、另一块画布上的框：单独检测一份，绘在自己的页框里。
+    this.scheduleRightFaceDetect();
+  }
+
+  /** 并排右页的人脸检测（独立扫描 + 独立框数组 + 独立页框换算）。
+   *  右页在 loadRightPage 里异步解码，就绪后调用一次；同图同尺寸命中缓存不重复推理。 */
+  private scheduleRightFaceDetect(): void {
+    if (this.spreadB < 0 || this.spreadB >= this.items.length) {
+      this.clearRightFace();
+      return;
+    }
+    const uri: string = this.items[this.spreadB].uri;
+    const px: image.PixelMap | undefined = this.rightPixelMap;
+    if (px === undefined) {
+      this.clearRightFace();                   // 右页还没解码好：先不画，等它就绪再来
+      return;
+    }
+    if (this.textMode || this.playing || this.slideBlending) {
+      return;
+    }
+    let info: image.ImageInfo | undefined = undefined;
+    try {
+      info = px.getImageInfoSync();
+    } catch (e) {
+      return;
+    }
+    if (info === undefined || info.size === undefined) {
+      return;
+    }
+    const srcW: number = Number(info.size.width) || 0;
+    const srcH: number = Number(info.size.height) || 0;
+    if (!(srcW > 0) || !(srcH > 0)) {
+      return;
+    }
+    const hit: FaceScan | undefined = this.faceCache.get(uri);
+    if (hit !== undefined) {
+      this.rightFaceScan = hit;
+      this.rightFaceUri = uri;
+      return;
+    }
+    if (this.rightFacePending === uri) {
+      return;
+    }
+    this.rightFacePending = uri;
+    const myToken: number = this.faceToken;
+    faceDetectService.detect(px).then((res: FaceDetectResult) => {
+      if (this.rightFacePending === uri) {
+        this.rightFacePending = '';
+      }
+      const scan: FaceScan | undefined = this.scanOfResult(res);
+      if (scan === undefined || myToken !== this.faceToken) {
+        return;
+      }
+      this.faceCache.set(uri, scan);
+      if (this.spreadB >= 0 && this.spreadB < this.items.length &&
+          this.items[this.spreadB].uri === uri) {
+        this.rightFaceScan = scan;
+        this.rightFaceUri = uri;
+      }
+    }).catch(() => {
+      if (this.rightFacePending === uri) {
+        this.rightFacePending = '';
+      }
+    });
+  }
+
+  /** 右页此刻该画的框：按**右页页框**现算（与左页同一套换算，只是框不同）。 */
+  private rightFaceBoxesFor(uri: string): Array<FaceBox> {
+    if (this.textMode) {
+      return [];
+    }
+    if (this.rightFaceUri !== uri || this.rightFaceScan === undefined) {
+      return [];
+    }
+    const scan: FaceScan = this.rightFaceScan;
+    if (scan.rects.length === 0) {
+      return [];
+    }
+    const w: number = this.fitBoxWOf(LOUPE_PANE_RIGHT, true);
+    const h: number = this.fitBoxHOf(true);
+    return faceBoxesOf(scan.rects, scan.probs, scan.width, scan.height, w, h);
+  }
+
+  private clearRightFace(): void {
+    this.rightFaceScan = undefined;
+    this.rightFaceUri = '';
+    this.rightFacePending = '';
   }
 
   // 第一百三十七轮：Core Vision Kit 人脸检测（正方形框标注）
@@ -10683,6 +10796,30 @@ struct Index {
     return (z > 0 && Number.isFinite(z)) ? z : 1;
   }
 
+  /** 第一百四十一轮：并排**右页**的人脸框层。
+   *  与左页同一套绘制口径（position + 单框自缩放 + Transparent），只是取
+   *  rightFaceBoxesFor(uri)（右页自己的扫描、右页自己的页框换算）。 */
+  @Builder
+  rightFaceBoxLayer(uri: string) {
+    if (this.rightFaceBoxesFor(uri).length > 0) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        ForEach(this.rightFaceBoxesFor(uri), (b: FaceBox) => {
+          Row()
+            .width(b.side)
+            .height(b.side)
+            .border({ width: FACE_BOX_BORDER_W, color: FACE_BOX_COLOR,
+              style: BorderStyle.Solid })
+            .borderRadius(FACE_BOX_RADIUS)
+            .position({ x: b.x, y: b.y })
+            .scale({ x: this.zoomFacing(), y: this.zoomFacing() })
+        }, (b: FaceBox) => b.key)
+      }
+      .width(this.pageWFitRight(true))
+      .height(this.pageH(true))
+      .hitTestBehavior(HitTestMode.Transparent)
+    }
+  }
+
   /** 主视图：优先画「我们自己解码的 PixelMap」（清晰，且一定是当前这张）；
    *  只有自解码失败（如某些 uri 打不开）时才回退到 Image(uri) 交给系统解码兜底。
    *
@@ -10975,6 +11112,9 @@ struct Index {
           .scale({ x: this.zoom * (this.flipH ? -1 : 1), y: this.zoom * (this.flipV ? -1 : 1) })
           .opacity(this.slideOutOpacity)
       }
+
+      // 第一百四十一轮：右页也要画人脸框（之前只画左页 ⇒ 并排时右边那张「没有识别结果」）。
+      this.rightFaceBoxLayer(uri);
 
       // 第十四轮：右页也挂自己的放大镜浮层（按 RIGHT pane 独立判定、取右页图源）。
       // 与左页各用各的局部坐标与图源，同一时刻只会命中被悬停的那一页。

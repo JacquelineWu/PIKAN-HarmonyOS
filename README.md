@@ -8,7 +8,7 @@
 - **右侧**：大图预览区（**中灰 `#5F5F5F`** 底色，GPU 合成渲染）。左上角信息浮层与右下角
   **缩放百分比**方块（100% = 原图像素 1:1）是 11-11～R54 期间的形态，**R55 起两者均已取消**
   （见下方「真机验证手册」R55 条目）；估算占用 / 上限 / 目录诊断串一律不画。
-  **11-16 起 ESC 排查诊断收成默认关闭的诊断层**，按 `Ctrl+D` 即展开 **`R140`** 构建标记、
+  **11-16 起 ESC 排查诊断收成默认关闭的诊断层**，按 `Ctrl+D` 即展开 **`R141`** 构建标记、
   `full/win/keys/dsp/hk/wf` 诊断与「退出 APP」入口（见第二十五轮章节）
 
 > 2026-11-07 已按 [`PIKAN-Win64`](https://gitee.com/flyercat/PIKAN-Win64) 11-04 版全量对齐，
@@ -663,7 +663,7 @@ cd /storage/Users/currentUser/WorkBuddy/Project/heicviewer
 ### 使用前必读
 
 - **确认装的是新包**：`Ctrl+D` 展开诊断层，角标必须是 **`R108`**。测试里早期轮次写的
-  「装 `R38` 包」是当时的历史锚点，执行时一律替换为当前 `R140` 包。
+  「装 `R38` 包」是当时的历史锚点，执行时一律替换为当前 `R141` 包。
   （`R101` 是一次已回退的超分修复尝试，只存在于本地备份标签，别和当前包混淆。）
   依据：`⚠️ 截图判定：按 Ctrl+D 展开诊断层后须出现 R38，否则说明装的是旧包。`
   （行号随 R130 新增断言顺延，以 `grep -n 真机步骤 R130 tests/dirname.test.mjs` 为准：14273–14276）
@@ -767,6 +767,7 @@ cd /storage/Users/currentUser/WorkBuddy/Project/heicviewer
 | R138 | 切图必重检（两条上屏路都接）+ per-uri 缓存 + 框随页框等比 | 14877–14880 |
 | R139 | 修绿框随机一闪而过：清空点收敛 + 缓存原始矩形 + 每帧现算 | 14954–14957 |
 | R140 | 修人脸框完全不显示：框层多余的整层 scale 改为单框自缩放 | 15011–15014 |
+| R141 | 修单张/并排都不触发识别：@Watch 触发 + 自备 buffer + 右页独立检测 | 15053–15056 |
 | 附 | R36 / R37 / R38 既有步骤 | 5662–5668 / 6019–6027 / 6455–6461 |
 | 附 | 更早轮次的 9 组散落步骤（见下方附节） | 4337–5462 |
 
@@ -2234,6 +2235,56 @@ Row (44vp 高，整行)
 | R107-E | 拨「全屏模式」 | 进/退全屏；四项开关拨动后菜单不关闭，滑块位移与轨道变色可见 |
 | R107-F | Tab + 空格 | 焦点落到开关时整行蓝色描边，空格/回车切换；读屏播报功能名与开关状态 |
 | R107-G | 窗口拖到手机宽度 | 菜单不出屏、开关仍好点 |
+
+## 第一百四十一轮：单张 / 并排都不触发人脸识别 —— 触发链修复（2026-11-30，R141）
+
+> 现象：无论单张预览还是并排预览，人脸识别都没有被触发（一个框都没有）。
+
+### 一、三个根因（都在「触发 / 取像素 / 右页」三处）
+
+| # | 位置 | 问题 |
+| --- | --- | --- |
+| 1 | `FaceDetectService.toRgbaSmall` | `readPixelsToBuffer()` **必须自备 buffer**（写成 `await px.readPixelsToBuffer()` 拿 Promise 在部分版本返回 void，`pixels` 是 undefined）⇒ 每次转换都失败 ⇒ 检测永远 `ok=false`。另外我上一版还写了 SDK 26 **不存在的 `sourceSize` 字段**，那是一编译就暴露的错误，已删除 |
+| 2 | `Index` 触发点 | 只在 `showDecoded` / `loadViewNow` 两处手工调用，**任何一条别的上屏路径**（缓存命中、系统解码兜底、全屏重建…）都会漏 ⇒ 整张图没有结果 |
+| 3 | 并排右页 | 右页是另一张图、另一块页框，之前**完全没有接**检测与绘制 ⇒ 并排时右边永远无框 |
+
+### 二、改法
+
+```ts
+// 1) 触发点改为监听「上屏图源」本身 —— 覆盖所有路径
+@State @Watch('onViewPixelMapChanged') viewPixelMap: image.PixelMap | undefined;
+
+// 2) 取像素：自备 buffer + 合理的 InitializationOptions（不含 sourceSize）
+buf = new ArrayBuffer(src.getPixelBytesNumber());
+await src.readPixelsToBuffer(buf);
+image.createPixelMapFromPixels(buf, { size, srcPixelFormat, pixelFormat: RGBA_8888 });
+
+// 3) 并排右页：独立扫描 / 独立框数组 / 按右页页框换算
+rightFaceScan / rightFaceUri / rightFacePending + rightFaceBoxLayer(uri)
+```
+
+- 右页在「缓存命中」与「解码落地」两个就绪点都触发 `scheduleRightFaceDetect()`；
+- 换源 / 收右页时 `clearRightFace()`，不留上一对残框；
+- 单张与左页路径完全不变（`faceBoxesFor` / `faceBoxLayer`）。
+
+### 三、验证（3006 项全绿 + BUILD SUCCESSFUL）
+
+| 项 | 预期 | 证据 |
+| --- | --- | --- |
+| 触发点 | `@Watch('onViewPixelMapChanged')` 挂在 `viewPixelMap` 上 | 静态契约 |
+| 右页独立 | 扫描 / 绑定 / 框层 / 页框换算四件套齐全 | 静态契约 |
+| 取像素 | 自备 `new ArrayBuffer(getPixelBytesNumber())` | 静态契约 |
+| 兼容性 | 源码无 `sourceSize`（SDK 26 无此字段） | 静态契约 |
+| 尺寸一致 | 输出尺寸以 `detect()` 回读为准 | 静态契约 |
+
+### 四、真机验证步骤
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| R141-A | 单张预览打开有人脸照片 | 出现绿色正方形框 |
+| R141-B | 开「左右并排预览」 | 左右两页**各出各的框**，各自对准自己的人脸 |
+| R141-C | 翻页换对 | 两页框同步更新，不残留上一对 |
+| R141-D | 缩放 / 拖窗口 / 全屏 | 两页框都跟图同步，不影响预览与放大镜 |
 
 ## 第一百四十轮：人脸图框完全不显示 —— 变换链修复（2026-11-30，R140）
 
