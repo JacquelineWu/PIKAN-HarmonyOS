@@ -212,15 +212,16 @@ export class FaceDetectService {
 
   /** 把任意 PixelMap 转成「RGBA_8888 + 长边 = targetEdge」的送检图。
    *
-   *  `detect()` 只接受 RGBA_8888，而预览用的 PixelMap 可能是 NV12 / BGRA 等（系统解码
-   *  常见）。这里两步完成「格式统一 + 降采样 + 尺寸精确控制」：
-   *   · `readPixelsToBuffer(buf)`：源像素（buf 大小 = `getPixelBytesNumber()`，
-   *     老接口写成返回 Promise<ArrayBuffer> 其实需要自备 buffer，早期版本在这里踩过）；
-   *   · `image.createPixelMapFromPixels(buf, { size, srcPixelFormat, sourceSize,
-   *     pixelFormat: RGBA_8888 })`：**两轴同时**给出目标尺寸与源尺寸，输出严格是 tw×th。
-   *     （只给 sourceSize 会让输出取源尺寸；只给 size 又会在部分版本上按源尺寸输出 ——
-   *     两者都给才稳。输出尺寸不准会直接导致 rect 换算比例算错、框画歪。）
-   *  失败返回 undefined（调用方跳过本次检测，画面不受影响）。 */
+   *  ⚠️ 第一百四十五轮：必须走 **ImagePacker / ImageSource** 重编码一次，
+   *  不能直接 `readPixelsToBuffer` + `createPixelMapFromPixels`。
+   *  后者在源图是 YUV / 带行跨度（stride）/ 带 HDR 增益图时，读出来的字节排列与
+   *  `srcPixelFormat` 声称的不一致 —— `createPixelMapFromPixels` **不报错**，
+   *  但得到一张颜色错乱（噪点色块）的图，模型自然检出 0 张脸。
+   *  重编码走系统编解码器：格式、stride、色彩一次性归一，最可靠。
+   *
+   *  链路：PixelMap → packToData(JPEG, 质量 95) → createImageSource → createPixelMap
+   *        （desiredSize 直接给出目标尺寸，RGBA_8888）→ 释放中间产物。
+   */
   private async toRgbaSmall(src: image.PixelMap, info: image.ImageInfo,
     targetEdge: number): Promise<image.PixelMap | undefined> {
     const w: number = info.size.width;
@@ -229,44 +230,44 @@ export class FaceDetectService {
       return undefined;
     }
     const long: number = w > h ? w : h;
-    // 目标长边：原图比目标小就**保持原尺寸**（不插值放大，插值只会让像素更糊）。
     const want: number = (targetEdge > 0 && Number.isFinite(targetEdge)) ? targetEdge : long;
     const k: number = long > want ? (want / long) : 1;
     const tw: number = Math.max(1, Math.round(w * k));
     const th: number = Math.max(1, Math.round(h * k));
-    let buf: ArrayBuffer | undefined = undefined;
+    let packer: image.ImagePacker | undefined = undefined;
+    let source: image.ImageSource | undefined = undefined;
     try {
-      const bytes: number = src.getPixelBytesNumber();
-      if (!(bytes > 0)) {
-        return undefined;
-      }
-      buf = new ArrayBuffer(bytes);
-      await src.readPixelsToBuffer(buf);
+      // ① 统一重编码成 JPEG（无损色彩归一，不引入 HDR / stride 问题）
+      packer = image.createImagePacker();
+      const jpeg: ArrayBuffer = await packer.packToData(src, { format: 'image/jpeg', quality: 95 });
+      // ② 再解成目标尺寸的 RGBA_8888
+      source = image.createImageSource(jpeg);
+      const opts: image.DecodingOptions = {
+        desiredSize: { width: tw, height: th },
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: false
+      };
+      const out: image.PixelMap | undefined = await source.createPixelMap(opts);
+      return out;
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'face read pixels failed: %{public}s',
+      hilog.warn(DOMAIN, TAG, 'face input re-encode failed: %{public}s',
         JSON.stringify(e as BusinessError));
       return undefined;
-    }
-    // ⚠️ 只给 size + srcPixelFormat：SDK 26 的 InitializationOptions 不含 sourceSize
-    //    （那是别的结构体字段），写了会直接编译失败。size 即输出尺寸，源尺寸由
-    //    srcPixelFormat 与 buffer 长度推导（buffer 正好是 w×h 的整帧）。
-    const opts: image.InitializationOptions = {
-      size: { width: tw, height: th },
-      srcPixelFormat: info.pixelFormat,
-      pixelFormat: image.PixelMapFormat.RGBA_8888,
-      editable: false
-    };
-    try {
-      // API 26 推荐 FromPixels（异常处理更好）；不可用时回退到 createPixelMap。
+    } finally {
       try {
-        return image.createPixelMapFromPixelsSync(buf, opts);
-      } catch (e1) {
-        return await image.createPixelMap(buf, opts);
+        if (source !== undefined) {
+          await source.release();
+        }
+      } catch (e) {
+        // 忽略
       }
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'face input convert failed: %{public}s',
-        JSON.stringify(e as BusinessError));
-      return undefined;
+      try {
+        if (packer !== undefined) {
+          await packer.release();
+        }
+      } catch (e) {
+        // 忽略
+      }
     }
   }
 
