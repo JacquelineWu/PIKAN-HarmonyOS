@@ -284,7 +284,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R116';
+const ESC_BUILD_TAG: string = 'R117';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -457,6 +457,10 @@ const SPLIT_W: number = SPLIT_DIVIDER_W;   // 分隔条宽度（不是档案列�
  *  · CLICK_TOL：拖动结束时的写盘闸门 —— 位移不超过它视为「点了一下」，不写盘。 */
 const SPLIT_DRAG_SLOP: number = 4;
 const SPLIT_CLICK_TOL_PX: number = 3;
+/** 第一百一十七轮：按钮里那枚三角形图标的尺寸。
+ *  宽度沿用原字形宽 10vp；高度 = 原字号的 **3 倍**（10 × 3 = 30vp），用户要求只加高不加宽。 */
+const SPLIT_ICON_W: number = 10;
+const SPLIT_ICON_H: number = 30;
 
 const MIN_SCALE: number = 0.05;
 const MAX_SCALE: number = 16.0;
@@ -3148,6 +3152,37 @@ struct Index {
     return this.listCollapsed
       ? '缩小模式：仅显示名称（▶ 或 Ctrl+B 切回放大）'
       : '放大模式：名称 · 大小 · 日期（◀ 或 Ctrl+B 切回缩小）';
+  }
+
+  /** 第一百一十七轮：切换模式后的文案 —— 在模式说明后补一句「宽度已重置」，
+   *  让用户知道刚才拖出来的宽度没有被带进新模式。 */
+  private splitModeStatusAfterSwitch(): string {
+    return this.splitModeStatus() + ' · 宽度已重置为默认';
+  }
+
+  /** 第一百一十七轮：切换模式时把**刚进入的那一态**宽度重置为默认值（自适应宽）。
+   *
+   *  · **状态隔离**：只清目标态 —— 进入放大模式清 `sidebarUserW`，进入缩小模式清
+   *    `sidebarCollapsedUserW`；另一态的用户宽度原样保留，绝不被这次切换改写。
+   *  · **同步生效**：清值 → 重算布局（refreshAdaptiveLayout 会同时算出 listW / collapsedW /
+   *    三列宽）→ 立刻落盘 → 重置 chrome 基准，全部在本次点击 / 按键里完成，
+   *    不排队、不等 onAreaChange、不等下一次布局，所以界面当帧就是默认宽度。
+   *  · 与拖拽共用同一套钳制（splitSidebarWOf）：清成 0 后回到 acLayoutOf 的自适应值。 */
+  private resetEnteredModeWidth(): void {
+    if (this.listCollapsed) {
+      this.sidebarCollapsedUserW = splitResetOf();
+    } else {
+      this.sidebarUserW = splitResetOf();
+    }
+    // 固定栏偏移（根宽 − 预览画布）随宽度变化，必须重采 —— 与拖动松手同一套处理。
+    this.chromeW = -1;
+    this.chromeH = -1;
+    const rowNames: Array<string> = [];
+    for (let i = 0; i < this.rows.length; i++) {
+      rowNames.push(this.rows[i].name);
+    }
+    this.refreshAdaptiveLayout(rowNames);
+    this.persistSidebarWNow();
   }
 
   /** 光标：悬停在分隔条上 / 正在拖动 → 左右双箭头；离开且没在拖 → 还原系统默认。
@@ -9456,11 +9491,10 @@ struct Index {
     // Ctrl+B：收起 / 展开左栏（Win64 c38318f）。必须放在通用分支之前，避免 B 被吞掉。
     if (this.ctrlDown && code === KeyCode.KEYCODE_B) {
       this.listCollapsed = !this.listCollapsed;
-      // 第五十八轮：同上，左栏结构变化后固定栏偏移必须重新采样。
-      this.chromeW = -1;
-      this.chromeH = -1;
+      // 第一百一十七轮：键盘切换与点按钮走**完全同一条**路径（重置进入态宽度 + 重算 + 落盘）。
+      this.resetEnteredModeWidth();
       this.markWindowRect();
-      this.status = this.splitModeStatus();
+      this.status = this.splitModeStatusAfterSwitch();
       return;
     }
     // Ctrl+0：左栏宽度恢复自适应（第一百一十五轮）。
@@ -10331,17 +10365,22 @@ struct Index {
             // 切换时整条栏不会因为按钮变化而跳动）。
             //   放大模式 → ◀（指向左侧，点它缩小）
             //   缩小模式 → ▶（指向右侧，点它放大）
-            // 三角形用字号 10 绘制：比原来的 « / » 更小、更居中；Button 默认把标签居中，
-            // 所以图标在 12×40 的框里上下左右都居中对齐。
-            Button(this.listCollapsed ? '▶' : '◀')
-              .type(ButtonType.Normal)
-              .fontSize(10)
-              .fontColor('#9aa4b8')
-              .backgroundColor('#2a2f3a')
-              .borderRadius(4)
-              .width(SPLIT_W - 2)
-              .height(40)
-              .padding(0)
+            // 第一百一十七轮：三角形改由 **Polygon** 绘制 —— 高度是原来（字形 10vp）的 **3 倍 = 30vp**，
+            // 宽度保持 10vp 不变；纯几何图形，拉伸后边缘依旧锐利（文字缩放会糊）。
+            // 按钮仍 12×40，多边形在其中居中 ⇒ 图标随模式切换且垂直居中。
+            Button() {
+              Polygon({ width: SPLIT_ICON_W, height: SPLIT_ICON_H })
+                .points(this.listCollapsed
+                  ? [[4, 0], [10, 15], [4, 30]]     // ▶ 指向右（从顶部中点收到右侧尖角）
+                  : [[6, 0], [0, 15], [6, 30]])     // ◀ 指向左
+                .fill('#9aa4b8')
+            }
+            .type(ButtonType.Normal)
+            .backgroundColor('#2a2f3a')
+            .borderRadius(4)
+            .width(SPLIT_W - 2)
+            .height(40)
+            .padding(0)
               // 触摸按下时清零「本次位移」：触摸事件不保证向父级冒泡，
               // 所以这一步必须挂在按钮自己身上 —— 否则上一次拖动的残值会一直挡着 click。
               .onTouch((event: TouchEvent) => {
@@ -10356,11 +10395,12 @@ struct Index {
                   return;
                 }
                 this.listCollapsed = !this.listCollapsed;
-                // 第五十八轮：同上，左栏结构变化后固定栏偏移必须重新采样。
-                this.chromeW = -1;
-                this.chromeH = -1;
+                // 第一百一十七轮：切换模式 → 把**刚进入的那一态**宽度重置为默认（自适应），
+                // 只清目标态，另一态记忆原样保留（两态状态独立、互不影响）。
+                // 同步完成「清值 → 重算布局 → 落盘」，本次点击当帧就按默认宽排好。
+                this.resetEnteredModeWidth();
                 this.markWindowRect();
-                this.status = this.splitModeStatus();
+                this.status = this.splitModeStatusAfterSwitch();
               })
               .accessibilityText(this.listCollapsed
                 ? '当前为缩小模式，只显示名称；点按切换为放大模式（显示名称、大小、日期）'
