@@ -289,6 +289,7 @@ import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
 import {
   PaneBox, SpreadBox, paneBoxOf, spreadBoxOf,
   FitDdOption, FitDdPos, fitDdOptionsOf, fitDdLabelOf, fitStatusOf, fitContainerHintOf, fitDdPosOf,
+  fitPaintWOf, fitPaintHOf,
   FIT_DD_ROW_H, FIT_DD_W, FIT_DD_CHEVRON_GAP, FIT_DD_PAD_H, FIT_DD_COUNT
 } from '../common/PreviewFit';
 // 第一百零六轮：底部状态栏「快捷键总表」唯一真值源（纯常量 + 拼串）。
@@ -302,7 +303,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R130';
+const ESC_BUILD_TAG: string = 'R131';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -4536,6 +4537,14 @@ struct Index {
     return this.fitSpreadBox().h;
   }
 
+  /** 第一百三十一轮：左页**实际可见的绘制框**（框 ∩ 容器）—— 解码档位 / 放大镜共用。
+   *  框本身可能远大于容器（适配宽度 / 适配高度时），但屏幕上看得见的只有交集那一块，
+   *  按它算档位既能保证清晰度，又不会白白解出上万像素。 */
+  private paintBoxOf(): Size2 {
+    const box: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
+    return { w: fitPaintWOf(box.w, this.frameW()), h: fitPaintHOf(box.h, this.frameH()) };
+  }
+
   /** 第一百二十九轮留下的名字，**改指向统一口径**（R130）：适配高度时这一页的宽度。 */
   private pageWFitLeft(half: boolean): number {
     return this.fitBoxWOf(LOUPE_PANE_LEFT, half);
@@ -5336,9 +5345,11 @@ struct Index {
    *  产生边缘粗糙 / 错位；取整后每个显示像素与源像素严格对齐。
    *  第八十六轮：改成按 **该页的真实渲染框**（pageWLeft / pageWRight / pageH）取基准。
    *  并排两页宽度可能不同（各自原始比例），所以必须区分 pane —— 只用 half 会把
-   *  右页按左页宽度放大，圆内取景与光标处不对应。 */
+   *  右页按左页宽度放大，圆内取景与光标处不对应。
+   *  第一百三十一轮：改用 fitBoxWOf（= 适配方式算出的**真实框宽**）。R130 用 pageBoxW，
+   *  在适配宽度 / 适配高度下框已被放大，放大镜却仍按旧的 spreadFit 宽取景 ⇒ 圆内错位。 */
   private loupeContentW(pane: number, half: boolean): number {
-    return loupePixelAlignOf(this.pageBoxW(pane, half) * LOUPE_ZOOM);
+    return loupePixelAlignOf(this.fitBoxWOf(pane, half) * LOUPE_ZOOM);
   }
 
   private loupeContentH(half: boolean): number {
@@ -5348,7 +5359,7 @@ struct Index {
   /** 圆内放大图偏移（夹界版）：把光标处的图像点对齐圆心，边缘不空白。
    *  取整至多带来 1px 误差，圆本身有 2vp 边框覆盖，圆内始终被放大图铺满。 */
   private loupeOffX(pane: number, half: boolean): number {
-    return loupePixelAlignOf(loupeClampedOffset(this.loupeX, this.pageBoxW(pane, half), LOUPE_D_VP, LOUPE_ZOOM));
+    return loupePixelAlignOf(loupeClampedOffset(this.loupeX, this.fitBoxWOf(pane, half), LOUPE_D_VP, LOUPE_ZOOM));
   }
 
   private loupeOffY(half: boolean): number {
@@ -7269,7 +7280,11 @@ struct Index {
    *  srcLong = 原图长边；<= 0 表示未知。左右页、全清升级、尺寸变化重解全部走这里，
    *  从根上杜绝「一边 1536、一边 1800」的档位差。 */
   private displayEdge(srcLong: number): number {
-    return displayEdgeOf(this.viewEdge(), this.canvasW, this.canvasH,
+    // 第一百三十一轮：按**实际可见的绘制框**算，而不是按画布。
+    // 适配宽度时框高可远超画布（例如 3000vp），若按画布算会把图解得过于粗糙；
+    // 反过来适配高度时框宽可能超出画布，按框算又会解出上万像素。取交集两头都对。
+    const paint: Size2 = this.paintBoxOf();
+    return displayEdgeOf(this.viewEdge(), paint.w, paint.h,
       this.zoom, DISPLAY_HEADROOM, srcLong);
   }
 
@@ -7278,7 +7293,8 @@ struct Index {
    *  前者只按当前画布 × zoom 实际要显示的像素算。命中缓存时用前者判断，
    *  已解码数据够清晰就直接上屏，不必为了 oversampling 再把同一张图重解一遍。 */
   private reuseEdge(srcLong: number): number {
-    return reuseEdgeOf(this.canvasW, this.canvasH, this.zoom, DISPLAY_HEADROOM, srcLong);
+    const paint: Size2 = this.paintBoxOf();
+    return reuseEdgeOf(paint.w, paint.h, this.zoom, DISPLAY_HEADROOM, srcLong);
   }
 
   /** 画布尺寸变了（多半是进出全屏）：按新尺寸「立刻」重解当前这张，不走 UPGRADE_DELAY_MS。

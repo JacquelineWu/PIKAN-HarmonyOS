@@ -36,6 +36,8 @@ export interface PaneBox {
   align: number;
   /** 是否需要容器裁切 */
   clip: number;
+  /** 等比缩放因子（框尺寸 = 原图显示尺寸 × s）；0 = 尺寸未知。 */
+  s: number;
 }
 
 /** 并排两页的渲染框。 */
@@ -47,6 +49,8 @@ export interface SpreadBox {
   totalW: number;
   align: number;
   clip: number;
+  /** 两页共用的等比缩放因子；0 = 尺寸未知。 */
+  s: number;
 }
 
 /** 脏值归一：非法尺寸一律当 0，绝不把 NaN / 负数交给布局。 */
@@ -54,13 +58,42 @@ function safeLen(v: number): number {
   return (v > 0) ? v : 0;
 }
 
-/** 比例缺失（解码未回 / 未知尺寸）时的退路：返回「无溢出」的正常框。 */
-function fallbackPane(tw: number, th: number): PaneBox {
-  return { w: Math.max(1, safeLen(tw)), h: Math.max(1, safeLen(th)),
-    align: PF_ALIGN_CENTER, clip: PF_CLIP_ON };
+/** 比例归一：非法 / 非正一律 0（= 未知），交给下面的估算分支。 */
+function safeAr(v: number): number {
+  return (v > 0) ? v : 0;
 }
 
-/** 单页渲染框。
+/** 一页的比例估算（与 SpreadFit 同口径）：一缺补另一页，两缺按 1:1。
+ *  绝不返回 0 —— 否则页面会被压成一条线。 */
+function pairArOf(arL: number, arR: number): Array<number> {
+  let aL: number = safeAr(arL);
+  let aR: number = safeAr(arR);
+  if (!(aL > 0) && !(aR > 0)) {
+    aL = 1;
+    aR = 1;
+  } else if (!(aL > 0)) {
+    aL = aR;
+  } else if (!(aR > 0)) {
+    aR = aL;
+  }
+  return [aL, aR];
+}
+
+/** 未知尺寸 / 脏输入时的退路：框就是容器、居中、不放大（s = 0 表示「按容器算」）。 */
+function fallbackPane(tw: number, th: number): PaneBox {
+  return { w: Math.max(1, safeLen(tw)), h: Math.max(1, safeLen(th)),
+    align: PF_ALIGN_CENTER, clip: PF_CLIP_ON, s: 0 };
+}
+
+/** 单页渲染框 —— **唯一的一条等比缩放公式**。
+ *
+ *  三种适配方式的差别只有「目标边是哪一条」，缩放因子永远是同一个式子：
+ *    · 按比例   ：s = min(容器宽 / 原图宽,  容器高 / 原图高)   → 整图装进容器
+ *    · 适配宽度 ：s =       容器宽 / 原图宽                    → 宽正好 = 容器宽
+ *    · 适配高度 ：s =       容器高 / 原图高                    → 高正好 = 容器高
+ *  框尺寸一律 `w = 原图宽 × s`、`h = 原图高 × s` ⇒ **宽高永远同源、严格等比**，
+ *  绝不会出现「高度按目标算了、宽度却用了父级建议值」这种非等比拉伸。
+ *  宽高比 ar 与 width/height 同源（调用方传 `宽 / 高`），因此两条式子等价。
  *
  *  @param fit  PM_FIT_CONTAIN / PM_FIT_WIDTH / PM_FIT_HEIGHT（脏值回落 CONTAIN）
  *  @param tw   容器宽（= 画布宽）
@@ -71,64 +104,86 @@ export function paneBoxOf(fit: number, tw: number, th: number, ar: number): Pane
   const boxW: number = safeLen(tw);
   const boxH: number = safeLen(th);
   const f: number = pmFitOf(fit);
-  // 按比例：框就是容器，由 ImageFit.Contain 负责等比不拉伸（既有行为零改动）。
-  if (f === PM_FIT_CONTAIN || !(ar > 0) || !(boxW > 0) || !(boxH > 0)) {
+  const a: number = safeAr(ar);
+  if (!(boxW > 0) || !(boxH > 0) || !(a > 0)) {
     return fallbackPane(boxW, boxH);
   }
+  let s: number = 0;
   if (f === PM_FIT_WIDTH) {
-    // 宽 = 容器宽；高 = 宽 / 比例（可能 > 容器高 → 上下等量裁切）。
-    return { w: boxW, h: Math.max(1, boxW / ar), align: PF_ALIGN_CENTER, clip: PF_CLIP_ON };
+    s = boxW / a;                 // 目标边 = 容器宽
+  } else if (f === PM_FIT_HEIGHT) {
+    s = boxH;                     // 目标边 = 容器高（ar = w/h ⇒ 宽度 = 高 × ar）
+  } else {
+    s = Math.min(boxW / a, boxH);
   }
-  // 适配高度：高 = 容器高；宽 = 高 × 比例（可能 > 容器宽 → 左右等量裁切）。
-  return { w: Math.max(1, boxH * ar), h: boxH, align: PF_ALIGN_CENTER, clip: PF_CLIP_ON };
+  if (!(s > 0) || !Number.isFinite(s)) {
+    return fallbackPane(boxW, boxH);
+  }
+  return { w: Math.max(1, s * a), h: Math.max(1, s), align: PF_ALIGN_CENTER,
+    clip: PF_CLIP_ON, s: s };
 }
 
-/** 并排两页渲染框。
+/** 并排两页渲染框 —— 与单页同一套公式，只是「容器」由两页共同瓜分：
  *
- *  @param arL 左页显示宽高比；@param arR 右页显示宽高比（≤0 = 未知，按另一页估，两页都未知按 1）
+ *    · 按比例   ：h = min(容器高, 容器宽 / (arL + arR))，两页各自 w = h × ar（整组完整）
+ *    · 适配宽度 ：h = 容器宽 / (arL + arR) ⇒ wL + wR **正好** = 容器宽（按容器宽缩放）
+ *    · 适配高度 ：h = 容器高              ⇒ 两页各按自身比例放大，合计宽可溢出
+ *
+ *  两页共用同一个 h（同一个 s）⇒ 永远等高、各自等比，不会一高一矮、不会被拉伸。
+ *  @param arL 左页显示宽高比；@param arR 右页显示宽高比（≤0 = 未知，按另一页估）
  */
 export function spreadBoxOf(fit: number, tw: number, th: number,
   arL: number, arR: number): SpreadBox {
   const boxW: number = safeLen(tw);
   const boxH: number = safeLen(th);
   const f: number = pmFitOf(fit);
+  const pair: Array<number> = pairArOf(arL, arR);
+  const aL: number = pair[0];
+  const aR: number = pair[1];
   if (!(boxW > 0) || !(boxH > 0)) {
-    return { wL: 1, wR: 1, h: 1, totalW: 2, align: PF_ALIGN_CENTER, clip: PF_CLIP_ON };
+    return { wL: 1, wR: 1, h: 1, totalW: 2, align: PF_ALIGN_CENTER, clip: PF_CLIP_ON, s: 0 };
   }
-  // 比例估算口径与 SpreadFit 一致：一缺补另一页，两缺按 1:1（绝不压成一条线）。
-  let aL: number = arL;
-  let aR: number = arR;
-  if (!(aL > 0) && !(aR > 0)) {
-    aL = 1;
-    aR = 1;
-  } else if (!(aL > 0)) {
-    aL = aR;
-  } else if (!(aR > 0)) {
-    aR = aL;
-  }
-  if (f === PM_FIT_CONTAIN) {
-    // 按比例：整组盖满容器且两页都完整 —— 统一高度，按宽度或高度取较小值（仅一个轴留白）。
-    const hByWidth: number = boxW / (aL + aR);
-    const h: number = hByWidth < boxH ? hByWidth : boxH;
-    const wL: number = Math.max(1, h * aL);
-    const wR: number = Math.max(1, h * aR);
-    return { wL: wL, wR: wR, h: Math.max(1, h), totalW: wL + wR,
-      align: PF_ALIGN_CENTER, clip: PF_CLIP_ON };
-  }
+  let s: number = 0;
   if (f === PM_FIT_WIDTH) {
-    // 适配宽度：两页**合计宽 = 容器宽**（按容器宽缩放），统一高度 = 容器宽 / 比例之和，
-    // 再按各自比例取宽 ⇒ wL + wR 恰好 = 容器宽。高度必然 ≥ 容器高 → 上下**等量**裁切。
-    const h: number = boxW / (aL + aR);
-    const wL: number = Math.max(1, h * aL);
-    const wR: number = Math.max(1, h * aR);
-    return { wL: wL, wR: wR, h: Math.max(1, h), totalW: wL + wR,
-      align: PF_ALIGN_CENTER, clip: PF_CLIP_ON };
+    s = boxW / (aL + aR);          // 合计宽 = 容器宽
+  } else if (f === PM_FIT_HEIGHT) {
+    s = boxH;                      // 高 = 容器高
+  } else {
+    s = Math.min(boxH, boxW / (aL + aR));
   }
-  // 适配高度：高 = 容器高，宽度按各自比例 → 合计宽可能 > 容器宽，左右等量裁切。
-  const h: number = boxH;
-  const wL: number = Math.max(1, h * aL);
-  const wR: number = Math.max(1, h * aR);
-  return { wL: wL, wR: wR, h: h, totalW: wL + wR, align: PF_ALIGN_CENTER, clip: PF_CLIP_ON };
+  if (!(s > 0) || !Number.isFinite(s)) {
+    return { wL: 1, wR: 1, h: 1, totalW: 2, align: PF_ALIGN_CENTER, clip: PF_CLIP_ON, s: 0 };
+  }
+  const wL: number = Math.max(1, s * aL);
+  const wR: number = Math.max(1, s * aR);
+  return { wL: wL, wR: wR, h: Math.max(1, s), totalW: wL + wR,
+    align: PF_ALIGN_CENTER, clip: PF_CLIP_ON, s: s };
+}
+
+/** 图片的**可见绘制框**（= 框与容器的交集），供解码档位 / 放大镜使用。
+ *
+ *  为什么需要它：适配宽度时框高可远超画布（例如 3000vp），若按框算解码档位会把
+ *  一张 4000px 宽的图解成上万像素 —— 内存与耗时都白白浪费，而屏幕上看得见的
+ *  只有容器那一块。取交集后按「看得见的最大像素」算档位，与渲染结果一致。
+ *  @param frame 该页框（paneBoxOf 结果）
+ *  @param tw/th 容器尺寸
+ */
+export function fitPaintWOf(frameW: number, tw: number): number {
+  const w: number = safeLen(frameW);
+  const c: number = safeLen(tw);
+  if (!(w > 0) || !(c > 0)) {
+    return w;
+  }
+  return w < c ? w : c;
+}
+
+export function fitPaintHOf(frameH: number, th: number): number {
+  const h: number = safeLen(frameH);
+  const c: number = safeLen(th);
+  if (!(h > 0) || !(c > 0)) {
+    return h;
+  }
+  return h < c ? h : c;
 }
 
 /** 适配方式的**容器语义**（状态栏 / 无障碍文案用，避免 UI 里写死字符串）。 */
