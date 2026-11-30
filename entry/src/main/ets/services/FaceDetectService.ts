@@ -212,48 +212,89 @@ export class FaceDetectService {
 
   /** 把任意 PixelMap 转成「RGBA_8888 + 长边 = targetEdge」的送检图。
    *
-   *  ⚠️ 第一百四十五轮：必须走 **ImagePacker / ImageSource** 重编码一次，
-   *  不能直接 `readPixelsToBuffer` + `createPixelMapFromPixels`。
-   *  后者在源图是 YUV / 带行跨度（stride）/ 带 HDR 增益图时，读出来的字节排列与
-   *  `srcPixelFormat` 声称的不一致 —— `createPixelMapFromPixels` **不报错**，
-   *  但得到一张颜色错乱（噪点色块）的图，模型自然检出 0 张脸。
-   *  重编码走系统编解码器：格式、stride、色彩一次性归一，最可靠。
+   *  ⚠️ 第一百四十六轮：**必须两步走，不能把 desiredSize 一步交给 createPixelMap**。
    *
-   *  链路：PixelMap → packToData(JPEG, 质量 95) → createImageSource → createPixelMap
-   *        （desiredSize 直接给出目标尺寸，RGBA_8888）→ 释放中间产物。
+   *  实机诊断行给过铁证：`in=1419x1419`（一张 3:4 竖图被转成了**正方形**）。
+   *  原因是 `createImageSource(jpeg).createPixelMap({ desiredSize })` 在部分来源
+   *  （带 EXIF 旋转 / 带 HDR 增益图 / 某些 HEIC 转码路径）上会把「显示朝向」与
+   *  「存储朝向」混在一起取缩放，结果两轴各按各的算 —— 竖图被拉成正方形，
+   *  人脸被横向拉宽，模型必然检出 0 张。
+   *
+   *  现在分两步，几何完全由我们自己算：
+   *    ① 解码到 **原生尺寸**（只要求 RGBA_8888，不给 desiredSize）→ 拿到真实 w×h；
+   *    ② 按 `k = min(1, targetEdge / max(w,h))` 自己算 tw×th（**等比例**），
+   *       用 `PixelMap.scale(k, k)` 缩放 —— 这一个 API 只做等比缩放，不解释 EXIF，
+   *       不会再出现「两轴算法不一致」。
+   *  另外新增 `toSquare-ish` 防护：只要宽高比与源图偏差超过 2%，就整档判失败
+   *  （宁可换下一档 / 报错，也绝不把变形图交给模型）。
    */
   private async toRgbaSmall(src: image.PixelMap, info: image.ImageInfo,
     targetEdge: number): Promise<image.PixelMap | undefined> {
-    const w: number = info.size.width;
-    const h: number = info.size.height;
-    if (!(w > 0) || !(h > 0)) {
+    const w0: number = info.size.width;
+    const h0: number = info.size.height;
+    if (!(w0 > 0) || !(h0 > 0)) {
       return undefined;
     }
-    const long: number = w > h ? w : h;
-    const want: number = (targetEdge > 0 && Number.isFinite(targetEdge)) ? targetEdge : long;
-    const k: number = long > want ? (want / long) : 1;
-    const tw: number = Math.max(1, Math.round(w * k));
-    const th: number = Math.max(1, Math.round(h * k));
     let packer: image.ImagePacker | undefined = undefined;
     let source: image.ImageSource | undefined = undefined;
+    let full: image.PixelMap | undefined = undefined;
     try {
-      // ① 统一重编码成 JPEG（无损色彩归一，不引入 HDR / stride 问题）
+      // ① 重编码成 JPEG：格式 / stride / 色彩一次归一（避开 YUV / HDR 增益图）
       packer = image.createImagePacker();
       const jpeg: ArrayBuffer = await packer.packToData(src, { format: 'image/jpeg', quality: 95 });
-      // ② 再解成目标尺寸的 RGBA_8888
       source = image.createImageSource(jpeg);
-      const opts: image.DecodingOptions = {
-        desiredSize: { width: tw, height: th },
+      // ② 解到**原生尺寸**，只统一像素格式，不给 desiredSize
+      full = await source.createPixelMap({
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
         editable: false
-      };
-      const out: image.PixelMap | undefined = await source.createPixelMap(opts);
+      });
+      const fi: image.ImageInfo | undefined = await this.infoOf(full);
+      if (fi === undefined) {
+        return undefined;
+      }
+      const w: number = fi.size.width;
+      const h: number = fi.size.height;
+      if (!(w > 0) || !(h > 0)) {
+        return undefined;
+      }
+      const long: number = w > h ? w : h;
+      const want: number = (targetEdge > 0 && Number.isFinite(targetEdge)) ? targetEdge : long;
+      const k: number = long > want ? (want / long) : 1;
+      let out: image.PixelMap = full;
+      if (k < 0.999) {
+        // ③ 等比缩放（我们自己算 k，两轴同一个系数 ⇒ 不可能被拉成正方形）
+        await full.scale(k, k);
+        out = full;
+      }
+      // ④ 变形防护：宽高比与源图偏差 > 2% ⇒ 这档作废（宁可无框，也不给模型一张变形的图）
+      const srcAr: number = w0 / h0;
+      const outAr: number = out.getImageInfoSync().size.width /
+        out.getImageInfoSync().size.height;
+      const dev: number = Math.abs(outAr - srcAr) / srcAr;
+      if (dev > 0.02) {
+        hilog.warn(DOMAIN, TAG, 'face input aspect distorted: %{public}f vs %{public}f',
+          outAr, srcAr);
+        try {
+          await out.release();
+        } catch (e) {
+          // 忽略
+        }
+        return undefined;
+      }
+      full = undefined;          // 所有权交给调用方（detectAtEdge 会 release）
       return out;
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'face input re-encode failed: %{public}s',
         JSON.stringify(e as BusinessError));
       return undefined;
     } finally {
+      try {
+        if (full !== undefined) {
+          await full.release();
+        }
+      } catch (e) {
+        // 忽略
+      }
       try {
         if (source !== undefined) {
           await source.release();
