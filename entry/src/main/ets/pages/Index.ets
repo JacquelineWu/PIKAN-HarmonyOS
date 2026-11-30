@@ -121,7 +121,9 @@ import { ArchiveMeta, WindowRect, encodeMeta, decodeMeta, metaForUri,
 // 第七十七轮：adaptive column width 的唯一真值源（内容长度 + 容器尺寸，零固定宽度）。
 import { AcLayout, acLayoutOf, acWidthSafeOf, acNeedWOf } from '../common/AdaptiveColumn';
 // 第一百零八轮：左栏拖拽调宽的唯一真值源（夹取 / 拖动 / 恢复 / 写盘，全纯函数）。
-import { SPLIT_DIVIDER_W, SPLIT_HIT_EXTRA_VP,
+// 第一百一十三轮：不再引用 SPLIT_HIT_EXTRA_VP —— 超界命中区在设备上会让容器自身失效，
+// 命中改由「铺满整条栏的命中层」提供。
+import { SPLIT_DIVIDER_W,
   splitDragWOf, splitSidebarWOf, splitRestoreWOf, splitPersistOf,
   splitStatusOf, splitResetOf, splitActiveOf, splitHideMetaOf } from '../common/SidebarSplit';
 import { decodeEdgeOf, reuseEdgeOf, shouldReuseDecoded,
@@ -281,7 +283,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R110';
+const ESC_BUILD_TAG: string = 'R113';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -10320,9 +10322,64 @@ struct Index {
 
           // 分隔条正中的 « / »（Win64 45~49 行）：与 Ctrl+B 同效。
           // 收起后按钮仍在原地，再点一下展回来；全屏时随左栏一起整条隐藏。
-          // 第一百零八轮：整条分隔条 = 拖拽调宽手柄（见下方 gesture），按钮只占中间一段，
-          // 因此「拖」与「点收起」互不影响。
-          Column() {
+          //
+          // 第一百一十三轮：**拖动只属于「栏」，不属于按钮**。
+          //   结构 = Stack（整条栏）＋ 铺满整条栏的命中层 ＋ 叠在上面的 « 按钮：
+          //     · 命中层是真实绘制（不透明同色底）的子节点，覆盖整条栏 —— 上 / 下 / 两侧
+          //       任何一个像素按下都能起拖；
+          //     · 按钮是它的**兄弟节点**（在 Stack 里叠在上层），按下命中的是按钮自己，
+          //       事件只会往祖先冒泡、不会落到兄弟命中层 ⇒ 按钮永远不触发拖动，只保留 click；
+          //     · 同时删掉了 R108 的 `responseRegion({ x: -6, width: 26 })`：
+          //       它是「替换」而不是「外扩」响应区域，负偏移的超界矩形会让**容器自身**的
+          //       命中区失效（只有子节点按钮还能命中）—— 这正是「只有中间按钮能拖」的根因。
+          Stack({ alignContent: Alignment.Center }) {
+            // 命中层：铺满整条栏；拖动 / 悬停 / 双击复位全部挂在它身上（唯一入口）。
+            Column()
+              .width('100%')
+              .height('100%')
+              .backgroundColor(splitActiveOf(this.sidebarDragging, this.sidebarHover)
+                ? '#2f4159' : '#1a1d23')
+              // 悬停：换左右双箭头光标 + 栏体浅高亮。挂在命中层（指针真正落到的节点）上，
+              // 不依赖 onHover 沿祖先链上抛。
+              .onHover((on: boolean) => {
+                this.sidebarHover = on;
+                this.applySplitCursor();
+              })
+              // 鼠标：左键 Press 起拖，Move 实时改宽，Release 收尾。
+              // Press 处 stopPropagation —— 否则这次按下还会被预览 / 根容器当成「点画布」。
+              .onMouse((event: MouseEvent) => {
+                if (event.action === MouseAction.Press && event.button === MouseButton.Left) {
+                  this.onSplitPointerDown(this.splitMouseAbsX(event));
+                  event.stopPropagation();
+                  return;
+                }
+                if (event.action === MouseAction.Move) {
+                  this.onSplitPointerMove(this.splitMouseAbsX(event));
+                  return;
+                }
+                if (event.action === MouseAction.Release) {
+                  this.onSplitDragEnd();
+                }
+              })
+              // 触摸 / 手写笔：Down 起拖，Move 实时改宽，Up / Cancel 收尾。
+              .onTouch((event: TouchEvent) => {
+                if (event.type === TouchType.Down) {
+                  this.onSplitPointerDown(this.splitTouchAbsX(event));
+                  return;
+                }
+                if (event.type === TouchType.Move) {
+                  this.onSplitPointerMove(this.splitTouchAbsX(event));
+                  return;
+                }
+                if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.onSplitDragEnd();
+                }
+              })
+              .accessibilityText('左栏与预览区之间的分隔条，左右拖动可调整左栏宽度，双击恢复自适应')
+              .accessibilityLevel('yes')
+
+            // 中间按钮：叠在命中层之上，只负责收起 / 展开。
+            // 它**不挂任何拖动处理**，所以按在按钮上既不会起拖、也不会改宽度。
             Button(this.listCollapsed ? '»' : '«')
               .type(ButtonType.Normal)
               .fontSize(13)
@@ -10340,66 +10397,14 @@ struct Index {
                 this.markWindowRect();
                 this.status = this.listCollapsed ? '已收起左栏（Ctrl+B / » 展开）' : '已展开左栏';
               })
-              // 第一百零九轮：按钮上的按下 / 抬起不冒泡给分隔条 ——
-              // 否则点一下 « 会先被当成「拖拽起点」，状态栏还会被「拖动中…」覆盖掉。
-              // 只拦 onMouse 冒泡，按钮自己的 click 语义不受影响。
-              .onMouse((event: MouseEvent) => {
-                if (event.action === MouseAction.Press || event.action === MouseAction.Release) {
-                  event.stopPropagation();
-                }
-              })
+              .accessibilityText(this.listCollapsed ? '展开左栏' : '收起左栏')
+              .accessibilityLevel('yes')
           }
           .width(SPLIT_W)
           .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-          // 第一百零八轮：整条分隔条 = 拖拽调宽手柄。
-          // 第一百零九轮：改为**显式的 mouse / touch 通道**（不再用 PanGesture）——
-          // 位置就是左栏的右边界，因此「分割线位置」= listW，与拖拽结果天然一致。
-          // 视觉三态：常态深灰底 / 悬停浅高亮（提示可拖）/ 拖动中蓝色高亮（交互状态可见）。
+          // 父层与命中层同色：任何一帧都不会出现色差。
           .backgroundColor(splitActiveOf(this.sidebarDragging, this.sidebarHover)
             ? '#2f4159' : '#1a1d23')
-          // 悬停：换左右双箭头光标（CursorController，2in1 生效；失败只记日志）。
-          .onHover((on: boolean) => {
-            this.sidebarHover = on;
-            this.applySplitCursor();
-          })
-          // 命中区左右各外扩 6vp：可视仍 14vp，但手不用精确戳在那条细缝上。
-          .responseRegion({ x: -SPLIT_HIT_EXTRA_VP, y: 0,
-            width: SPLIT_W + SPLIT_HIT_EXTRA_VP * 2, height: '100%' })
-          // 鼠标：左键 Press 起拖，Move 实时改宽，Release 收尾。
-          // Press 处 stopPropagation —— 否则这次按下还会被预览 / 根容器当成「点画布」。
-          .onMouse((event: MouseEvent) => {
-            if (event.action === MouseAction.Press && event.button === MouseButton.Left) {
-              this.onSplitPointerDown(this.splitMouseAbsX(event));
-              event.stopPropagation();
-              return;
-            }
-            if (event.action === MouseAction.Move) {
-              this.onSplitPointerMove(this.splitMouseAbsX(event));
-              return;
-            }
-            if (event.action === MouseAction.Release) {
-              this.onSplitDragEnd();
-            }
-          })
-          // 触摸 / 手写笔：Down 起拖，Move 实时改宽，Up / Cancel 收尾。
-          // 手指按下后系统会把后续 Move 都投递给本组件（触摸捕获），因此窄条也能连续拖。
-          .onTouch((event: TouchEvent) => {
-            if (event.type === TouchType.Down) {
-              this.onSplitPointerDown(this.splitTouchAbsX(event));
-              return;
-            }
-            if (event.type === TouchType.Move) {
-              this.onSplitPointerMove(this.splitTouchAbsX(event));
-              return;
-            }
-            if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-              this.onSplitDragEnd();
-            }
-          })
-          .accessibilityText('左栏与预览区之间的分隔条，左右拖动可调整左栏宽度，双击恢复自适应')
-          .accessibilityLevel('yes')
         }
 
         // ---------- 右侧：大图预览（GPU 合成渲染）----------
