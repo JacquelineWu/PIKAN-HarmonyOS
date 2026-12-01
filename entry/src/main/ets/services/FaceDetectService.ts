@@ -742,6 +742,13 @@ export class FaceDetectService {
    *
    *  同时把路径写进 hilog，实在不行还能从日志里看到文件名。
    */
+  /** 重置「已落盘」标记，让下一次检测重新导出（供「导出人脸检测图」菜单先刷新再导出）。 */
+  resetProbe(): void {
+    this.probeDumped = false;
+    this.probeWrote = false;
+    this.probePath = '';
+  }
+
   private async dumpProbe(px: image.PixelMap, tag: string): Promise<void> {
     if (this.probeDumped) {
       return;

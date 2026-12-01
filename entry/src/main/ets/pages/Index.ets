@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R163';
+const ESC_BUILD_TAG: string = 'R164';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -380,10 +380,18 @@ const PERSIST_POLICY_LIMIT: number = 1;
 const CANVAS_BG: string = '#5F5F5F';
 /** 第一百二十五轮：并排预览两页底部的档案名条（每条只写**自己那一张**的名字）。 */
 /** 第一百三十七轮：人脸框样式（空心正方形、浅色描边，压亮 / 暗图都清楚）。 */
-/** 第一百五十四轮：人脸检测**算法版本**（诊断串里的 R153 之类由 ESC_BUILD_TAG 管，
- *  这里是检测链路自己的版本）。任何一次改动「送检图生成 / 尺寸选择 / 过滤阈值」
- *  都必须 +1 —— 它参与 faceCache 的 key，让旧结果整体失效。 */
-const FACE_ALGO_VER: number = 3;
+/** 人脸检测**算法版本**（诊断串里的 R1xx 由 ESC_BUILD_TAG 管，这里是检测链路自己的版本）。
+ *  任何一次改动「送检图生成 / 尺寸选择 / 过滤阈值 / 送检图的图源」都必须 +1
+ *  —— 它参与 faceCache 的 key，让旧结果整体失效。
+ *
+ *  版本履历（改过就记一笔，避免再犯 R162/R163 那种「改了算法但缓存还命中」的坑）：
+ *    1 → 初版
+ *    2 → 阶梯放大（R144）
+ *    3 → 送检图重编码 / 目标尺寸重建（R145~R150）
+ *    4 → R162 修「空 ArrayBuffer 建出全黑图」+ R163 修「送检图取错张」
+ *    5 → R164 送检图落盘核对 + 诊断串带图名（本次）
+ */
+const FACE_ALGO_VER: number = 5;
 const FACE_BOX_BORDER_W: number = 2;
 const FACE_BOX_COLOR: string = '#00E5A0';
 const FACE_BOX_RADIUS: number = 2;
@@ -1536,6 +1544,14 @@ struct Index {
   /** 诊断：人脸检测链路在实机上的真实状态（只用于排查，不影响逻辑）。
    *  排查入口：把 SHOW_DIAG_BADGE 临时改 true，右下角角标会显示这串。 */
   @State faceDiag: string = 'face: idle';
+  /** 第一百六十四轮：诊断串里显示「这是哪一张」（取文件名里最后一个数字段）。
+   *  实机排查时能一眼看出「画面第 02 张 / 检测第 10 张」这类错配。 */
+  private shortNameOf(uri: string): string {
+    const nm: string = baseName(uri);
+    const m: RegExpMatchArray | null = nm.match(/^(\d+)/);
+    return m !== null ? m[1] : (nm.length > 10 ? nm.substring(0, 10) : nm);
+  }
+
   /** 原始结果里的最高置信度（诊断用；空数组返回 0）。 */
   private maxProbOf(probs: Array<number>): number {
     let m: number = 0;
@@ -7397,7 +7413,8 @@ struct Index {
       this.faceDispW = hit.width;
       this.faceDispH = hit.height;
       this.faceBoxes = this.boxesOfScan(hit);
-      this.faceDiagSet('cache n=' + this.faceBoxes.length + ' in=' + hit.width + 'x' + hit.height +
+      this.faceDiagSet('cache[' + this.shortNameOf(uri) + '] n=' + this.faceBoxes.length +
+        ' in=' + hit.width + 'x' + hit.height +
         ' frame=' + Math.round(this.fitPaneBoxOf(LOUPE_PANE_LEFT).w) + 'x' +
         Math.round(this.fitPaneBoxOf(LOUPE_PANE_LEFT).h));
       return;
@@ -7474,7 +7491,7 @@ struct Index {
       this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
     }
     this.faceScan = scan;
-    this.faceDiagSet('detect w=' + scan.width + ' h=' + scan.height + ' r=' +
+    this.faceDiagSet('detect[' + this.shortNameOf(uri) + '] w=' + scan.width + ' h=' + scan.height + ' r=' +
       scan.rects.length + ' p=' + this.maxProbOf(scan.probs).toFixed(2));
     this.faceDispW = scan.width;
     this.faceDispH = scan.height;
@@ -12963,6 +12980,19 @@ struct Index {
    *  送检图本身由 FaceDetectService.dumpProbe 写在应用 cacheDir，本方法只做「复制出去」。
    */
   private async exportFaceProbe(): Promise<void> {
+    // 第一百六十四轮：导出前**先用当前这张图重新跑一次检测**并强制重写送检图。
+    //  这样「导出的一定是画面上这张」，不会拿到上一次 / 上一张的残留。
+    const px: image.PixelMap | undefined = this.viewPixelMap;
+    const uri: string = this.viewPixelUri;
+    if (px !== undefined && uri.length > 0) {
+      this.status = '正在准备送检图…';
+      faceDetectService.resetProbe();
+      try {
+        await faceDetectService.detect(px);
+      } catch (e) {
+        // 检测失败也继续尝试导出（可能已有旧文件）
+      }
+    }
     const srcPath: string = faceDetectService.probeFilePath();
     if (srcPath.length === 0) {
       this.status = '还没有送检图：请先打开一张照片，等检测跑完再试';
