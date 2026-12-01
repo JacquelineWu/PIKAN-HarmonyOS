@@ -191,8 +191,9 @@ export class FaceDetectService {
         out.probs.push(f.probability);
       }
       out.ok = true;
-      hilog.info(DOMAIN, TAG, 'face detect: %{public}d faces in %{public}dx%{public}d (fmt=%{public}d)',
-        out.rects.length, out.width, out.height, out.srcFormat);
+      hilog.info(DOMAIN, TAG,
+        'face detect: %{public}d faces in %{public}dx%{public}d (edge=%{public}d src=%{public}dx%{public}d)',
+        out.rects.length, out.width, out.height, edge, info.size.width, info.size.height);
     } catch (e) {
       const err: BusinessError = e as BusinessError;
       hilog.warn(DOMAIN, TAG, 'face detect failed @%{public}d: %{public}s',
@@ -273,8 +274,11 @@ export class FaceDetectService {
       const rawK: number = want / long;
       const k: number = Math.min(rawK > 0 ? rawK : 1, 4);
       let out: image.PixelMap = full;
-      if (k < 0.999) {
-        // ③ 等比缩放（我们自己算 k，两轴同一个系数 ⇒ 不可能被拉成正方形）
+      // ③ 等比缩放（两轴同一个系数 ⇒ 不可能被拉成正方形）。
+      //  ⚠️ 第一百四十九轮：这里原来写的是 `if (k < 0.999)` —— **只缩小、不放大**，
+      //  于是 k = 1920/1280 = 1.5 时整段被跳过，`in=` 永远停在 962×1280（实机截图铁证）。
+      //  现在只要 k 与 1 有 0.1% 以上差异就执行，放大与缩小都走同一条等比路径。
+      if (Math.abs(k - 1) > 0.001) {
         await full.scale(k, k);
         out = full;
       }
