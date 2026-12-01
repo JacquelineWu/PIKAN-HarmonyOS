@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R186';
+const ESC_BUILD_TAG: string = 'R187';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -394,7 +394,7 @@ const CANVAS_BG: string = '#5F5F5F';
 const FACE_ALGO_VER: number = 6;
 /** 第一百六十七轮：人脸框层渲染自检锚点（页框左上角画品红圆点）。
  *  排查「有框数据但看不见」时置 true；确认后置 false。 */
-const FACE_DEBUG_DOT: boolean = false;
+const FACE_DEBUG_DOT: boolean = true;
 const FACE_BOX_BORDER_W: number = 2;
 const FACE_BOX_COLOR: string = '#00E5A0';
 const FACE_BOX_RADIUS: number = 2;
@@ -1543,6 +1543,8 @@ struct Index {
   @State faceRaw0: string = '';
   /** 第一百七十五轮：绘制层为什么没画（'ok' = 正常；用于上屏自检，普通字段不进 build 依赖）。 */
   faceDrawWhy: string = '';
+  /** 第一百八十七轮：绘制层**实际使用**的页框与扫描尺寸（诊断用，普通字段）。 */
+  faceUsedPane: string = '';
   /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
   private faceBoxUri: string = '';
   /** 第一百八十二轮：扫描结果属于哪个**列表下标**。
@@ -7646,6 +7648,10 @@ struct Index {
     };
     const boxes: Array<FaceBox> = faceBoxesOf(scan.rects, scan.probs,
       scan.width, scan.height, box.w, box.h);
+    // 第一百八十七轮：把**本次真正使用**的页框尺寸与扫描尺寸记下来（普通字段，供诊断读）。
+    //  实机 s113 与手算 162 不符，说明诊断打印的 pane 与绘制实际用的不是同一组值。
+    this.faceUsedPane = Math.round(box.w) + 'x' + Math.round(box.h) +
+      ' scan=' + scan.width + 'x' + scan.height + (half ? ' H' : ' S');
     // 第一百六十五轮：把「原始 rect → 换算后的 vp 框 → 页框尺寸」全打出来。
     //  实机出现「cache n=1 但画面无框」时，能立刻看出是换算成 0 / 负数，还是落到页框外。
     if (scan.rects.length > 0 && boxes.length === 0) {
@@ -11951,7 +11957,7 @@ struct Index {
             //   idle / skip(...) / detect w=..+r=.. / cache n=.. / res ok=..n=.. / reject
             //   实机排查时先按 Ctrl+D，再看这一行；完整日志同时走 HiLog 的 FACEDBG 标签。
             if (this.diagOverlayOn) {
-              Text(this.faceDiag + ' | draw=' + this.faceDrawWhy)
+              Text(this.faceDiag + ' | draw=' + this.faceDrawWhy + ' used=' + this.faceUsedPane)
                 .fontSize(10)
                 .fontColor('#7fd4a8')
                 .maxLines(2)
