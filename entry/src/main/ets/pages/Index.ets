@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R171';
+const ESC_BUILD_TAG: string = 'R172';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -6873,6 +6873,7 @@ struct Index {
     this.clearViewSrPx();  // 第九十九轮：超分产物同理 —— 切图即刻作废，绝不留上一张
     // 第一百三十七轮：人脸框同理 —— 换图立刻清空，新图绝不会顶着上一张的框。
     this.faceToken++;
+    this.facePendingKey = '';      // 第一百七十二轮：切图时清掉在途标记，否则新一轮会被去重挡掉
     this.clearFaceBoxes();
     this.imgW = 0;
     this.imgH = 0;
@@ -6935,6 +6936,14 @@ struct Index {
   private showDecoded(e: PreviewEntry): void {
     this.noteShown(e.uri); // 画面已经出来了 → 这张算「成功显示过」
     this.viewPixelUri = e.uri;                    // 第一百六十三轮：绑定归属
+    // 第一百七十二轮：**直接在这一处触发检测**，不再只依赖 @Watch。
+    //  实机症状：只有打开 APP 的第一张有绿框。
+    //  原因：@Watch 只在 viewPixelMap 的**引用**变化时触发；而预览缓存可能把同一个
+    //  PixelMap 对象复用给多张图，或切图时先 undefined 再赋同一个对象 —— 引用没变，
+    //  @Watch 就不触发，检测自然一次都不跑。
+    //  这里在「确定要显示某张图」的**唯一落点**上直接调，配合下面 @Watch 的兜底，
+    //  两条路都覆盖，且 scheduleFaceDetect 内部有 facePendingKey 去重。
+    this.scheduleFaceDetect(e.uri, e.px);
     this.viewPixelMap = e.px;
     this.imgW = e.w;
     this.imgH = e.h;
