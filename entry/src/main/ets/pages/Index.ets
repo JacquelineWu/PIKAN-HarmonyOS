@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R170';
+const ESC_BUILD_TAG: string = 'R171';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7298,19 +7298,20 @@ struct Index {
     if (this.textMode || this.playing || this.slideBlending) {
       return;
     }
-    let info: image.ImageInfo | undefined = undefined;
+    // 第一百七十一轮：与左页同口径 —— px 失效不中断，交给 detect() 的 uri 兜底。
+    let srcW: number = 0;
+    let srcH: number = 0;
     try {
-      info = px.getImageInfoSync();
+      const info: image.ImageInfo = px.getImageInfoSync();
+      if (info !== undefined && info.size !== undefined) {
+        srcW = Number(info.size.width) || 0;
+        srcH = Number(info.size.height) || 0;
+      }
     } catch (e) {
-      return;
+      // px 已失效：继续走 uri 兜底
     }
-    if (info === undefined || info.size === undefined) {
-      return;
-    }
-    const srcW: number = Number(info.size.width) || 0;
-    const srcH: number = Number(info.size.height) || 0;
     if (!(srcW > 0) || !(srcH > 0)) {
-      return;
+      hilog.info(DOMAIN, TAG, 'right face schedule: px unusable, rely on uri fallback');
     }
     const hit: FaceScan | undefined = this.faceCache.get(uri);
     if (hit !== undefined) {
@@ -7397,19 +7398,24 @@ struct Index {
       this.faceDiagSet('skip(ro=' + this.restoreMode + ')');
       return;
     }
-    let info: image.ImageInfo | undefined = undefined;
+    // 第一百七十一轮：**px 可能已经失效**（预览缓存切换时被 release）。
+    //  旧代码在这里 getImageInfoSync 失败就静默 return —— 连诊断行都不更新，
+    //  于是「切图之后所有图都不检测」，只有第一张（打开时 px 还新鲜）能出框。
+    //  现在：拿不到 info 不再中断，直接把 px 交给 detect()，
+    //  它内部会退回「从 uri 重新解码」的兜底路径（R168 已有）。
+    let srcW: number = 0;
+    let srcH: number = 0;
     try {
-      info = px.getImageInfoSync();
+      const info: image.ImageInfo = px.getImageInfoSync();
+      if (info !== undefined && info.size !== undefined) {
+        srcW = Number(info.size.width) || 0;
+        srcH = Number(info.size.height) || 0;
+      }
     } catch (e) {
-      return;
+      // px 已失效：不中断，交给 detect() 的 uri 兜底
     }
-    if (info === undefined || info.size === undefined) {
-      return;
-    }
-    const srcW: number = Number(info.size.width) || 0;
-    const srcH: number = Number(info.size.height) || 0;
     if (!(srcW > 0) || !(srcH > 0)) {
-      return;
+      hilog.info(DOMAIN, TAG, 'face schedule: px unusable, rely on uri fallback');
     }
     const myToken: number = this.faceToken;
     // 第一百五十四轮：key 带 **算法版本**（FACE_ALGO_VER）。
@@ -7461,13 +7467,11 @@ struct Index {
         ' raw=' + res.rawCount + ' p=' + res.maxProb.toFixed(2) +
         ' box=' + res.firstRect + ' in=' + res.inputW + 'x' + res.inputH +
         ' step=' + res.failStep);
-      if (myToken !== this.faceToken) {
-        // 已切走：只把结论写进缓存（切回来直接命中），不改屏上状态。
-        if (scan !== undefined && scan.rects.length > 0) {
-          this.faceCache.set(key, scan);
-        }
-        return;
-      }
+      // 第一百七十一轮：**这里原本还有一道 `myToken !== this.faceToken` 的拦截**，
+      //  它会把「切图 / 档位升级 / resize 期间返回的结果」全部丢弃 ——
+      //  这正是「只有打开 APP 第一张有绿框」的真凶（applyFaceScan 里的同类判断 R170 已去掉，
+      //  但调用点这里还留着一份）。
+      //  现在统一交给 applyFaceScan：它按 **uri 归属**决定是「上屏」还是「只写缓存」。
       this.applyFaceScan(uri, myToken, scan);
     }).catch(() => {
       if (this.facePendingKey === key) {
