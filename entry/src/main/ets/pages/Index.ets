@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R162';
+const ESC_BUILD_TAG: string = 'R163';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1969,6 +1969,14 @@ struct Index {
    *  系统解码兜底、并排右页、全屏重建…）就整张图没有检测结果。改成 @Watch 之后，
    *  「图真的换了」这件事只在这一个状态上体现，触发必然覆盖全部路径。 */
   @State @Watch('onViewPixelMapChanged') viewPixelMap: image.PixelMap | undefined = undefined; // 当前实际显示的清晰图像素
+  /** 第一百六十三轮：`viewPixelMap` **属于哪一张图**。
+   *
+   *  为什么必须有：@Watch 只看「PixelMap 对象换了」，但检测是异步的，
+   *  `onViewPixelMapChanged` 里读到的 `this.cur` 可能已经是**下一张**了；
+   *  更糟的是预览缓存的 PixelMap 会被复用给别的 uri。实机证据：
+   *  画面显示第 01 张（红毛衣女孩），导出的送检图却是第 10 张（圣诞树招牌）。
+   *  ⇒ 记下「这张 PixelMap 是为哪个 uri 解出来的」，检测只认这个 uri，不再看 cur。 */
+  private viewPixelUri: string = '';
   private viewOwned: image.PixelMap | undefined = undefined;   // 自己解码的那张（需 release）
   /** 对开时的右页：命中预载缓存就直接引用缓存的 PixelMap（所有权仍归缓存），
    *  否则自己解一张并记在 rightOwned 里。切图 / 换源时按所有权分别释放。 */
@@ -6790,6 +6798,7 @@ struct Index {
     this.syncCacheStat();
     // 缓存被清空后，当前显示的若正是缓存里的那张，就不能再指向它
     this.viewPixelMap = undefined;
+    this.viewPixelUri = '';
     this.releaseViewOwned();
     // 对开右页也可能正指着缓存里那张：上面已把整批 px release，
     // 必须把引用一并撤掉，否则右页会留下一块已释放的 PixelMap（花屏 / 黑块）。
@@ -6829,6 +6838,9 @@ struct Index {
     this.releaseViewOwned();
     this.viewFailed = false;
     this.viewPixelMap = undefined;
+    // 第一百六十三轮：切图同时清掉「PixelMap 归属 uri」，避免新图解码完成前
+    //   被误认为是上一张（导致送检图与画面不一致）。
+    this.viewPixelUri = '';
     this.clearViewSysPx(); // 第六十八轮：切图即刻作废并释放系统级产物，杜绝上一张错画
     this.clearViewSrPx();  // 第九十九轮：超分产物同理 —— 切图即刻作废，绝不留上一张
     // 第一百三十七轮：人脸框同理 —— 换图立刻清空，新图绝不会顶着上一张的框。
@@ -6894,6 +6906,7 @@ struct Index {
    *  缓存侧已有保护（pushPreview / evictOutside 都不会淘汰正被显示的这张），不会花屏。 */
   private showDecoded(e: PreviewEntry): void {
     this.noteShown(e.uri); // 画面已经出来了 → 这张算「成功显示过」
+    this.viewPixelUri = e.uri;                    // 第一百六十三轮：绑定归属
     this.viewPixelMap = e.px;
     this.imgW = e.w;
     this.imgH = e.h;
@@ -7081,6 +7094,7 @@ struct Index {
     // 左页与右页此后都能命中同一张最高档位图，且不会与缓存淘汰双重 release。
     this.viewPixelMap = undefined;   // 先撤旧引用，让 upgradePreview 安全 release
     const best: PreviewEntry = this.upgradePreview(ret);
+    this.viewPixelUri = best.uri !== undefined ? best.uri : uri;   // 第一百六十三轮
     this.viewPixelMap = best.px;
     this.imgW = best.w;
     this.imgH = best.h;
@@ -7225,10 +7239,17 @@ struct Index {
     if (px === undefined) {
       return;                                  // 切图瞬间被清空：框已由 showPreviewOf 处理
     }
-    if (this.cur < 0 || this.cur >= this.items.length) {
-      return;
+    // 第一百六十三轮：**用 PixelMap 自己的归属 uri**，不用 this.cur。
+    //  cur 在异步解码落地时可能已经指向下一张；缓存的 PixelMap 也可能被复用给别的 uri。
+    //  实机症状：画面是第 01 张，送检图却是第 10 张。
+    let uri: string = this.viewPixelUri;
+    if (uri.length === 0) {
+      if (this.cur < 0 || this.cur >= this.items.length) {
+        return;
+      }
+      uri = this.items[this.cur].uri;          // 极少数路径没设归属时退回 cur
     }
-    this.scheduleFaceDetect(this.items[this.cur].uri, px);
+    this.scheduleFaceDetect(uri, px);
     // 并排时右页是另一张图、另一块画布上的框：单独检测一份，绘在自己的页框里。
     this.scheduleRightFaceDetect();
   }
