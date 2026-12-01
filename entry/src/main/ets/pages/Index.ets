@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R164';
+const ESC_BUILD_TAG: string = 'R165';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7475,7 +7475,17 @@ struct Index {
    *  每次绘制都按当前页框算 ⇒ 窗口 / 适配方式变化后框自动跟上，永不漂移。 */
   private boxesOfScan(scan: FaceScan): Array<FaceBox> {
     const box: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
-    return faceBoxesOf(scan.rects, scan.probs, scan.width, scan.height, box.w, box.h);
+    const boxes: Array<FaceBox> = faceBoxesOf(scan.rects, scan.probs,
+      scan.width, scan.height, box.w, box.h);
+    // 第一百六十五轮：把「原始 rect → 换算后的 vp 框 → 页框尺寸」全打出来。
+    //  实机出现「cache n=1 但画面无框」时，能立刻看出是换算成 0 / 负数，还是落到页框外。
+    if (scan.rects.length > 0 && boxes.length === 0) {
+      hilog.warn(DOMAIN, TAG, 'FACEBOX all filtered: rects=' + scan.rects.length +
+        ' in=' + scan.width + 'x' + scan.height + ' pane=' + Math.round(box.w) + 'x' +
+        Math.round(box.h) + ' r0=' + JSON.stringify(scan.rects[0]) +
+        ' p0=' + (scan.probs.length > 0 ? scan.probs[0].toFixed(3) : '?'));
+    }
+    return boxes;
   }
 
   /** 检测落地：写缓存 + 绑定当前图 + 换算上屏。 */
@@ -7491,6 +7501,16 @@ struct Index {
       this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
     }
     this.faceScan = scan;
+    // 第一百六十五轮：无条件打印换算结果（框数 / 页框 / 第一个框的 vp 坐标）。
+    {
+      const bx: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
+      const bs: Array<FaceBox> = this.boxesOfScan(scan);
+      hilog.info(DOMAIN, TAG, 'FACEBOX scan=' + scan.width + 'x' + scan.height +
+        ' rects=' + scan.rects.length + ' boxes=' + bs.length +
+        ' pane=' + Math.round(bx.w) + 'x' + Math.round(bx.h) +
+        (bs.length > 0 ? (' b0=' + Math.round(bs[0].x) + ',' + Math.round(bs[0].y) +
+          ' ' + Math.round(bs[0].side)) : ''));
+    }
     this.faceDiagSet('detect[' + this.shortNameOf(uri) + '] w=' + scan.width + ' h=' + scan.height + ' r=' +
       scan.rects.length + ' p=' + this.maxProbOf(scan.probs).toFixed(2));
     this.faceDispW = scan.width;
