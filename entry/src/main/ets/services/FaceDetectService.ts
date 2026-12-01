@@ -68,6 +68,12 @@ export interface FaceDetectResult {
   converted: boolean;
   /** 失败发生在哪一步（pack / decode / resize / aspect / none），用于实机排查。 */
   failStep: string;
+  /** 模型原始返回的人脸数（过滤前）。 */
+  rawCount: number;
+  /** 原始结果里的最高置信度（0 = 无）。 */
+  maxProb: number;
+  /** 第一个原始框（像素，检测图坐标系），格式 `l,t WxH`；无则 `-`。 */
+  firstRect: string;
 }
 
 export class FaceDetectService {
@@ -136,7 +142,8 @@ export class FaceDetectService {
   async detect(src: image.PixelMap): Promise<FaceDetectResult> {
     const empty: FaceDetectResult = {
       ok: false, width: 0, height: 0, rects: [], probs: [], inputW: 0, inputH: 0,
-      srcFormat: -1, converted: false, failStep: 'none'
+      srcFormat: -1, converted: false, failStep: 'none',
+      rawCount: 0, maxProb: 0, firstRect: '-'
     };
     const ready: boolean = await this.ensureReady();
     if (!ready) {
@@ -187,7 +194,7 @@ export class FaceDetectService {
     const out: FaceDetectResult = {
       ok: false, width: 0, height: 0, rects: [], probs: [],
       inputW: 0, inputH: 0, srcFormat: Number(info.pixelFormat), converted: false,
-      failStep: 'none'
+      failStep: 'none', rawCount: 0, maxProb: 0, firstRect: '-'
     };
     const conv: FaceConvResult = await this.toRgbaSmall2(src, info, edge);
     out.failStep = conv.step;
@@ -343,7 +350,7 @@ export class FaceDetectService {
     const out: FaceDetectResult = {
       ok: false, width: 0, height: 0, rects: [], probs: [],
       inputW: 0, inputH: 0, srcFormat: Number(info.pixelFormat), converted: true,
-      failStep: 'none'
+      failStep: 'none', rawCount: 0, maxProb: 0, firstRect: '-'
     };
     const pi: image.ImageInfo | undefined = await this.infoOf(px);
     out.width = pi !== undefined ? pi.size.width : info.size.width;
@@ -354,6 +361,10 @@ export class FaceDetectService {
       const visionInfo: faceDetector.VisionInfo = { pixelMap: px };
       const faces: Array<faceDetector.Face> =
         await this.withTimeout(faceDetector.detect(visionInfo), FACE_DETECT_TIMEOUT_MS);
+      // 第一百五十三轮：把**模型原始输出**也记下来（数量 + 最高概率 + 首个框尺寸），
+      //  用于区分「模型真没检到」与「检到了但被后续过滤/换算丢掉」。
+      let maxProb: number = 0;
+      let firstRect: string = '-';
       for (let i = 0; i < faces.length; i++) {
         const f: faceDetector.Face = faces[i];
         if (f === undefined || f === null || f.rect === undefined) {
@@ -361,11 +372,22 @@ export class FaceDetectService {
         }
         out.rects.push(f.rect);
         out.probs.push(f.probability);
+        if (f.probability > maxProb) {
+          maxProb = f.probability;
+        }
+        if (firstRect === '-') {
+          firstRect = Math.round(f.rect.left) + ',' + Math.round(f.rect.top) +
+            ' ' + Math.round(f.rect.width) + 'x' + Math.round(f.rect.height);
+        }
       }
       out.ok = true;
       out.failStep = 'ok';
-      hilog.info(DOMAIN, TAG, 'face detect: %{public}d faces in %{public}dx%{public}d',
-        out.rects.length, out.width, out.height);
+      out.rawCount = out.rects.length;
+      out.maxProb = maxProb;
+      out.firstRect = firstRect;
+      hilog.info(DOMAIN, TAG,
+        'face detect: raw=%{public}d maxP=%{public}f first=%{public}s in %{public}dx%{public}d',
+        out.rects.length, maxProb, firstRect, out.width, out.height);
     } catch (e) {
       const err: BusinessError = e as BusinessError;
       hilog.warn(DOMAIN, TAG, 'face detect failed: %{public}s', JSON.stringify(err));
