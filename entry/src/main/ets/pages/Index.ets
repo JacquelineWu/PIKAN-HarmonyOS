@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R173';
+const ESC_BUILD_TAG: string = 'R174';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -391,10 +391,10 @@ const CANVAS_BG: string = '#5F5F5F';
  *    4 → R162 修「空 ArrayBuffer 建出全黑图」+ R163 修「送检图取错张」
  *    5 → R164 送检图落盘核对 + 诊断串带图名（本次）
  */
-const FACE_ALGO_VER: number = 5;
+const FACE_ALGO_VER: number = 6;
 /** 第一百六十七轮：人脸框层渲染自检锚点（页框左上角画品红圆点）。
  *  排查「有框数据但看不见」时置 true；确认后置 false。 */
-const FACE_DEBUG_DOT: boolean = true;
+const FACE_DEBUG_DOT: boolean = false;
 const FACE_BOX_BORDER_W: number = 2;
 const FACE_BOX_COLOR: string = '#00E5A0';
 const FACE_BOX_RADIUS: number = 2;
@@ -7550,6 +7550,12 @@ struct Index {
       this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
     }
     this.faceScan = scan;
+    // ★★★ 第一百七十四轮：**这里漏了 faceBoxUri 赋值** —— 本次问题的最终根因。
+    //  faceBoxesFor(uri) 的第一道判断就是 `this.faceBoxUri !== uri → return []`，
+    //  检测分支不写这个字段，于是「检测成功、坐标正确、但永远画不出框」；
+    //  缓存分支有写（所以命中缓存时偶尔能看到框）。
+    //  实机表现：诊断行 `detect[03] r=1 b0=468,364 s129`（一切正常）但画面无框。
+    this.faceBoxUri = uri;
     // 第一百六十五轮：无条件打印换算结果（框数 / 页框 / 第一个框的 vp 坐标）。
     // 第一百六十六轮：本机没有 hdc，日志看不到 ⇒ 把「框换算全链路」直接上屏诊断行：
     //   pane = 页框 vp 尺寸，b0 = 第一个框的 vp 坐标与边长，raw0 = 原始像素框。
