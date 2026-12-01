@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R176';
+const ESC_BUILD_TAG: string = 'R177';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -6876,6 +6876,8 @@ struct Index {
     // 第一百三十七轮：人脸框同理 —— 换图立刻清空，新图绝不会顶着上一张的框。
     this.faceToken++;
     this.facePendingKey = '';      // 第一百七十二轮：切图时清掉在途标记，否则新一轮会被去重挡掉
+    // 第一百七十七轮：切图立刻清框 —— clearFaceBoxes 会把 faceBoxUri 置空，
+    //  这样「新图还没算出来」这段时间画面上是干净的无框态，而不是顶着上一张的框。
     this.clearFaceBoxes();
     this.imgW = 0;
     this.imgH = 0;
@@ -7540,7 +7542,13 @@ struct Index {
     //  faceBoxUri 永远不更新 ⇒ 后续图永远不画框。
     //  正确判据是「这张结果属于哪张图」，不是「中途有没有切过图」：
     //  只要 uri 仍是当前这张（或它仍在并排里），结果就该采纳。
-    if (uri !== this.viewPixelUri && uri !== this.curItemUri()) {
+    // 第一百七十七轮：**只认 curItemUri**，不再把 viewPixelUri 当同等依据。
+    //  实机 `draw=uri-mismatch(13≠01)`：画面是第 01 张，faceBoxUri 却停在第 13 张。
+    //  原因：切图后 viewPixelUri 要等解码完成才更新，中间有一段「指向旧图」的窗口期，
+    //  这段时间回来的**旧图结果**如果被采纳，就会把 faceBoxUri 写成旧图，
+    //  于是新图永远认为「框不属于我」⇒ 不画。
+    //  curItemUri 是「用户当前选中的那张」，切图时立刻变，没有窗口期。
+    if (uri !== this.curItemUri()) {
       // 结果属于一张已经离开屏幕的图：只写缓存，不碰屏上状态（切回来直接命中）。
       if (scan.rects.length > 0) {
         this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
