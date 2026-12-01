@@ -27,6 +27,9 @@
 import { image } from '@kit.ImageKit';
 import { faceDetector } from '@kit.CoreVisionKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import {
+  FaceTile, RawFaceRect, faceTileRegionsOf, faceRectFromTile, dedupeFaceIndices
+} from '../common/FaceBox';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x1E01;
@@ -43,6 +46,11 @@ export const FACE_INPUT_EDGE: number = 1280;
 /** 送检长边阶梯：起点检不到就**放大再试**（不是缩小）—— 漏检的主因是脸太小。 */
 export const FACE_INPUT_EDGES: Array<number> = [1280, 1920, 2560];
 
+/** 第一百五十八轮：整图阶梯全失败后的**分区二次检测**网格（3×3 重叠切片）。
+ *  模型对小脸不敏感，整图 0 张时切块放大再检，小脸的相对尺寸变大，检出率明显提升。 */
+export const FACE_TILE_COLS: number = 3;
+/** 分区检测的送检长边（块本身较小，放大到 1280 足够）。 */
+const FACE_TILE_EDGE: number = 1280;
 /** 单次检测超时：超过就放弃（宁可这次不画框，也不让界面等待）。 */
 const FACE_DETECT_TIMEOUT_MS: number = 6000;
 
@@ -229,7 +237,144 @@ export class FaceDetectService {
     } else {
       last.failStep = raw.step;
     }
+    // 第一百五十八轮：整图怎么都检不到 → **分区切片**再试一次。
+    //  实机日志（R157）显示 960/1439/1919x2560 三档全 0 张，说明模型对整幅大图里的
+    //  小脸无感；切成 3×3 重叠块、每块单独放大送检，再把框映射回整图坐标。
+    const tiled: FaceDetectResult = await this.detectByTiles(work, info);
+    if (tiled.rects.length > 0) {
+      return tiled;
+    }
+    if (tiled.ok) {
+      last = tiled;
+    }
     return last;
+  }
+
+  /** 分区切片检测：3×3 重叠块 → 每块放大送检 → 框映射回整图 → IoU 去重。
+   *
+   *  · 只取正方形块（模型对长宽比敏感，方形块最稳），块从原图上**裁切**再放大；
+   *  · 每块都只在「整图坐标系」下产出 rect（tile.x/y + 块内 rect），最后统一去重；
+   *  · 任一块出错不影响其它块；全部失败返回 ok=false。
+   */
+  private async detectByTiles(work: image.PixelMap,
+    info: image.ImageInfo): Promise<FaceDetectResult> {
+    const out: FaceDetectResult = {
+      ok: false, width: info.size.width, height: info.size.height,
+      rects: [], probs: [], inputW: info.size.width, inputH: info.size.height,
+      srcFormat: Number(info.pixelFormat), converted: false, failStep: 'tile-none',
+      rawCount: 0, maxProb: 0, firstRect: '-'
+    };
+    const tiles: Array<FaceTile> = faceTileRegionsOf(info.size.width, info.size.height, FACE_TILE_COLS);
+    if (tiles.length <= 1) {
+      return out;
+    }
+    // 整张图只重编码一次，所有块共用（每块单独 pack 会慢 3 倍以上）。
+    let jpeg: ArrayBuffer | undefined = undefined;
+    let packer: image.ImagePacker | undefined = undefined;
+    try {
+      packer = image.createImagePacker();
+      jpeg = await packer.packToData(work, { format: 'image/jpeg', quality: 92 });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'face tiles: pack failed');
+      return out;
+    } finally {
+      if (packer !== undefined) {
+        try {
+          await packer.release();
+        } catch (e) {
+          // 忽略
+        }
+      }
+    }
+    const allRects: Array<RawFaceRect> = [];
+    const allProbs: Array<number> = [];
+    let anyOk: boolean = false;
+    for (let i: number = 0; i < tiles.length; i++) {
+      const t: FaceTile = tiles[i];
+      const tilePx: image.PixelMap | undefined =
+        await this.cropTileFromJpeg(jpeg, t, FACE_TILE_EDGE);
+      if (tilePx === undefined) {
+        continue;
+      }
+      try {
+        const r: FaceDetectResult = await this.detectWith(tilePx, info, FACE_TILE_EDGE);
+        if (r.ok) {
+          anyOk = true;
+        }
+        // 块内 rect 属于「块送检图」坐标系 ⇒ 先缩放到块的原像素尺寸，再加块偏移。
+        const kx: number = t.w / Math.max(1, r.width);
+        const ky: number = t.h / Math.max(1, r.height);
+        for (let j = 0; j < r.rects.length; j++) {
+          const rr: RawFaceRect = {
+            left: r.rects[j].left * kx,
+            top: r.rects[j].top * ky,
+            width: r.rects[j].width * kx,
+            height: r.rects[j].height * ky
+          };
+          allRects.push(faceRectFromTile(t, rr));
+          allProbs.push(r.probs[j]);
+        }
+      } finally {
+        // detectWith 已经释放了 tilePx（它把 px 的 release 放在 finally 里）
+      }
+    }
+    out.ok = anyOk;
+    out.failStep = anyOk ? 'tiles' : 'tile-none';
+    if (allRects.length === 0) {
+      hilog.info(DOMAIN, TAG, 'face tiles: ' + tiles.length + ' tiles, still none');
+      return out;
+    }
+    const keep: Array<number> = dedupeFaceIndices(allRects, allProbs, 0.45);
+    for (let i = 0; i < keep.length; i++) {
+      out.rects.push({
+        left: allRects[keep[i]].left, top: allRects[keep[i]].top,
+        width: allRects[keep[i]].width, height: allRects[keep[i]].height
+      } as faceDetector.FaceRectangle);
+      out.probs.push(allProbs[keep[i]]);
+    }
+    out.rawCount = allRects.length;
+    out.maxProb = out.probs.length > 0 ? out.probs[0] : 0;
+    hilog.info(DOMAIN, TAG, 'face tiles: ' + tiles.length + ' tiles, raw=' +
+      allRects.length + ' kept=' + out.rects.length);
+    return out;
+  }
+
+  /** 从原图裁出一个方形块并缩放到 targetEdge 长边（RGBA_8888）。失败返回 undefined。
+   *
+   *  `PixelMap` 没有裁剪接口，所以走「重编码 → ImageSource.desiredRegion + desiredSize」：
+   *  先把整张图 pack 成 JPEG（一次），再对每个块用 desiredRegion 裁切并缩放。
+   *  为避免每块都重新 pack，`detectByTiles` 只 pack 一次，把 jpeg 传进来。
+   */
+  private async cropTileFromJpeg(jpeg: ArrayBuffer, t: FaceTile,
+    targetEdge: number): Promise<image.PixelMap | undefined> {
+    let srcImg: image.ImageSource | undefined = undefined;
+    try {
+      const k: number = targetEdge / Math.max(1, Math.max(t.w, t.h));
+      const tw: number = Math.max(1, Math.round(t.w * k));
+      const th: number = Math.max(1, Math.round(t.h * k));
+      srcImg = image.createImageSource(jpeg);
+      const px: image.PixelMap | undefined = await srcImg.createPixelMap({
+        desiredRegion: {
+          size: { width: Math.round(t.w), height: Math.round(t.h) },
+          x: Math.round(t.x), y: Math.round(t.y)
+        } as image.Region,
+        desiredSize: { width: tw, height: th },
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: false
+      });
+      return px;
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'face crop tile failed: ' + JSON.stringify(e as BusinessError));
+      return undefined;
+    } finally {
+      if (srcImg !== undefined) {
+        try {
+          await srcImg.release();
+        } catch (e) {
+          // 忽略
+        }
+      }
+    }
   }
 
   /** 单档检测：把 src 转成「RGBA_8888 + 长边 = edge」后送检。 */
@@ -536,9 +681,11 @@ export class FaceDetectService {
       out.rawCount = out.rects.length;
       out.maxProb = maxProb;
       out.firstRect = firstRect;
-      hilog.info(DOMAIN, TAG,
-        'face detect: raw=%{public}d maxP=%{public}f first=%{public}s in %{public}dx%{public}d',
-        out.rects.length, maxProb, firstRect, out.width, out.height);
+      // 第一百五十八轮：浮点格式符在 hilog 上打出来是坏的（日志里出现过 `maxP=}f`），
+      // 改成字符串直接拼，保证实机日志可读。
+      hilog.info(DOMAIN, TAG, 'face detect: raw=' + out.rects.length +
+        ' maxP=' + maxProb.toFixed(3) + ' first=' + firstRect +
+        ' in=' + out.width + 'x' + out.height);
     } catch (e) {
       const err: BusinessError = e as BusinessError;
       hilog.warn(DOMAIN, TAG, 'face detect failed: %{public}s', JSON.stringify(err));

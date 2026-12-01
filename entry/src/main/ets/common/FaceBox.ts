@@ -205,3 +205,108 @@ export function faceEdgesOf(box: FaceBox, thickness: number): Array<FaceEdge> {
 
 /** 边框最小可见粗细：≥2vp 才在 1vp=1px 的屏幕上稳定看得见。 */
 export const FACE_EDGE_MIN_VP: number = 2;
+
+/** 分区切片：一块在原图中的位置与尺寸（像素，检测图坐标系）。 */
+export interface FaceTile {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 把整幅图切成 n×n 个**互相重叠**的块（重叠 25%）。
+ *
+ *  为什么需要：models 对小脸不敏感。整图送检时人脸只占几千像素，
+ *  模型常常直接判 0 张；切成块后每块再放大，脸在块里的相对尺寸变大，检出率明显上升。
+ *  重叠是为了避免人脸刚好被切在缝上。
+ *
+ *  @param w/h   原图（检测图）像素尺寸
+ *  @param cols  横向块数（1 = 不切）
+ *  @returns 块列表；cols<=1 时返回整图一块。
+ */
+export function faceTileRegionsOf(w: number, h: number, cols: number): Array<FaceTile> {
+  const out: Array<FaceTile> = [];
+  const n: number = (cols >= 1 && Number.isFinite(cols)) ? Math.floor(cols) : 1;
+  const W: number = (w > 0 && Number.isFinite(w)) ? w : 0;
+  const H: number = (h > 0 && Number.isFinite(h)) ? h : 0;
+  if (!(W > 0) || !(H > 0)) {
+    return out;
+  }
+  if (n <= 1) {
+    out.push({ x: 0, y: 0, w: W, h: H });
+    return out;
+  }
+  const overlap: number = 0.25;
+  const tw: number = W / (n - (n - 1) * overlap);
+  const step: number = tw * (1 - overlap);
+  for (let r: number = 0; r < n; r++) {
+    for (let c: number = 0; c < n; c++) {
+      let x: number = c * step;
+      let y: number = r * step;
+      if (x + tw > W) {
+        x = Math.max(0, W - tw);
+      }
+      if (y + tw > H) {
+        y = Math.max(0, H - tw);
+      }
+      out.push({ x: x, y: y, w: tw, h: tw });
+    }
+  }
+  return out;
+}
+
+/** 把「块内检测框」映射回整图坐标。
+ *  tile = 该块在原图中的位置；rect = 模型在该块送检图上给出的框（相对块）。
+ *  返回整图坐标系下的矩形（仍然可能超出图的边界，由调用方决定是否过滤）。 */
+export function faceRectFromTile(tile: FaceTile, rect: RawFaceRect): RawFaceRect {
+  return {
+    left: tile.x + rect.left,
+    top: tile.y + rect.top,
+    width: rect.width,
+    height: rect.height
+  };
+}
+
+/** 去重：两个框的 IoU 超过阈值就认为是同一张脸。 */
+export function faceIouOf(a: RawFaceRect, b: RawFaceRect): number {
+  const ax2: number = a.left + a.width;
+  const ay2: number = a.top + a.height;
+  const bx2: number = b.left + b.width;
+  const by2: number = b.top + b.height;
+  const ix: number = Math.max(0, Math.min(ax2, bx2) - Math.max(a.left, b.left));
+  const iy: number = Math.max(0, Math.min(ay2, by2) - Math.max(a.top, b.top));
+  const inter: number = ix * iy;
+  const ua: number = a.width * a.height;
+  const ub: number = b.width * b.height;
+  const uni: number = ua + ub - inter;
+  return uni > 0 ? inter / uni : 0;
+}
+
+/** 按 IoU 去重（保留面积更大 / 置信度更高的那个）。返回去重后的下标列表。 */
+export function dedupeFaceIndices(rects: Array<RawFaceRect>,
+  probs: Array<number>, iouThreshold: number): Array<number> {
+  const keep: Array<number> = [];
+  const t: number = (iouThreshold > 0 && iouThreshold < 1) ? iouThreshold : 0.45;
+  for (let i: number = 0; i < rects.length; i++) {
+    let dup: boolean = false;
+    for (let k: number = 0; k < keep.length; k++) {
+      const j: number = keep[k];
+      if (faceIouOf(rects[i], rects[j]) > t) {
+        // 保留置信度更高的那个（相等时保留面积更大的）
+        const pi: number = (probs !== undefined && i < probs.length) ? probs[i] : 0;
+        const pj: number = (probs !== undefined && j < probs.length) ? probs[j] : 0;
+        const ai: number = rects[i].width * rects[i].height;
+        const aj: number = rects[j].width * rects[j].height;
+        if (pi > pj || (pi === pj && ai > aj)) {
+          keep[k] = i;
+        }
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      keep.push(i);
+    }
+  }
+  return keep;
+}
