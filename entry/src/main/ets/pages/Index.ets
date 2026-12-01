@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R181';
+const ESC_BUILD_TAG: string = 'R182';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1536,6 +1536,11 @@ struct Index {
   faceDrawWhy: string = '';
   /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
   private faceBoxUri: string = '';
+  /** 第一百八十二轮：扫描结果属于哪个**列表下标**。
+   *  所有 uri 字符串比较（形态差异 / 编码差异 / 空串）全部绕开 ——
+   *  下标是同一份 items 数组内的整数，天然唯一且无歧义。
+   *  -1 = 未绑定。 */
+  private faceBoxIdx: number = -1;
   /** 检测输入图的像素尺寸（显示朝向）—— 框换算的比例基准。 */
   private faceDispW: number = 0;
   private faceDispH: number = 0;
@@ -1592,6 +1597,26 @@ struct Index {
     const na: string = norm(a);
     const nb: string = norm(b);
     return na.length > 0 && na === nb;
+  }
+
+  /** 第一百八十二轮：uri → items 下标（查不到返回 -1）。比较规则与 samePictureOf 一致。 */
+  private indexOfItemUri(uri: string): number {
+    for (let i: number = 0; i < this.items.length; i++) {
+      if (this.samePictureOf(this.items[i].uri, uri)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** 第一百八十二轮：这份检测结果是不是「当前这张图」的。
+   *  优先用下标（无字符串歧义），查不到时退回 uri 比较。 */
+  private faceBelongsToCurrent(uri: string): boolean {
+    const idx: number = this.indexOfItemUri(uri);
+    if (idx >= 0) {
+      return idx === this.cur;
+    }
+    return this.samePictureOf(uri, this.curItemUri());
   }
 
   /** 第一百八十轮：uri → 归一化文件名（诊断显示用，规则与 samePictureOf 完全一致）。 */
@@ -7505,6 +7530,9 @@ struct Index {
     if (hit !== undefined) {
       this.faceScan = hit;
       this.faceBoxUri = uri;
+      // 第一百八十二轮：下标与 uri 一起写，保持两者同步。
+      const hIdx: number = this.indexOfItemUri(uri);
+      this.faceBoxIdx = hIdx >= 0 ? hIdx : this.cur;
       this.faceDispW = hit.width;
       this.faceDispH = hit.height;
       this.faceBoxes = this.boxesOfScan(hit);
@@ -7518,7 +7546,8 @@ struct Index {
           ? (Math.round(hit.rects[0].left) + ',' + Math.round(hit.rects[0].top) + ' ' +
             Math.round(hit.rects[0].width) + 'x' + Math.round(hit.rects[0].height)) : '-';
       }
-      this.faceDiagSet('cache[' + this.shortNameOf(uri) + '] n=' + this.faceBoxes.length +
+      this.faceDiagSet('cache[' + this.shortNameOf(uri) + '] cur=' + this.cur +
+        ' idx=' + this.faceBoxIdx + ' n=' + this.faceBoxes.length +
         ' in=' + hit.width + 'x' + hit.height + ' pane=' + this.facePaneVp +
         ' b0=' + this.faceBox0 + ' raw0=' + this.faceRaw0);
       return;
@@ -7610,6 +7639,11 @@ struct Index {
     //  faceBoxUri 永远不更新 ⇒ 后续图永远不画框。
     //  正确判据是「这张结果属于哪张图」，不是「中途有没有切过图」：
     //  只要 uri 仍是当前这张（或它仍在并排里），结果就该采纳。
+    // 第一百八十二轮：**用下标判定归属**，彻底不再比 uri 字符串。
+    //  实机 `detect[12]` 却显示第 04 张：字符串比较在各种形态下反复出错
+    //  （file:// 前缀 / 百分号编码 / 空串 / 目录名混入），已连修三轮仍有漏。
+    //  下标是 items 数组内的整数 —— 同一份列表里天然唯一，没有任何形态问题。
+    //  uri → 下标用 indexOfItemUri() 反查；查不到才退回 curItemUri 的字符串比较。
     // 第一百七十七轮：**只认 curItemUri**，不再把 viewPixelUri 当同等依据。
     //  实机 `draw=uri-mismatch(13≠01)`：画面是第 01 张，faceBoxUri 却停在第 13 张。
     //  原因：切图后 viewPixelUri 要等解码完成才更新，中间有一段「指向旧图」的窗口期，
@@ -7620,7 +7654,7 @@ struct Index {
     //  实机 `draw=mismatch(红毛衣女士≠03)`：两个 uri 字符串形态不同（编码 / 前缀 / 目录段），
     //  但它们指向同一张图。全串比较会把同一张图判成不同 ⇒ 永远不画。
     //  改用 samePictureOf()：解码后比对「去参数 + 去前缀 + 解码百分号」的末段路径。
-    if (!this.samePictureOf(uri, this.curItemUri())) {
+    if (!this.faceBelongsToCurrent(uri)) {
       // 结果属于一张已经离开屏幕的图：只写缓存，不碰屏上状态（切回来直接命中）。
       if (scan.rects.length > 0) {
         this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
@@ -7638,6 +7672,11 @@ struct Index {
     //  缓存分支有写（所以命中缓存时偶尔能看到框）。
     //  实机表现：诊断行 `detect[03] r=1 b0=468,364 s129`（一切正常）但画面无框。
     this.faceBoxUri = uri;
+    // 第一百八十二轮：下标与 uri 一起写。查不到下标说明这张不在列表里，退回 cur。
+    {
+      const nIdx: number = this.indexOfItemUri(uri);
+      this.faceBoxIdx = nIdx >= 0 ? nIdx : this.cur;
+    }
     // 第一百六十五轮：无条件打印换算结果（框数 / 页框 / 第一个框的 vp 坐标）。
     // 第一百六十六轮：本机没有 hdc，日志看不到 ⇒ 把「框换算全链路」直接上屏诊断行：
     //   pane = 页框 vp 尺寸，b0 = 第一个框的 vp 坐标与边长，raw0 = 原始像素框。
@@ -7654,7 +7693,8 @@ struct Index {
       this.facePaneVp = Math.round(bx.w) + 'x' + Math.round(bx.h);
       this.faceRaw0 = r0;
     }
-    this.faceDiagSet('detect[' + this.shortNameOf(uri) + '] r=' + scan.rects.length +
+    this.faceDiagSet('detect[' + this.shortNameOf(uri) + '] cur=' + this.cur +
+      ' idx=' + this.faceBoxIdx + ' r=' + scan.rects.length +
       ' pane=' + this.facePaneVp + ' b0=' + this.faceBox0 + ' raw0=' + this.faceRaw0);
     this.faceDispW = scan.width;
     this.faceDispH = scan.height;
@@ -7670,6 +7710,7 @@ struct Index {
       this.faceBoxes = [];
     }
     this.faceBoxUri = '';
+    this.faceBoxIdx = -1;
     this.faceDispW = 0;
     this.faceDispH = 0;
   }
@@ -7687,7 +7728,8 @@ struct Index {
     //  切图瞬间 clearFaceBoxes 会把 faceBoxUri 置空，而 faceScan 可能已经是新图的结果 ——
     //  此时空串与任何 uri 都「不匹配」，框就永远画不出来。
     //  正确语义：空串 = 还没有绑定，只要 faceScan 存在就按当前图采信。
-    const bound: boolean = this.faceBoxUri.length === 0 ||
+    // 第一百八十二轮：绑定判据以**下标**为准；下标未绑定（-1）时按字符串兜底。
+    const bound: boolean = this.faceBoxIdx < 0 || this.faceBoxIdx === this.cur ||
       this.samePictureOf(this.faceBoxUri, uri);
     if (!bound || this.faceScan === undefined) {
       // 显示**归一化后的文件名**与长度，不做尾部截断 —— 一眼看出差在哪。
