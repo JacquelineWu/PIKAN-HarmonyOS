@@ -31,6 +31,7 @@ import {
   FaceTile, RawFaceRect, faceTileRegionsOf, faceRectFromTile, dedupeFaceIndices
 } from '../common/FaceBox';
 import { fileIo } from '@kit.CoreFileKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x1E01;
@@ -651,15 +652,14 @@ export class FaceDetectService {
     }
   }
 
-  /** 第一百五十九轮：**把送检图落盘**，用于实机排查「模型到底看到了什么」。
+  /** 第一百六十轮：**把送检图保存到系统相册**，用于实机排查「模型到底看到了什么」。
    *
-   *  连续 12 次检测（整图 3 档 + 原尺寸 + 9 块）全部 0 张，这已经不像「脸太小」，
-   *  更像「模型看到的图内容不对」。把送检图存成 PNG，人眼一看就知道：
-   *    · 图正常 → 确实是模型检不到，需要换策略；
-   *    · 图全黑 / 花屏 / 旋转 90° / 只有一条边 → 是我们的转换坏了，立刻能看出来。
+   *  本机（HarmonyOS PC）的 hdc 调试通道起不来（`hdc list targets` 空、server 无进程），
+   *  所以不走 `hdc file recv`，改成写进相册 —— 用户在「图片」里直接能看到，
+   *  或者用任何看图应用打开，完全绕开调试桥。
    *
-   *  只写**第一张**（避免刷屏），路径：应用沙箱 files/face_probe.png。
-   *  导出：hdc file recv /data/app/el2/100/base/com.workbuddy.heicviewer/haps/entry/files/face_probe.png
+   *  做法：packToData(PNG) → photoAccessHelper.createAsset 写入相册。
+   *  只写一次（probeDumped 守卫），文件名固定 `face_probe_<WxH>.png` 便于辨认。
    */
   private async dumpProbe(px: image.PixelMap, tag: string): Promise<void> {
     if (this.probeDumped) {
@@ -667,26 +667,36 @@ export class FaceDetectService {
     }
     this.probeDumped = true;
     let packer: image.ImagePacker | undefined = undefined;
-    let file: fileIo.File | undefined = undefined;
     try {
       packer = image.createImagePacker();
       const png: ArrayBuffer = await packer.packToData(px, { format: 'image/png', quality: 100 });
-      const dir: string = getContext(this as Object).filesDir;
-      const path: string = dir + '/face_probe.png';
-      file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE |
-        fileIo.OpenMode.TRUNC);
-      fileIo.writeSync(file.fd, png);
-      hilog.info(DOMAIN, TAG, 'face probe dumped: ' + tag + ' -> ' + path);
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'face probe dump failed: ' + JSON.stringify(e as BusinessError));
-    } finally {
-      if (file !== undefined) {
-        try {
-          fileIo.closeSync(file);
-        } catch (e) {
-          // 忽略
-        }
+      // 先落到应用缓存，再交给相册（createAsset 需要文件描述符）
+      const dir: string = getContext(this as Object).cacheDir;
+      const tmp: string = dir + '/face_probe.png';
+      const f: fileIo.File = fileIo.openSync(tmp, fileIo.OpenMode.CREATE |
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+      try {
+        fileIo.writeSync(f.fd, png);
+      } finally {
+        fileIo.closeSync(f);
       }
+      // 写进相册（需要 photoAccessHelper + 相册写权限）
+      const helper: photoAccessHelper.PhotoAccessHelper = photoAccessHelper.getPhotoAccessHelper(
+        getContext(this as Object));
+      // createAsset 返回的是**新资产 URI 字符串**（不是 PhotoAsset 对象）
+      const uri: string = await helper.createAsset(
+        photoAccessHelper.PhotoType.IMAGE, 'png');
+      const dst: fileIo.File = await fileIo.open(
+        uri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+      try {
+        fileIo.writeSync(dst.fd, png);
+      } finally {
+        fileIo.closeSync(dst);
+      }
+      hilog.info(DOMAIN, TAG, 'face probe saved to gallery: ' + tag + ' ' + uri);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'face probe save failed: ' + JSON.stringify(e as BusinessError));
+    } finally {
       if (packer !== undefined) {
         try {
           await packer.release();
