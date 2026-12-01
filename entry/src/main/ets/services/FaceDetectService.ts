@@ -484,17 +484,10 @@ export class FaceDetectService {
       // 不需要缩放：直接复制一份 RGBA（用 readPixels 太重，这里交给路径 B）
       return { px: undefined, step: 'noscale' };
     }
-    let copy: image.PixelMap | undefined = undefined;
-    try {
-      // createPixelMap 带 desiredPixelFormat 即可得到可编辑的 RGBA 副本
-      copy = await image.createPixelMap(src.getPixelBytesNumber() > 0
-        ? new ArrayBuffer(src.getPixelBytesNumber()) : new ArrayBuffer(4), {
-        size: { width: info.size.width, height: info.size.height },
-        srcPixelFormat: info.pixelFormat,
-        pixelFormat: image.PixelMapFormat.RGBA_8888,
-        editable: true
-      });
-    } catch (e) {
+    // ⚠️ 第一百六十二轮：**必须先真正读出源图像素**，不能用空 ArrayBuffer 建图
+    //   （那会得到全黑图，模型永远 0 张 —— 这就是本次排查的根因）。
+    const copy: image.PixelMap | undefined = await this.cloneForDetect(src, info);
+    if (copy === undefined) {
       return { px: undefined, step: 'copyA' };
     }
     if (copy === undefined) {
@@ -525,12 +518,8 @@ export class FaceDetectService {
   private async trySameSize(src: image.PixelMap, info: image.ImageInfo): Promise<FaceConvResult> {
     let copy: image.PixelMap | undefined = undefined;
     try {
-      copy = await image.createPixelMap(new ArrayBuffer(Math.max(4, src.getPixelBytesNumber())), {
-        size: { width: info.size.width, height: info.size.height },
-        srcPixelFormat: info.pixelFormat,
-        pixelFormat: image.PixelMapFormat.RGBA_8888,
-        editable: false
-      });
+      // ⚠️ 第一百六十二轮：同样必须真正读像素（见 cloneForDetect 的注释）。
+      copy = await this.cloneForDetect(src, info);
       if (copy === undefined) {
         return { px: undefined, step: 'sameA' };
       }
@@ -625,32 +614,120 @@ export class FaceDetectService {
    */
   private async cloneForDetect(src: image.PixelMap,
     info: image.ImageInfo): Promise<image.PixelMap | undefined> {
+    // ⚠️⚠️ 第一百六十二轮：**这里曾经是本次排查最大的错误来源**。
+    //
+    //  旧写法：
+    //      image.createPixelMap(new ArrayBuffer(bytes), { size, srcPixelFormat, RGBA })
+    //  它只是「按给定字节建一张图」，**根本不会去读源图像的像素** ——
+    //  而 `new ArrayBuffer(n)` 是一片全 0 的缓冲 ⇒ 得到一张**全黑 / 全透明**的图。
+    //  于是模型看到的一直是纯色图，无论整图、放大三档还是 9 块切片，答案永远是 0 张。
+    //  实机证据（导出 face_probe.png 后统计）：1005x1341，min=max=0，colors=1。
+    //
+    //  现在改成「先把源图像素真正读出来，再据此建图」：
+    //    ① readPixelsToBuffer(buf) 读出源图的原始字节；
+    //    ② 用同一份 buf 建一张 RGBA_8888 的可编辑副本。
+    //  源图若是 YUV / 带 HDR 增益，第 ① 步可能失败 —— 那就退回到
+    //  「packToData(JPEG) → createImageSource → createPixelMap」这条纯解码链路，
+    //  那条路是系统编解码器自己在搬像素，不依赖我们对 buffer 的解释。
+    let buf: ArrayBuffer | undefined = undefined;
     try {
-      const copy: image.PixelMap = await image.createPixelMap(
-        new ArrayBuffer(Math.max(4, src.getPixelBytesNumber())), {
-        size: { width: info.size.width, height: info.size.height },
-        srcPixelFormat: info.pixelFormat,
-        pixelFormat: image.PixelMapFormat.RGBA_8888,
+      const bytes: number = src.getPixelBytesNumber();
+      if (bytes > 0) {
+        buf = new ArrayBuffer(bytes);
+        await src.readPixelsToBuffer(buf);
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'face clone readPixels failed, fallback to pack');
+      buf = undefined;
+    }
+    if (buf !== undefined) {
+      try {
+        const copy: image.PixelMap = await image.createPixelMap(buf, {
+          size: { width: info.size.width, height: info.size.height },
+          srcPixelFormat: info.pixelFormat,
+          pixelFormat: image.PixelMapFormat.RGBA_8888,
+          editable: true
+        });
+        if (copy !== undefined) {
+          const ci: image.ImageInfo = await copy.getImageInfo();
+          if (ci.size.width > 0 && ci.size.height > 0 &&
+            await this.notBlank(copy)) {
+            return copy;
+          }
+          try {
+            await copy.release();
+          } catch (e) {
+            // 忽略
+          }
+        }
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'face clone from buffer failed, fallback to pack');
+      }
+    }
+    // 兜底：重编码 → 解码（系统编解码器负责搬像素，最可靠）
+    return this.decodeClone(src);
+  }
+
+  /** 兜底克隆：packToData(JPEG) → createImageSource → createPixelMap（原尺寸 RGBA）。 */
+  private async decodeClone(src: image.PixelMap): Promise<image.PixelMap | undefined> {
+    let packer: image.ImagePacker | undefined = undefined;
+    let srcImg: image.ImageSource | undefined = undefined;
+    try {
+      packer = image.createImagePacker();
+      const jpeg: ArrayBuffer = await packer.packToData(src, { format: 'image/jpeg', quality: 95 });
+      srcImg = image.createImageSource(jpeg);
+      const px: image.PixelMap | undefined = await srcImg.createPixelMap({
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
         editable: true
       });
-      if (copy === undefined) {
+      if (px === undefined) {
         return undefined;
       }
-      // 校验副本可用（空对象在这里就会露馅）
-      const ci: image.ImageInfo = await copy.getImageInfo();
-      if (!(ci.size.width > 0) || !(ci.size.height > 0)) {
+      if (await this.notBlank(px)) {
+        return px;
+      }
+      try {
+        await px.release();
+      } catch (e) {
+        // 忽略
+      }
+      return undefined;
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'face decodeClone failed: ' + JSON.stringify(e as BusinessError));
+      return undefined;
+    } finally {
+      if (srcImg !== undefined) {
         try {
-          await copy.release();
+          await srcImg.release();
         } catch (e) {
           // 忽略
         }
-        return undefined;
       }
-      return copy;
+      if (packer !== undefined) {
+        try {
+          await packer.release();
+        } catch (e) {
+          // 忽略
+        }
+      }
+    }
+  }
+
+  /** 图像是不是「全透明 / 纯色」的空图（9 点采样）。用于挡住历史上那个全 0 缓冲区的坑。 */
+  private async notBlank(px: image.PixelMap): Promise<boolean> {
+    try {
+      const info: image.ImageInfo = await px.getImageInfo();
+      const chk: string = await this.inspectPixels(px, info.size.width, info.size.height);
+      if (chk.indexOf('allTransparent') >= 0) {
+        return false;
+      }
+      if (chk.indexOf('flat') === 0) {
+        // flatNN：整片纯色。正常照片 9 点采样几乎不可能方差 < 1。
+        return false;
+      }
+      return true;
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'face clone failed: %{public}s',
-        JSON.stringify(e as BusinessError));
-      return undefined;
+      return true;                            // 采样失败不阻断（宁可放行）
     }
   }
 
