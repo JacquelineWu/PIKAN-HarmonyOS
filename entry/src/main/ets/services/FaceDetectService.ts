@@ -168,6 +168,32 @@ export class FaceDetectService {
     }
     hilog.info(DOMAIN, TAG, 'face detect begin: src=%{public}dx%{public}d fmt=%{public}d',
       info.size.width, info.size.height, Number(info.pixelFormat));
+    // 第一百五十七轮：先把图**克隆一份**，之后只用副本 —— 源图随时可能被缓存释放。
+    const work: image.PixelMap | undefined = await this.cloneForDetect(src, info);
+    if (work === undefined) {
+      empty.failStep = 'clone';
+      hilog.warn(DOMAIN, TAG, 'face detect skipped: clone failed (src released?)');
+      return empty;
+    }
+    try {
+      return await this.detectOnClone(work, info);
+    } finally {
+      try {
+        await work.release();
+      } catch (e) {
+        // 忽略
+      }
+    }
+  }
+
+  /** 在**副本**上跑阶梯检测（副本由调用方负责释放）。 */
+  private async detectOnClone(work: image.PixelMap,
+    info: image.ImageInfo): Promise<FaceDetectResult> {
+    const empty: FaceDetectResult = {
+      ok: false, width: 0, height: 0, rects: [], probs: [], inputW: 0, inputH: 0,
+      srcFormat: -1, converted: false, failStep: 'none',
+      rawCount: 0, maxProb: 0, firstRect: '-'
+    };
     const srcLong: number = Math.max(info.size.width, info.size.height);
     let last: FaceDetectResult = empty;
     let tried: number = 0;
@@ -178,7 +204,7 @@ export class FaceDetectService {
       //  旧逻辑在 i>0 时因 srcLong <= 上一档 直接 break ⇒ 只送检一次就收工，
       //  小脸永远没机会被放大后再试。现在「检不到就往上插值放大再试」，
       //  小脸在大图里更容易过模型的最小尺寸门槛。
-      const r: FaceDetectResult = await this.detectAtEdge(src, info, edge);
+      const r: FaceDetectResult = await this.detectAtEdge(work, info, edge);
       last = r;
       tried++;
       if (r.ok && r.rects.length > 0) {
@@ -193,7 +219,7 @@ export class FaceDetectService {
     }
     // 阶梯全失败 → 最后再试一次「原尺寸直送」（不缩不扩）。大图里人脸占比更大，
     // 有些设备上这条路反而能出结果（实机 R151 的 1924×2560 缩放大图就曾是 0 张）。
-    const raw: FaceConvResult = await this.trySameSize(src, info);
+    const raw: FaceConvResult = await this.trySameSize(work, info);
     if (raw.px !== undefined) {
       const r: FaceDetectResult = await this.detectWith(raw.px, info, FACE_INPUT_EDGES[0]);
       if (r.rects.length > 0) {
@@ -420,6 +446,50 @@ export class FaceDetectService {
     } catch (e) {
       const err: BusinessError = e as BusinessError;
       return 'chkErr' + (err.code !== undefined ? err.code : '');
+    }
+  }
+
+  /** 第一百五十七轮：**给调用方传进来的图做一份独立副本**，让检测与缓存生命周期解耦。
+   *
+   *  实机 HiLog 铁证：
+   *    `C02B61/PixelMapNapi E empty native pixelmap`
+   *    `A01E01/PikanFace W face detect skipped: getImageInfo failed`
+   *    `FACEDBG res ok=0 n=0 raw=0 p=0.00 box=- in=0x0 step=srcInfo`
+   *  —— 传进来的 PixelMap 已经被缓存淘汰 / 切图释放，成了「空的 native 对象」，
+   *  于是 getImageInfo 直接失败，检测一次都没跑。
+   *
+   *  做法：立刻（同步阶段）用 createPixelMap 复制一份，之后所有耗时操作都只用副本。
+   *  副本由本服务负责释放；源 PixelMap 我们**永不 release**（归缓存所有）。
+   *  `getPixelBytesNumber` 在空对象上会返回 0 或抛错 —— 用 try 兜住，失败返回 undefined。
+   */
+  private async cloneForDetect(src: image.PixelMap,
+    info: image.ImageInfo): Promise<image.PixelMap | undefined> {
+    try {
+      const copy: image.PixelMap = await image.createPixelMap(
+        new ArrayBuffer(Math.max(4, src.getPixelBytesNumber())), {
+        size: { width: info.size.width, height: info.size.height },
+        srcPixelFormat: info.pixelFormat,
+        pixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: true
+      });
+      if (copy === undefined) {
+        return undefined;
+      }
+      // 校验副本可用（空对象在这里就会露馅）
+      const ci: image.ImageInfo = await copy.getImageInfo();
+      if (!(ci.size.width > 0) || !(ci.size.height > 0)) {
+        try {
+          await copy.release();
+        } catch (e) {
+          // 忽略
+        }
+        return undefined;
+      }
+      return copy;
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'face clone failed: %{public}s',
+        JSON.stringify(e as BusinessError));
+      return undefined;
     }
   }
 
