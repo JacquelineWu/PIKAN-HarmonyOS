@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R153';
+const ESC_BUILD_TAG: string = 'R154';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -380,6 +380,10 @@ const PERSIST_POLICY_LIMIT: number = 1;
 const CANVAS_BG: string = '#5F5F5F';
 /** 第一百二十五轮：并排预览两页底部的档案名条（每条只写**自己那一张**的名字）。 */
 /** 第一百三十七轮：人脸框样式（空心正方形、浅色描边，压亮 / 暗图都清楚）。 */
+/** 第一百五十四轮：人脸检测**算法版本**（诊断串里的 R153 之类由 ESC_BUILD_TAG 管，
+ *  这里是检测链路自己的版本）。任何一次改动「送检图生成 / 尺寸选择 / 过滤阈值」
+ *  都必须 +1 —— 它参与 faceCache 的 key，让旧结果整体失效。 */
+const FACE_ALGO_VER: number = 3;
 const FACE_BOX_BORDER_W: number = 2;
 const FACE_BOX_COLOR: string = '#00E5A0';
 const FACE_BOX_RADIUS: number = 2;
@@ -1532,6 +1536,17 @@ struct Index {
   /** 诊断：人脸检测链路在实机上的真实状态（只用于排查，不影响逻辑）。
    *  排查入口：把 SHOW_DIAG_BADGE 临时改 true，右下角角标会显示这串。 */
   @State faceDiag: string = 'face: idle';
+  /** 原始结果里的最高置信度（诊断用；空数组返回 0）。 */
+  private maxProbOf(probs: Array<number>): number {
+    let m: number = 0;
+    for (let i = 0; i < probs.length; i++) {
+      if (probs[i] > m && probs[i] === probs[i]) {
+        m = probs[i];
+      }
+    }
+    return m;
+  }
+
   private faceDiagSet(msg: string): void {
     this.faceDiag = 'face: ' + msg;
     hilog.info(DOMAIN, TAG, 'FACEDBG %{public}s', msg);
@@ -7267,7 +7282,10 @@ struct Index {
       if (scan === undefined || myToken !== this.faceToken) {
         return;
       }
-      this.faceCache.set(uri, scan);
+      // 第一百五十四轮：空结果不入缓存（否则以后永远命中「没有脸」）。
+      if (scan.rects.length > 0) {
+        this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
+      }
       if (this.spreadB >= 0 && this.spreadB < this.items.length &&
           this.items[this.spreadB].uri === uri) {
         this.rightFaceScan = scan;
@@ -7345,9 +7363,11 @@ struct Index {
       return;
     }
     const myToken: number = this.faceToken;
-    // key 只按 uri：同一张图不同解码档位的检测结论相同，但矩形坐标系不同，
-    // 换算时按 scan 自己的 width/height 归一 ⇒ 换档位不需要重新推理，也不会错位。
-    const key: string = uri;
+    // 第一百五十四轮：key 带 **算法版本**（FACE_ALGO_VER）。
+    //  之前 key 只是 uri —— 某张图在旧算法下被存了「空结果」后，升级到新算法也照样命中缓存、
+    //  永远不再重新检测（实机 R153 诊断行 `cache n=0` 就是这个现象）。
+    //  算法一变就 +1，旧缓存整体失效。
+    const key: string = FACE_ALGO_VER + '|' + uri;
     // ① 这张图已经扫描过 → 直接用原始矩形现算（零推理），框永不消失。
     const hit: FaceScan | undefined = this.faceCache.get(key);
     if (hit !== undefined) {
@@ -7384,7 +7404,7 @@ struct Index {
         ' step=' + res.failStep);
       if (myToken !== this.faceToken) {
         // 已切走：只把结论写进缓存（切回来直接命中），不改屏上状态。
-        if (scan !== undefined) {
+        if (scan !== undefined && scan.rects.length > 0) {
           this.faceCache.set(key, scan);
         }
         return;
@@ -7428,9 +7448,13 @@ struct Index {
     if (scan === undefined) {
       return;                                  // 服务不可用 / 超时：保持现状，不闪
     }
-    this.faceCache.set(uri, scan);
+    // 第一百五十四轮：只缓存**有脸**的结果；空结果只影响当前屏，不进缓存。
+    if (scan.rects.length > 0) {
+      this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
+    }
     this.faceScan = scan;
-    this.faceDiagSet('detect w=' + scan.width + ' h=' + scan.height + ' r=' + scan.rects.length);
+    this.faceDiagSet('detect w=' + scan.width + ' h=' + scan.height + ' r=' +
+      scan.rects.length + ' p=' + this.maxProbOf(scan.probs).toFixed(2));
     this.faceDispW = scan.width;
     this.faceDispH = scan.height;
     this.faceBoxUri = uri;
