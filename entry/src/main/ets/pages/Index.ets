@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R168';
+const ESC_BUILD_TAG: string = 'R170';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1553,6 +1553,11 @@ struct Index {
   @State faceDiag: string = 'face: idle';
   /** 第一百六十四轮：诊断串里显示「这是哪一张」（取文件名里最后一个数字段）。
    *  实机排查时能一眼看出「画面第 02 张 / 检测第 10 张」这类错配。 */
+  /** 当前主视图那张的 uri（越界返回空串）。第一百七十轮。 */
+  private curItemUri(): string {
+    return (this.cur >= 0 && this.cur < this.items.length) ? this.items[this.cur].uri : '';
+  }
+
   private shortNameOf(uri: string): string {
     const nm: string = baseName(uri);
     const m: RegExpMatchArray | null = nm.match(/^(\d+)/);
@@ -7506,11 +7511,22 @@ struct Index {
 
   /** 检测落地：写缓存 + 绑定当前图 + 换算上屏。 */
   private applyFaceScan(uri: string, token: number, scan: FaceScan | undefined): void {
-    if (token !== this.faceToken) {
-      return;                                  // 双保险：切走了就不碰屏上状态
-    }
     if (scan === undefined) {
       return;                                  // 服务不可用 / 超时：保持现状，不闪
+    }
+    // 第一百七十轮：**不再用 faceToken 作废结果**。
+    //  实机症状：「只有第一张打开的图有绿框，之后切换都没有」。
+    //  faceToken 在 showPreviewOf / 朝向刷新里 ++，而检测是异步的：切换、档位升级、
+    //  resize 任何一次都会让 token 变，于是**已经算出的人脸结果被丢弃**，
+    //  faceBoxUri 永远不更新 ⇒ 后续图永远不画框。
+    //  正确判据是「这张结果属于哪张图」，不是「中途有没有切过图」：
+    //  只要 uri 仍是当前这张（或它仍在并排里），结果就该采纳。
+    if (uri !== this.viewPixelUri && uri !== this.curItemUri()) {
+      // 结果属于一张已经离开屏幕的图：只写缓存，不碰屏上状态（切回来直接命中）。
+      if (scan.rects.length > 0) {
+        this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
+      }
+      return;
     }
     // 第一百五十四轮：只缓存**有脸**的结果；空结果只影响当前屏，不进缓存。
     if (scan.rects.length > 0) {
