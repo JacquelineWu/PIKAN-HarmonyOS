@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R184';
+const ESC_BUILD_TAG: string = 'R185';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7551,8 +7551,11 @@ struct Index {
       this.faceDispH = hit.height;
       this.faceBoxes = this.boxesOfScan(hit);
       {
-        const bx: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
-        this.facePaneVp = Math.round(bx.w) + 'x' + Math.round(bx.h);
+        // 第一百八十五轮：诊断也用与绘制**同源**的页框（并排时是半幅）。
+        const bxW: number = this.fitBoxWOf(LOUPE_PANE_LEFT, this.spreadShown());
+        const bxH: number = this.fitBoxHOf(this.spreadShown());
+        this.facePaneVp = Math.round(bxW) + 'x' + Math.round(bxH) +
+          (this.spreadShown() ? ' spread' : ' single');
         this.faceBox0 = this.faceBoxes.length > 0
           ? (Math.round(this.faceBoxes[0].x) + ',' + Math.round(this.faceBoxes[0].y) +
             ' s' + Math.round(this.faceBoxes[0].side)) : 'none';
@@ -7627,7 +7630,20 @@ struct Index {
   /** 原始扫描 → 当前页框下的正方形框（**纯换算**，零推理、幂等）。
    *  每次绘制都按当前页框算 ⇒ 窗口 / 适配方式变化后框自动跟上，永不漂移。 */
   private boxesOfScan(scan: FaceScan): Array<FaceBox> {
-    const box: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
+    // ★★★ 第一百八十五轮：**并排时必须用半幅页框**，不能用整页框。
+    //  旧写法固定 `fitPaneBoxOf(LOUPE_PANE_LEFT)` —— 那是「单张铺满画布」的框；
+    //  并排时左页只占半幅，框按整幅算会**整体偏大并跑到页框外**，
+    //  被容器裁掉后表现为「并排模式下绿框完全不显示」，而单张模式正常。
+    //  右页 rightFaceBoxesFor 一直是 `fitBoxWOf(..., true) + fitBoxHOf(true)`，
+    //  左页这里漏了 half，两页口径不一致 —— 这就是本轮的根因。
+    //  half 判据与绘制层 pageWFitLeft(spreadShown()) 完全一致，保证同源。
+    const half: boolean = this.spreadShown();
+    const base: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
+    const box: PaneBox = {
+      w: this.fitBoxWOf(LOUPE_PANE_LEFT, half),
+      h: this.fitBoxHOf(half),
+      align: base.align, clip: base.clip, s: base.s
+    };
     const boxes: Array<FaceBox> = faceBoxesOf(scan.rects, scan.probs,
       scan.width, scan.height, box.w, box.h);
     // 第一百六十五轮：把「原始 rect → 换算后的 vp 框 → 页框尺寸」全打出来。
@@ -7698,7 +7714,9 @@ struct Index {
     //   pane = 页框 vp 尺寸，b0 = 第一个框的 vp 坐标与边长，raw0 = 原始像素框。
     //   有这行就能判断：框被换算成 0/负数？落在页框外？还是页框本身算小了。
     {
-      const bx: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
+      // 第一百八十五轮：与绘制同源（并排时半幅）。
+      const bxW: number = this.fitBoxWOf(LOUPE_PANE_LEFT, this.spreadShown());
+      const bxH: number = this.fitBoxHOf(this.spreadShown());
       const bs: Array<FaceBox> = this.boxesOfScan(scan);
       const r0: string = scan.rects.length > 0
         ? (Math.round(scan.rects[0].left) + ',' + Math.round(scan.rects[0].top) + ' ' +
@@ -7706,7 +7724,8 @@ struct Index {
       this.faceBox0 = bs.length > 0
         ? (Math.round(bs[0].x) + ',' + Math.round(bs[0].y) + ' s' + Math.round(bs[0].side))
         : 'none';
-      this.facePaneVp = Math.round(bx.w) + 'x' + Math.round(bx.h);
+      this.facePaneVp = Math.round(bxW) + 'x' + Math.round(bxH) +
+        (this.spreadShown() ? ' spread' : ' single');
       this.faceRaw0 = r0;
     }
     this.faceDiagSet('detect[' + this.shortNameOf(uri) + '] cur=' + this.cur +
