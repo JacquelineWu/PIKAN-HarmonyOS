@@ -500,6 +500,19 @@ export class FaceDetectService {
     const k: number = Math.min(rawK > 0 ? rawK : 1, 4);
     const tw: number = Math.max(1, Math.round(w0 * k));
     const th: number = Math.max(1, Math.round(h0 * k));
+    // 第一百七十六轮：**宽高比自检**。实机出现 `in=147x1989`（原 960x1280，比例被毁），
+    //  说明 info 的宽或高本身不可信（HEIC/朝向下 getImageInfo 可能给出异常宽）。
+    //  这里做一道兜底：源图宽高比与「常识范围」严重不符时直接判定转换失败，
+    //  交给上层 trySameSize（原尺寸直送）或分区切片，而不是把畸形图喂给模型。
+    const aspect: number = w0 / h0;
+    if (!(aspect > 0.05 && aspect < 20)) {
+      hilog.warn(DOMAIN, TAG, 'face convert: absurd src aspect w0=' + w0 + ' h0=' + h0);
+      return { px: undefined, step: 'badAspect ' + w0 + 'x' + h0 };
+    }
+    if (tw < 32 || th < 32) {
+      hilog.warn(DOMAIN, TAG, 'face convert: degenerate target ' + tw + 'x' + th);
+      return { px: undefined, step: 'badTarget ' + tw + 'x' + th };
+    }
 
     // ---------- 路径 A：直接对源 PixelMap 做 scale（快，不需要 pack） ----------
     const a: FaceConvResult = await this.tryScaleOnly(src, info, k, tw, th);
@@ -510,38 +523,17 @@ export class FaceDetectService {
     return this.tryPackResize(src, info, k, tw, th, a.step);
   }
 
-  /** 路径 A：`editable` 副本 + scale；尺寸不符则作废。 */
+  /** 路径 A（第一百七十六轮起只是空壳）：不再用 `PixelMap.scale(k,k)`。
+   *
+   *  实机出现 `in=147x1989`（源 960x1280，宽高比被彻底破坏）：
+   *  scale 的参数语义在部分实现上是「相对自身像素比」，当副本的实际像素尺寸与
+   *  `info.size` 不一致时会得到完全错误的宽高比 —— 而且 `getImageInfo()` 校验还会通过。
+   *  统一改走 `tryPackResize`：用 ImageSource 的 **desiredSize（绝对像素）** 重建，
+   *  没有比例歧义，且能校验最终尺寸。
+   */
   private async tryScaleOnly(src: image.PixelMap, info: image.ImageInfo,
     k: number, tw: number, th: number): Promise<FaceConvResult> {
-    if (Math.abs(k - 1) <= 0.001) {
-      // 不需要缩放：直接复制一份 RGBA（用 readPixels 太重，这里交给路径 B）
-      return { px: undefined, step: 'noscale' };
-    }
-    // ⚠️ 第一百六十二轮：**必须先真正读出源图像素**，不能用空 ArrayBuffer 建图
-    //   （那会得到全黑图，模型永远 0 张 —— 这就是本次排查的根因）。
-    const copy: image.PixelMap | undefined = await this.cloneForDetect(src, info);
-    if (copy === undefined) {
-      return { px: undefined, step: 'copyA' };
-    }
-    if (copy === undefined) {
-      return { px: undefined, step: 'copyA' };
-    }
-    try {
-      await copy.scale(k, k);
-      const ci: image.ImageInfo = await copy.getImageInfo();
-      if (ci.size.width === tw && ci.size.height === th) {
-        return { px: copy, step: 'scaled' };
-      }
-      await copy.release();
-      return { px: undefined, step: 'scaleNoEffect' };
-    } catch (e) {
-      try {
-        await copy.release();
-      } catch (e2) {
-        // 忽略
-      }
-      return { px: undefined, step: 'scaleErr' };
-    }
+    return { px: undefined, step: 'skipScale' };
   }
 
   /** 路径 C：**原尺寸转 RGBA 直送**（不缩不扩）。
