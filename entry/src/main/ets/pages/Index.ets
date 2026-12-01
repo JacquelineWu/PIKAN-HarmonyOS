@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R166';
+const ESC_BUILD_TAG: string = 'R167';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -392,6 +392,9 @@ const CANVAS_BG: string = '#5F5F5F';
  *    5 → R164 送检图落盘核对 + 诊断串带图名（本次）
  */
 const FACE_ALGO_VER: number = 5;
+/** 第一百六十七轮：人脸框层渲染自检锚点（页框左上角画品红圆点）。
+ *  排查「有框数据但看不见」时置 true；确认后置 false。 */
+const FACE_DEBUG_DOT: boolean = true;
 const FACE_BOX_BORDER_W: number = 2;
 const FACE_BOX_COLOR: string = '#00E5A0';
 const FACE_BOX_RADIUS: number = 2;
@@ -10896,6 +10899,17 @@ struct Index {
     //    缩放只需与图片共用同一套变换，而图片的 scale 已经作用在它自己身上。
     if (this.faceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
+        // 第一百六十七轮：**渲染自检锚点** —— 在页框左上角画一个 8vp 的圆点。
+        //  用来区分「这一层没被渲染」（看不到点）与「框画到别处了」（有点没框）。
+        //  确认无误后把 FACE_DEBUG_DOT 置 false 即可。
+        if (FACE_DEBUG_DOT) {
+          Row()
+            .width(8)
+            .height(8)
+            .borderRadius(4)
+            .backgroundColor('#FF00FF')
+            .position({ x: 0, y: 0 })
+        }
         ForEach(this.faceBoxesFor(uri), (b: FaceBox) => {
           // 第一百四十三轮：用 4 条**实色边条**拼正方形，替代原来的 .border()。
           //  · border 画在组件边框内侧，宽度非整数 / 组件被布局压扁时会被压成 0px；
