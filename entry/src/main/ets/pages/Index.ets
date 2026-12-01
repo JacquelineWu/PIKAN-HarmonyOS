@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R172';
+const ESC_BUILD_TAG: string = 'R173';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7398,13 +7398,15 @@ struct Index {
    *   · 绘制层只认 `faceBoxesFor(uri)`：uri 对不上就不画。
    */
   private scheduleFaceDetect(uri: string, px: image.PixelMap): void {
+    // 第一百七十三轮：**进入即打标记**，这样诊断行能证明「这条路径有没有被走到」。
+    this.faceDiagSet('enter[' + this.shortNameOf(uri) + ']');
     if (this.textMode || this.playing || this.slideBlending) {
       this.faceDiagSet('skip(text=' + (this.textMode ? 1 : 0) + ' play=' + (this.playing ? 1 : 0) +
         ' fade=' + (this.slideBlending ? 1 : 0) + ')');
       return;
     }
     if (!bulkIoAllowed(this.restoreMode)) {
-      this.faceDiagSet('skip(ro=' + this.restoreMode + ')');
+      this.faceDiagSet('skip-ro[' + this.shortNameOf(uri) + '] ' + this.restoreMode);
       return;
     }
     // 第一百七十一轮：**px 可能已经失效**（预览缓存切换时被 release）。
@@ -7457,9 +7459,11 @@ struct Index {
     }
     // ② 同一张图正在检测中 → 不重复发（解码落地 / 上屏两条路会各来一次）。
     if (this.facePendingKey === key) {
+      this.faceDiagSet('dup[' + this.shortNameOf(uri) + ']');
       return;
     }
     this.facePendingKey = key;
+    this.faceDiagSet('send[' + this.shortNameOf(uri) + ']');
     // 只有**换成另一张图**才清空；同一张图的不同档位重解不得把已显示的框抹掉
     // （那正是「绿色框随机出现又一闪而过」的成因：解码升级 / resize 重解都会走这里）。
     if (this.faceBoxUri !== uri) {
