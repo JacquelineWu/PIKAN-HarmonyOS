@@ -166,6 +166,18 @@ export class FaceDetectService {
     if (tried > 1) {
       hilog.info(DOMAIN, TAG, 'face detect: tried %{public}d edges, still none', tried);
     }
+    // 阶梯全失败 → 最后再试一次「原尺寸直送」（不缩不扩）。大图里人脸占比更大，
+    // 有些设备上这条路反而能出结果（实机 R151 的 1924×2560 缩放大图就曾是 0 张）。
+    const raw: FaceConvResult = await this.trySameSize(src, info);
+    if (raw.px !== undefined) {
+      const r: FaceDetectResult = await this.detectWith(raw.px, info, FACE_INPUT_EDGES[0]);
+      if (r.rects.length > 0) {
+        return r;
+      }
+      last = r;
+    } else {
+      last.failStep = raw.step;
+    }
     return last;
   }
 
@@ -292,6 +304,80 @@ export class FaceDetectService {
       }
       return { px: undefined, step: 'scaleErr' };
     }
+  }
+
+  /** 路径 C：**原尺寸转 RGBA 直送**（不缩不扩）。
+   *  实机 R151：1924×2560 送检仍 r=0 —— 说明模型对「大分辨率 + 缩放到 2560」这条路不买账，
+   *  或大图里人脸占比太小。直接把原图解成 RGBA（尺寸不变）送检，是最后一条、也是最保守的路：
+   *  模型拿到的是「它自己最习惯的 1:1 像素比例」。 */
+  private async trySameSize(src: image.PixelMap, info: image.ImageInfo): Promise<FaceConvResult> {
+    let copy: image.PixelMap | undefined = undefined;
+    try {
+      copy = await image.createPixelMap(new ArrayBuffer(Math.max(4, src.getPixelBytesNumber())), {
+        size: { width: info.size.width, height: info.size.height },
+        srcPixelFormat: info.pixelFormat,
+        pixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: false
+      });
+      if (copy === undefined) {
+        return { px: undefined, step: 'sameA' };
+      }
+      const ci: image.ImageInfo = await copy.getImageInfo();
+      if (ci.size.width === info.size.width && ci.size.height === info.size.height) {
+        return { px: copy, step: 'sameSize' };
+      }
+      try {
+        await copy.release();
+      } catch (e) {
+        // 忽略
+      }
+      return { px: undefined, step: 'sameMismatch' };
+    } catch (e) {
+      return { px: undefined, step: 'sameErr' };
+    }
+  }
+
+  /** 对「已准备好的送检图」执行一次 detect（不负责转换）。 */
+  private async detectWith(px: image.PixelMap, info: image.ImageInfo,
+    edge: number): Promise<FaceDetectResult> {
+    const out: FaceDetectResult = {
+      ok: false, width: 0, height: 0, rects: [], probs: [],
+      inputW: 0, inputH: 0, srcFormat: Number(info.pixelFormat), converted: true,
+      failStep: 'none'
+    };
+    const pi: image.ImageInfo | undefined = await this.infoOf(px);
+    out.width = pi !== undefined ? pi.size.width : info.size.width;
+    out.height = pi !== undefined ? pi.size.height : info.size.height;
+    out.inputW = out.width;
+    out.inputH = out.height;
+    try {
+      const visionInfo: faceDetector.VisionInfo = { pixelMap: px };
+      const faces: Array<faceDetector.Face> =
+        await this.withTimeout(faceDetector.detect(visionInfo), FACE_DETECT_TIMEOUT_MS);
+      for (let i = 0; i < faces.length; i++) {
+        const f: faceDetector.Face = faces[i];
+        if (f === undefined || f === null || f.rect === undefined) {
+          continue;
+        }
+        out.rects.push(f.rect);
+        out.probs.push(f.probability);
+      }
+      out.ok = true;
+      out.failStep = 'ok';
+      hilog.info(DOMAIN, TAG, 'face detect: %{public}d faces in %{public}dx%{public}d',
+        out.rects.length, out.width, out.height);
+    } catch (e) {
+      const err: BusinessError = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'face detect failed: %{public}s', JSON.stringify(err));
+      out.failStep = 'detectErr ' + (err.code !== undefined ? err.code : '?');
+    } finally {
+      try {
+        await px.release();
+      } catch (e) {
+        // 忽略
+      }
+    }
+    return out;
   }
 
   /** 路径 B：packToData(JPEG) → createImageSource → createPixelMap(desiredSize)。 */
