@@ -276,7 +276,7 @@ import { FC_ACT_OPEN, FC_ACT_DETAIL, FC_ACT_REVEAL, FC_ACT_COPY_PATH, FC_ACT_COP
   FcMenuItem, FcMenuPos } from '../common/FileContextMenu';
 // 第七十六轮：预览区「相片右键菜单 / EXIF 图标 / EXIF 资料框 / 预览模式」唯一真值源。
 // 第一百零七轮：菜单改为「1 个动作 + 4 个滑动开关」，本文件只负责渲染与接线。
-import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
+import { PM_ACT_EXIF, PM_ACT_PROBE, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY,
   PM_MENU_W, PM_MENU_ITEM_H, PM_MENU_TITLE_H, PM_MENU_PAD_V, PM_MENU_PAD_H,
   PM_SWITCH_W, PM_SWITCH_H, PM_SWITCH_GAP,
@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R160';
+const ESC_BUILD_TAG: string = 'R161';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -12932,6 +12932,54 @@ struct Index {
   }
 
   // ==================================================================
+  /** 第一百六十一轮：把「人脸检测送检图」导出到用户选的目录。
+   *
+   *  为什么需要：本机（HarmonyOS PC）没有可用的 hdc 调试通道，而写系统相册需要
+   *  WRITE_IMAGEVIDEO 权限（本工程未声明）⇒ 两条路都走不通。
+   *  这里用 DocumentViewPicker 的 SAVE 模式让用户自己选位置 —— **不需要任何权限**，
+   *  用户选哪就存哪，之后在文件管理器里直接能打开。
+   *
+   *  送检图本身由 FaceDetectService.dumpProbe 写在应用 cacheDir，本方法只做「复制出去」。
+   */
+  private async exportFaceProbe(): Promise<void> {
+    const srcPath: string = faceDetectService.probeFilePath();
+    if (srcPath.length === 0) {
+      this.status = '还没有送检图：请先打开一张照片，等检测跑完再试';
+      return;
+    }
+    try {
+      // 注意：局部变量不能叫 picker —— 会遮蔽上面对 '@ohos.file.picker' 的模块导入。
+      const dvp: picker.DocumentViewPicker = new picker.DocumentViewPicker();
+      const opts: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+      opts.newFileNames = ['face_probe.png'];
+      const uris: Array<string> = await dvp.save(opts);
+      if (uris === undefined || uris.length === 0) {
+        return;                                  // 用户取消
+      }
+      // 读沙箱里的 PNG，写出到用户选的 URI
+      const src: fs.File = fs.openSync(srcPath, fs.OpenMode.READ_ONLY);
+      let buf: ArrayBuffer = new ArrayBuffer(0);
+      try {
+        const st: fs.Stat = fs.statSync(src.fd);
+        buf = new ArrayBuffer(st.size);
+        fs.readSync(src.fd, buf);
+      } finally {
+        fs.closeSync(src);
+      }
+      const dst: fs.File = fs.openSync(uris[0],
+        fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(dst.fd, buf);
+      } finally {
+        fs.closeSync(dst);
+      }
+      this.status = '已导出送检图：' + uris[0];
+    } catch (e) {
+      const err: BusinessError = e as BusinessError;
+      this.status = '导出送检图失败：' + (err.message !== undefined ? err.message : '');
+    }
+  }
+
   // 第六十四轮：左栏目录内容量统计 / 展示 / 缓存 / 空闲调度
   //
   // 只在这里碰磁盘：真异步 fs.listFile（非递归、listNum:0），与 openFolder
@@ -13657,6 +13705,11 @@ struct Index {
   private onPictureMenuAction(act: string): void {
     this.markUserActive();
     if (!pmHasActOf(act)) {
+      return;
+    }
+    // 第一百六十一轮：两个纯动作（EXIF / 导出送检图）从这里分发，开关项仍走 onPmSwitch。
+    if (act === PM_ACT_PROBE) {
+      this.exportFaceProbe();
       return;
     }
     if (act !== PM_ACT_EXIF) {

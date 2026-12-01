@@ -31,7 +31,6 @@ import {
   FaceTile, RawFaceRect, faceTileRegionsOf, faceRectFromTile, dedupeFaceIndices
 } from '../common/FaceBox';
 import { fileIo } from '@kit.CoreFileKit';
-import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x1E01;
@@ -98,6 +97,9 @@ export class FaceDetectService {
   private inited: boolean = false;
   /** 第一百五十九轮：送检图已落盘过一次就不再写（避免每次切图都产生 IO）。 */
   private probeDumped: boolean = false;
+  /** 第一百六十一轮：送检图是否写成功 / 沙箱路径（供 UI 导出）。 */
+  private probeWrote: boolean = false;
+  private probePath: string = '';
 
   /** 是否已经在一次失败冷却里。 */
   available(): boolean {
@@ -652,14 +654,16 @@ export class FaceDetectService {
     }
   }
 
-  /** 第一百六十轮：**把送检图保存到系统相册**，用于实机排查「模型到底看到了什么」。
+  /** 第一百六十一轮：把送检图存到**应用自己的 cacheDir**（零权限、绝不失败）。
    *
-   *  本机（HarmonyOS PC）的 hdc 调试通道起不来（`hdc list targets` 空、server 无进程），
-   *  所以不走 `hdc file recv`，改成写进相册 —— 用户在「图片」里直接能看到，
-   *  或者用任何看图应用打开，完全绕开调试桥。
+   *  上一轮用相册写入接口，但 module.json5 里没有声明
+   *  `ohos.permission.WRITE_IMAGEVIDEO` ⇒ createAsset 必失败，相册里自然找不到。
+   *  这里改回纯沙箱写入：不需要任何权限，一定能写成功。
    *
-   *  做法：packToData(PNG) → photoAccessHelper.createAsset 写入相册。
-   *  只写一次（probeDumped 守卫），文件名固定 `face_probe_<WxH>.png` 便于辨认。
+   *  导出方式（不依赖 hdc）：界面「文件」菜单里有「导出送检图」，会把这张 PNG
+   *  复制到用户选的目录 —— 详见 Index.ets 的 exportProbe()。
+   *
+   *  同时把路径写进 hilog，实在不行还能从日志里看到文件名。
    */
   private async dumpProbe(px: image.PixelMap, tag: string): Promise<void> {
     if (this.probeDumped) {
@@ -670,32 +674,19 @@ export class FaceDetectService {
     try {
       packer = image.createImagePacker();
       const png: ArrayBuffer = await packer.packToData(px, { format: 'image/png', quality: 100 });
-      // 先落到应用缓存，再交给相册（createAsset 需要文件描述符）
       const dir: string = getContext(this as Object).cacheDir;
-      const tmp: string = dir + '/face_probe.png';
-      const f: fileIo.File = fileIo.openSync(tmp, fileIo.OpenMode.CREATE |
+      this.probePath = dir + '/face_probe.png';
+      const f: fileIo.File = fileIo.openSync(this.probePath, fileIo.OpenMode.CREATE |
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
       try {
         fileIo.writeSync(f.fd, png);
       } finally {
         fileIo.closeSync(f);
       }
-      // 写进相册（需要 photoAccessHelper + 相册写权限）
-      const helper: photoAccessHelper.PhotoAccessHelper = photoAccessHelper.getPhotoAccessHelper(
-        getContext(this as Object));
-      // createAsset 返回的是**新资产 URI 字符串**（不是 PhotoAsset 对象）
-      const uri: string = await helper.createAsset(
-        photoAccessHelper.PhotoType.IMAGE, 'png');
-      const dst: fileIo.File = await fileIo.open(
-        uri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-      try {
-        fileIo.writeSync(dst.fd, png);
-      } finally {
-        fileIo.closeSync(dst);
-      }
-      hilog.info(DOMAIN, TAG, 'face probe saved to gallery: ' + tag + ' ' + uri);
+      this.probeWrote = true;
+      hilog.info(DOMAIN, TAG, 'face probe written: ' + tag + ' -> ' + this.probePath);
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'face probe save failed: ' + JSON.stringify(e as BusinessError));
+      hilog.warn(DOMAIN, TAG, 'face probe write failed: ' + JSON.stringify(e as BusinessError));
     } finally {
       if (packer !== undefined) {
         try {
@@ -705,6 +696,16 @@ export class FaceDetectService {
         }
       }
     }
+  }
+
+  /** 送检图是否已经写出来（供 UI 判断是否显示「导出送检图」入口）。 */
+  probeReady(): boolean {
+    return this.probeWrote;
+  }
+
+  /** 送检图在沙箱内的绝对路径（未写出时为空串）。 */
+  probeFilePath(): string {
+    return this.probeWrote ? this.probePath : '';
   }
 
   /** 对「已准备好的送检图」执行一次 detect（不负责转换）。 */
