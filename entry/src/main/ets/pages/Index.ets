@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R177';
+const ESC_BUILD_TAG: string = 'R178';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1555,6 +1555,45 @@ struct Index {
   @State faceDiag: string = 'face: idle';
   /** 第一百六十四轮：诊断串里显示「这是哪一张」（取文件名里最后一个数字段）。
    *  实机排查时能一眼看出「画面第 02 张 / 检测第 10 张」这类错配。 */
+  /** 第一百七十八轮：两个 uri 是否指向**同一张图**。
+   *
+   *  不比对全串 —— 同一张图在不同路径下可能形态不同：
+   *    · `file://media/Photo/518/IMG_x/01_xxx.jpg`
+   *    · `/storage/Users/.../01_xxx.jpg`
+   *    · 带 `?` 参数 / 百分号编码
+   *  统一做法：去 `?` 之后的部分、去 `file://`、逐段 decodeURIComponent，
+   *  再比较**末段文件名**。文件名相同即视为同一张（同一目录下不会重名）。
+   */
+  private samePictureOf(a: string, b: string): boolean {
+    if (a === b) {
+      return true;
+    }
+    if (a.length === 0 || b.length === 0) {
+      return false;
+    }
+    const norm = (u: string): string => {
+      let s: string = u;
+      const q: number = s.indexOf('?');
+      if (q >= 0) {
+        s = s.substring(0, q);
+      }
+      if (s.startsWith('file://')) {
+        s = s.substring(7);
+      }
+      const cut: number = s.lastIndexOf('/');
+      let nm: string = cut >= 0 ? s.substring(cut + 1) : s;
+      try {
+        nm = decodeURIComponent(nm);
+      } catch (e) {
+        // 非法编码：保留原样
+      }
+      return nm;
+    };
+    const na: string = norm(a);
+    const nb: string = norm(b);
+    return na.length > 0 && na === nb;
+  }
+
   /** 当前主视图那张的 uri（越界返回空串）。第一百七十轮。 */
   private curItemUri(): string {
     return (this.cur >= 0 && this.cur < this.items.length) ? this.items[this.cur].uri : '';
@@ -7548,7 +7587,11 @@ struct Index {
     //  这段时间回来的**旧图结果**如果被采纳，就会把 faceBoxUri 写成旧图，
     //  于是新图永远认为「框不属于我」⇒ 不画。
     //  curItemUri 是「用户当前选中的那张」，切图时立刻变，没有窗口期。
-    if (uri !== this.curItemUri()) {
+    // 第一百七十八轮：判据从「uri 全串相等」放宽为「**同一张图的判定**」。
+    //  实机 `draw=mismatch(红毛衣女士≠03)`：两个 uri 字符串形态不同（编码 / 前缀 / 目录段），
+    //  但它们指向同一张图。全串比较会把同一张图判成不同 ⇒ 永远不画。
+    //  改用 samePictureOf()：解码后比对「去参数 + 去前缀 + 解码百分号」的末段路径。
+    if (!this.samePictureOf(uri, this.curItemUri())) {
       // 结果属于一张已经离开屏幕的图：只写缓存，不碰屏上状态（切回来直接命中）。
       if (scan.rects.length > 0) {
         this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
@@ -7611,9 +7654,11 @@ struct Index {
     }
     // 第一百七十五轮：绘制层自检。**不能在 build 路径里改 @State**（会触发循环渲染），
     //  所以只把结论写进一个普通字段，由诊断行的 Text 每次 build 时现读。
-    if (this.faceBoxUri !== uri || this.faceScan === undefined) {
-      this.faceDrawWhy = 'uri-mismatch(' + this.shortNameOf(this.faceBoxUri) + '≠' +
-        this.shortNameOf(uri) + ') scan=' + (this.faceScan === undefined ? 0 : 1);
+    if (!this.samePictureOf(this.faceBoxUri, uri) || this.faceScan === undefined) {
+      const tailOf = (u: string): string => u.length > 26 ? '…' + u.slice(u.length - 26) : u;
+      this.faceDrawWhy = 'mismatch A=' + tailOf(this.faceBoxUri) + ' B=' + tailOf(uri) +
+        ' scan=' + (this.faceScan === undefined ? 0 : 1) +
+        ' same=' + (this.samePictureOf(this.faceBoxUri, uri) ? 1 : 0);
       return [];
     }
     this.faceDrawWhy = 'ok';
