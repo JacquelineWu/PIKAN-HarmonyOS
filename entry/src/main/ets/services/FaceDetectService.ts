@@ -140,17 +140,23 @@ export class FaceDetectService {
     }
     const srcLong: number = Math.max(info.size.width, info.size.height);
     let last: FaceDetectResult = empty;
+    let tried: number = 0;
     for (let i: number = 0; i < FACE_INPUT_EDGES.length; i++) {
       const edge: number = FACE_INPUT_EDGES[i];
-      // 已经比这一档还小：说明原图本身就小，后续更大的档不会带来更多信息 ⇒ 只试一次。
-      if (i > 0 && srcLong <= FACE_INPUT_EDGES[i - 1]) {
-        break;
-      }
+      // ⚠️ 第一百四十八轮：**不再因为「原图比这一档小」就跳过放大**。
+      //  实机截图 `in=960x1280 n=0`（R147 包）：原图长边 1280，第一档正好等于原图，
+      //  旧逻辑在 i>0 时因 srcLong <= 上一档 直接 break ⇒ 只送检一次就收工，
+      //  小脸永远没机会被放大后再试。现在「检不到就往上插值放大再试」，
+      //  小脸在大图里更容易过模型的最小尺寸门槛。
       const r: FaceDetectResult = await this.detectAtEdge(src, info, edge);
       last = r;
+      tried++;
       if (r.ok && r.rects.length > 0) {
         return r;
       }
+    }
+    if (tried > 1) {
+      hilog.info(DOMAIN, TAG, 'face detect: tried %{public}d edges, still none', tried);
     }
     return last;
   }
@@ -259,7 +265,13 @@ export class FaceDetectService {
       }
       const long: number = w > h ? w : h;
       const want: number = (targetEdge > 0 && Number.isFinite(targetEdge)) ? targetEdge : long;
-      const k: number = long > want ? (want / long) : 1;
+      // ⚠️ 第一百四十八轮：允许**插值放大**（k > 1）。
+      //  原来 `long > want ? want/long : 1` 意味着「原图比目标档小就保持原尺寸」，
+      //  于是 960×1280 的图在 1920/2560 档位下根本没被放大，阶梯形同虚设。
+      //  人脸检测对小脸很敏感，插值放大后更容易过最小尺寸门槛（代价是慢一点）。
+      //  上限保护：最大放大 4×，避免把 200px 的图硬撑到 2560。
+      const rawK: number = want / long;
+      const k: number = Math.min(rawK > 0 ? rawK : 1, 4);
       let out: image.PixelMap = full;
       if (k < 0.999) {
         // ③ 等比缩放（我们自己算 k，两轴同一个系数 ⇒ 不可能被拉成正方形）
