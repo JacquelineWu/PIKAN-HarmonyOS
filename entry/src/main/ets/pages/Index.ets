@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R146';
+const ESC_BUILD_TAG: string = 'R147';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -10853,10 +10853,17 @@ struct Index {
    *  因此这里直接读状态字段、用 `!` 做非空断言。 */
   @Builder
   previewImage(uri: string, token: number, half: boolean) {
+    // 第一百四十七轮：人脸框层必须是外层 Stack 的**第一个子组件**。
+    //  之前把它写在「外层 Stack 属性链（.onMouse 之后）」的位置 —— 那样它会被 ArkUI 当成
+    //  上一个组件的属性链的一部分，**不会生成独立组件节点** ⇒ 框永远画不出来
+    //  （检测、坐标、样式全都正常，只有渲染节点不存在）。
     // 第一百二十五轮：这一页变成「图 + 底部档案名条」两段。
     // 第一百二十六轮：名条改成**无底色浮层** —— 外层因此改回 Stack，
     // 名条与图片以同一个原点（页框左上角）叠放，并排与单张走**完全同一套**代码。
     Stack({ alignContent: Alignment.TopStart }) {
+    // 人脸框（外层 Stack 的第一个子组件，与图片同一坐标系 / 同一可见裁切框）。
+    // 画在图片**之前**也能叠在上面，因为它是绝对定位 + zIndex(2)。
+    this.faceBoxLayer(uri);
     // 第一百三十轮：内层容器**铺满容器那一轴**（宽度 / 高度 / 双轴，按适配方式），
     // 溢出部分由外层页面裁切；`alignContent: Center` 让溢出的那一轴等量裁切（上下 / 左右各一半）。
     Stack({ alignContent: this.paneAlignOf() }) {
@@ -10961,11 +10968,6 @@ struct Index {
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_LEFT))
     // 第一百零六轮：右键先在这里判「按在哪一页」，锁定菜单目标；其余事件原样交给放大镜通道。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_LEFT, half))
-
-      // 第一百四十二轮：人脸框层挂在**外层** Stack（= 与图片同一个坐标系、同一个可见裁切框）。
-      // 之前放在内层 Stack 里，而内层 Stack 的尺寸是「可见绘制区」且居中——框坐标却是
-      // 相对**页框**左上角算的，两者原点/尺寸不一致，框整体被推到裁切区外 ⇒ 一个框都看不到。
-      this.faceBoxLayer(uri);
 
       // 左上角档案名（第一百二十九轮：受右键菜单「显示档案名」开关控制）。
       if (this.showImageName) {
@@ -11102,6 +11104,8 @@ struct Index {
     // 第一百二十五轮：与左页同构 —— 图 + 底部名条，名条取**右页自己**那张的名字。
     // 第一百二十六轮：外层 Stack，名条为无底色浮层，与左页逐条一致。
     Stack({ alignContent: Alignment.TopStart }) {
+    // 第一百四十七轮：右页人脸框同样是外层 Stack 的第一个子组件（见左页注释）。
+    this.rightFaceBoxLayer(uri);
     // 第一百三十轮：与左页同构 —— 内层铺满容器那一轴、居中，溢出由外层页面代裁。
     Stack({ alignContent: this.paneAlignOf() }) {
       if (this.rightPixelMap !== undefined) {
@@ -11149,9 +11153,6 @@ struct Index {
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_RIGHT))
     // 第一百零六轮：右页右键 → 菜单锁到右页那张（左页仍锁 cur），互不串数据。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_RIGHT, half))
-
-      // 第一百四十二轮：右页人脸框同样挂在**外层** Stack（与右页图片同一坐标系 / 同一裁切框）。
-      this.rightFaceBoxLayer(uri);
 
       if (this.showImageName) {
         this.spreadNameBar(uri, this.pageWFitRight(half), half)
