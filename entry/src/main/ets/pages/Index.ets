@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R182';
+const ESC_BUILD_TAG: string = 'R183';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1528,6 +1528,15 @@ struct Index {
   /** 第一百三十七轮：Core Vision Kit 人脸检测 —— 当前页命中的正方形框（相对页框左上角，vp）。
    *  空数组 = 无人脸 ⇒ 不画任何边框（用户要求）。检测在后台跑，绝不阻塞上屏。 */
   @State faceBoxes: Array<FaceBox> = [];
+  /** 第一百八十三轮：**人脸框渲染版本号**。
+   *
+   *  faceScan / faceBoxUri / faceBoxIdx 都是普通字段（不是 @State），
+   *  更新它们**不会让 UI 重新 build**。而 faceBoxLayer 是 @Builder，
+   *  里面对 faceBoxesFor(uri) 的调用只在 build 时求值一次。
+   *  于是实机现象就是：**打开图片时框不出现，切换「并排/单张」后才出现**
+   *  —— 因为切模式改的是 @State previewMode，恰好触发了那次 build。
+   *  这里加一个专门的 @State 版本号：任何一次「框该变了」都 ++，驱动重新渲染。 */
+  @State faceRev: number = 0;
   /** 第一百六十六轮：框换算诊断（本机无 hdc，只能上屏）—— 第一个框的 vp 坐标 / 页框 vp 尺寸 / 原始像素框。 */
   @State faceBox0: string = '';
   @State facePaneVp: string = '';
@@ -7417,6 +7426,7 @@ struct Index {
     if (hit !== undefined) {
       this.rightFaceScan = hit;
       this.rightFaceUri = uri;
+      this.faceRev++;          // 第一百八十三轮：右页结果落地也要重绘
       return;
     }
     if (this.rightFacePending === uri) {
@@ -7440,6 +7450,7 @@ struct Index {
           this.items[this.spreadB].uri === uri) {
         this.rightFaceScan = scan;
         this.rightFaceUri = uri;
+        this.faceRev++;        // 第一百八十三轮
       }
     }).catch(() => {
       if (this.rightFacePending === uri) {
@@ -7468,6 +7479,7 @@ struct Index {
   private clearRightFace(): void {
     this.rightFaceScan = undefined;
     this.rightFaceUri = '';
+    this.faceRev++;            // 第一百八十三轮
     this.rightFacePending = '';
   }
 
@@ -7530,6 +7542,8 @@ struct Index {
     if (hit !== undefined) {
       this.faceScan = hit;
       this.faceBoxUri = uri;
+      // 第一百八十三轮：缓存命中同样要 ++（这条路径之前完全不触发重绘）。
+      this.faceRev++;
       // 第一百八十二轮：下标与 uri 一起写，保持两者同步。
       const hIdx: number = this.indexOfItemUri(uri);
       this.faceBoxIdx = hIdx >= 0 ? hIdx : this.cur;
@@ -7672,6 +7686,8 @@ struct Index {
     //  缓存分支有写（所以命中缓存时偶尔能看到框）。
     //  实机表现：诊断行 `detect[03] r=1 b0=468,364 s129`（一切正常）但画面无框。
     this.faceBoxUri = uri;
+    // 第一百八十三轮：结果落地 → 版本号 ++，让 @Builder 重新求值（否则不会重绘）。
+    this.faceRev++;
     // 第一百八十二轮：下标与 uri 一起写。查不到下标说明这张不在列表里，退回 cur。
     {
       const nIdx: number = this.indexOfItemUri(uri);
@@ -7711,6 +7727,7 @@ struct Index {
     }
     this.faceBoxUri = '';
     this.faceBoxIdx = -1;
+    this.faceRev++;          // 第一百八十三轮：清空也要重绘（否则旧框会留在屏幕上）
     this.faceDispW = 0;
     this.faceDispH = 0;
   }
@@ -11075,7 +11092,11 @@ struct Index {
     //    偏移 —— zoom=1 时还算能看见，一旦 zoom ≠ 1 就整体飘出页框、被容器 clip 掉，
     //    表现就是「检测到人脸但框完全不显示」。框坐标本来就是 vp（未缩放），
     //    缩放只需与图片共用同一套变换，而图片的 scale 已经作用在它自己身上。
-    if (this.faceBoxesFor(uri).length > 0) {
+    // 第一百八十三轮：**先读一次 faceRev 建立依赖**。
+    //  faceBoxesFor() 内部读的是普通字段，ArkUI 观察不到；这里把 @State 版本号
+    //  真正读进构建过程（faceRev + faceBoxesFor(...).length），检测落地 / 清空时
+    //  ++ 才会触发这一层的重新 build。@Builder 里不能写 return，所以用条件表达式。
+    if (this.faceRev + this.faceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         // 第一百六十七轮：**渲染自检锚点** —— 在页框左上角画一个 8vp 的圆点。
         //  用来区分「这一层没被渲染」（看不到点）与「框画到别处了」（有点没框）。
@@ -11122,7 +11143,8 @@ struct Index {
    *  rightFaceBoxesFor(uri)（右页自己的扫描、右页自己的页框换算）。 */
   @Builder
   rightFaceBoxLayer(uri: string) {
-    if (this.rightFaceBoxesFor(uri).length > 0) {
+    // 第一百八十三轮：与左页同口径 —— 读 faceRev 建立依赖，否则右页同样不会自动重绘。
+    if (this.faceRev + this.rightFaceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         ForEach(this.rightFaceBoxesFor(uri), (b: FaceBox) => {
           ForEach(faceEdgesOf(b, FACE_EDGE_MIN_VP), (e: FaceEdge) => {
