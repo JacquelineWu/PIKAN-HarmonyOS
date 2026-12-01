@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R185';
+const ESC_BUILD_TAG: string = 'R186';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -11101,7 +11101,7 @@ struct Index {
    *  绘制：空心正方形 + 浅色描边（压亮图也看得见），Transparent ⇒ 不截任何事件。
    *  没人脸时整层不渲染（条件渲染，不占位、不进无障碍树）。 */
   @Builder
-  faceBoxLayer(uri: string) {
+  faceBoxLayer(uri: string, rev: number) {
     // 框每帧按**当前页框**现算（faceBoxesFor → boxesOfScan），只依赖 @State
     // （画布尺寸 / 适配方式 / 缩放 / 旋转），窗口一动下一次 build 自动跟上。
     //
@@ -11111,11 +11111,13 @@ struct Index {
     //    偏移 —— zoom=1 时还算能看见，一旦 zoom ≠ 1 就整体飘出页框、被容器 clip 掉，
     //    表现就是「检测到人脸但框完全不显示」。框坐标本来就是 vp（未缩放），
     //    缩放只需与图片共用同一套变换，而图片的 scale 已经作用在它自己身上。
-    // 第一百八十三轮：**先读一次 faceRev 建立依赖**。
-    //  faceBoxesFor() 内部读的是普通字段，ArkUI 观察不到；这里把 @State 版本号
-    //  真正读进构建过程（faceRev + faceBoxesFor(...).length），检测落地 / 清空时
-    //  ++ 才会触发这一层的重新 build。@Builder 里不能写 return，所以用条件表达式。
-    if (this.faceRev + this.faceBoxesFor(uri).length > 0) {
+    // ★★★ 第一百八十六轮：**用参数 rev 而不是读 this.faceRev**。
+    //  @Builder 是**按值传参**：只有参数变化才会重新执行 builder 体。
+    //  上一轮把 `this.faceRev` 写在条件表达式里「建立依赖」，实测**无效** ——
+    //  这个读取没有参与任何组件属性，ArkUI 不把它记为依赖，
+    //  于是检测落地后这一层根本不重建（实机：只有切模式才刷新）。
+    //  现在 faceRev 走**显式参数**：调用点传 this.faceRev，值一变 builder 必然重跑。
+    if (rev >= 0 && this.faceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         // 第一百六十七轮：**渲染自检锚点** —— 在页框左上角画一个 8vp 的圆点。
         //  用来区分「这一层没被渲染」（看不到点）与「框画到别处了」（有点没框）。
@@ -11145,7 +11147,10 @@ struct Index {
       // 显式占满页框：Stack 没有自身尺寸时，子节点 position 的落点不稳定。
       .width(this.pageWFitLeft(this.spreadShown()))
       .height(this.pageH(this.spreadShown()))
-      .zIndex(2)
+      // 第一百八十六轮：把 rev 也**落到一个真实属性**上（zIndex 加极小数），
+      //  双保险 —— 即使某个 ArkUI 版本对「仅用于条件的参数」不敏感，
+      //  属性值变化也必然触发这一层的重新布局。
+      .zIndex(2 + (rev % 1000) * 0.0001)
       .hitTestBehavior(HitTestMode.Transparent)
     }
   }
@@ -11161,9 +11166,9 @@ struct Index {
    *  与左页同一套绘制口径（position + 单框自缩放 + Transparent），只是取
    *  rightFaceBoxesFor(uri)（右页自己的扫描、右页自己的页框换算）。 */
   @Builder
-  rightFaceBoxLayer(uri: string) {
-    // 第一百八十三轮：与左页同口径 —— 读 faceRev 建立依赖，否则右页同样不会自动重绘。
-    if (this.faceRev + this.rightFaceBoxesFor(uri).length > 0) {
+  rightFaceBoxLayer(uri: string, rev: number) {
+    // 第一百八十六轮：与左页同口径 —— **faceRev 走显式参数**才能真正驱动重建。
+    if (rev >= 0 && this.rightFaceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         ForEach(this.rightFaceBoxesFor(uri), (b: FaceBox) => {
           ForEach(faceEdgesOf(b, FACE_EDGE_MIN_VP), (e: FaceEdge) => {
@@ -11177,7 +11182,8 @@ struct Index {
       }
       .width(this.pageWFitRight(true))
       .height(this.pageH(true))
-      .zIndex(2)
+      // 第一百八十六轮：与左页同口径，rev 落到真实属性上做双保险。
+      .zIndex(2 + (rev % 1000) * 0.0001)
       .hitTestBehavior(HitTestMode.Transparent)
     }
   }
@@ -11200,7 +11206,7 @@ struct Index {
     Stack({ alignContent: Alignment.TopStart }) {
     // 人脸框（外层 Stack 的第一个子组件，与图片同一坐标系 / 同一可见裁切框）。
     // 画在图片**之前**也能叠在上面，因为它是绝对定位 + zIndex(2)。
-    this.faceBoxLayer(uri);
+    this.faceBoxLayer(uri, this.faceRev);
     // 第一百三十轮：内层容器**铺满容器那一轴**（宽度 / 高度 / 双轴，按适配方式），
     // 溢出部分由外层页面裁切；`alignContent: Center` 让溢出的那一轴等量裁切（上下 / 左右各一半）。
     Stack({ alignContent: this.paneAlignOf() }) {
@@ -11442,7 +11448,7 @@ struct Index {
     // 第一百二十六轮：外层 Stack，名条为无底色浮层，与左页逐条一致。
     Stack({ alignContent: Alignment.TopStart }) {
     // 第一百四十七轮：右页人脸框同样是外层 Stack 的第一个子组件（见左页注释）。
-    this.rightFaceBoxLayer(uri);
+    this.rightFaceBoxLayer(uri, this.faceRev);
     // 第一百三十轮：与左页同构 —— 内层铺满容器那一轴、居中，溢出由外层页面代裁。
     Stack({ alignContent: this.paneAlignOf() }) {
       if (this.rightPixelMap !== undefined) {
