@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R174';
+const ESC_BUILD_TAG: string = 'R175';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1532,6 +1532,8 @@ struct Index {
   @State faceBox0: string = '';
   @State facePaneVp: string = '';
   @State faceRaw0: string = '';
+  /** 第一百七十五轮：绘制层为什么没画（'ok' = 正常；用于上屏自检，普通字段不进 build 依赖）。 */
+  faceDrawWhy: string = '';
   /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
   private faceBoxUri: string = '';
   /** 检测输入图的像素尺寸（显示朝向）—— 框换算的比例基准。 */
@@ -7599,9 +7601,14 @@ struct Index {
     if (this.textMode) {
       return [];
     }
+    // 第一百七十五轮：绘制层自检。**不能在 build 路径里改 @State**（会触发循环渲染），
+    //  所以只把结论写进一个普通字段，由诊断行的 Text 每次 build 时现读。
     if (this.faceBoxUri !== uri || this.faceScan === undefined) {
+      this.faceDrawWhy = 'uri-mismatch(' + this.shortNameOf(this.faceBoxUri) + '≠' +
+        this.shortNameOf(uri) + ') scan=' + (this.faceScan === undefined ? 0 : 1);
       return [];
     }
+    this.faceDrawWhy = 'ok';
     const scan: FaceScan = this.faceScan;
     if (scan.rects.length === 0) {
       return [];                               // 确实没人脸 ⇒ 不画
@@ -11765,7 +11772,7 @@ struct Index {
             //   idle / skip(...) / detect w=..+r=.. / cache n=.. / res ok=..n=.. / reject
             //   实机排查时先按 Ctrl+D，再看这一行；完整日志同时走 HiLog 的 FACEDBG 标签。
             if (this.diagOverlayOn) {
-              Text(this.faceDiag)
+              Text(this.faceDiag + ' | draw=' + this.faceDrawWhy)
                 .fontSize(10)
                 .fontColor('#7fd4a8')
                 .maxLines(2)
