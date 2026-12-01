@@ -274,14 +274,49 @@ export class FaceDetectService {
       const rawK: number = want / long;
       const k: number = Math.min(rawK > 0 ? rawK : 1, 4);
       let out: image.PixelMap = full;
-      // ③ 等比缩放（两轴同一个系数 ⇒ 不可能被拉成正方形）。
-      //  ⚠️ 第一百四十九轮：这里原来写的是 `if (k < 0.999)` —— **只缩小、不放大**，
-      //  于是 k = 1920/1280 = 1.5 时整段被跳过，`in=` 永远停在 962×1280（实机截图铁证）。
-      //  现在只要 k 与 1 有 0.1% 以上差异就执行，放大与缩小都走同一条等比路径。
+      // ③ 目标尺寸与源图不同 → **重新创建**一张目标尺寸的 PixelMap（不依赖 scale 的原地语义）。
+      //  ⚠️ 第一百五十轮：`PixelMap.scale()` 是**原地**操作、且对 editable=false 的图可能
+      //  静默无效 —— 实机 R149 包里 in= 仍停在 962×1280 就是证据。这里改成
+      //  「用目标尺寸重新解码一次」：JPEG 已在内存里，desiredSize 给出精确的 tw×th，
+      //  ImageSource 会按比例缩放（宽高由我们算好、与源图同比例 ⇒ 不会变形）。
       if (Math.abs(k - 1) > 0.001) {
-        await full.scale(k, k);
-        out = full;
+        const tw: number = Math.max(1, Math.round(w * k));
+        const th: number = Math.max(1, Math.round(h * k));
+        const resized: image.PixelMap | undefined = await source.createPixelMap({
+          desiredSize: { width: tw, height: th },
+          desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+          editable: false
+        });
+        if (resized !== undefined) {
+          try {
+            const ri: image.ImageInfo = await resized.getImageInfo();
+            // 只接受「尺寸确实变成 tw×th」的结果，否则保留原尺寸（不接受静默失败）
+            if (ri.size.width === tw && ri.size.height === th) {
+              try {
+                await full.release();
+              } catch (e) {
+                // 忽略
+              }
+              out = resized;
+            } else {
+              hilog.warn(DOMAIN, TAG, 'face resize ignored: got %{public}dx%{public}d want %{public}dx%{public}d',
+                ri.size.width, ri.size.height, tw, th);
+              try {
+                await resized.release();
+              } catch (e) {
+                // 忽略
+              }
+            }
+          } catch (e) {
+            try {
+              await resized.release();
+            } catch (e2) {
+              // 忽略
+            }
+          }
+        }
       }
+
       // ④ 变形防护：宽高比与源图偏差 > 2% ⇒ 这档作废（宁可无框，也不给模型一张变形的图）
       const srcAr: number = w0 / h0;
       const outAr: number = out.getImageInfoSync().size.width /
@@ -297,7 +332,12 @@ export class FaceDetectService {
         }
         return undefined;
       }
-      full = undefined;          // 所有权交给调用方（detectAtEdge 会 release）
+      // 所有权交给调用方（detectAtEdge 会 release）。
+      // 如果 out 与 full 是同一张（未重采样），把 full 置空避免 finally 重复释放；
+      // 如果 out 是新图，full 仍由 finally 释放（这里不动）。
+      if (out === full) {
+        full = undefined;
+      }
       return out;
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'face input re-encode failed: %{public}s',
