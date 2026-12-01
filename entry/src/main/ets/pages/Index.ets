@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R187';
+const ESC_BUILD_TAG: string = 'R188';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1546,12 +1546,17 @@ struct Index {
   /** 第一百八十七轮：绘制层**实际使用**的页框与扫描尺寸（诊断用，普通字段）。 */
   faceUsedPane: string = '';
   /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
-  private faceBoxUri: string = '';
+  /** 第一百八十八轮：**改为 @State**。
+   *  它被 faceBoxesFor() 在 build 时读取；普通字段在「写入 → 触发重绘」之间
+   *  存在读到旧值的窗口（实机 draw=mismatch A=<empty> 而 idx 已经是 0）。
+   *  作为 @State，写入即标记，build 必然拿到新值。 */
+  @State faceBoxUri: string = '';
   /** 第一百八十二轮：扫描结果属于哪个**列表下标**。
    *  所有 uri 字符串比较（形态差异 / 编码差异 / 空串）全部绕开 ——
    *  下标是同一份 items 数组内的整数，天然唯一且无歧义。
    *  -1 = 未绑定。 */
-  private faceBoxIdx: number = -1;
+  /** 第一百八十八轮：**改为 @State**，理由同 faceBoxUri。 */
+  @State faceBoxIdx: number = -1;
   /** 检测输入图的像素尺寸（显示朝向）—— 框换算的比例基准。 */
   private faceDispW: number = 0;
   private faceDispH: number = 0;
@@ -1686,7 +1691,9 @@ struct Index {
   private rightFacePending: string = '';
   /** 当前这张图最近一次的扫描结果（原始像素矩形）；绘制时按当前页框现算。
    *  没有它就无法在窗口尺寸变化后重新换算（而 vp 框一旦按旧页框算好就不对了）。 */
-  private faceScan: FaceScan | undefined = undefined;
+  /** 第一百八十八轮：**改为 @State** —— faceBoxesFor / boxesOfScan 在 build 时读它，
+   *  普通字段会读到旧值（实机 `scan` 更新的那一帧仍走 mismatch 分支）。 */
+  @State faceScan: FaceScan | undefined = undefined;
 
   /** 第一百零六轮：EXIF 资料框当前展示的字段 —— 可能是右页那张，不一定是主视图那张。 */
   @State exifPanelFields: Array<PmExifField> = [];
@@ -7771,8 +7778,13 @@ struct Index {
     //  此时空串与任何 uri 都「不匹配」，框就永远画不出来。
     //  正确语义：空串 = 还没有绑定，只要 faceScan 存在就按当前图采信。
     // 第一百八十二轮：绑定判据以**下标**为准；下标未绑定（-1）时按字符串兜底。
-    const bound: boolean = this.faceBoxIdx < 0 || this.faceBoxIdx === this.cur ||
-      this.samePictureOf(this.faceBoxUri, uri);
+    // ★★★ 第一百八十八轮：绑定判据**以下标为唯一准绳**，字符串只作最后兜底。
+    //  实机 `cur=0 idx=0` 却显示 `draw=mismatch A[7]=<empty>`：说明 build 时
+    //  faceBoxIdx(普通字段) 还是 -1，读到的是旧值；而诊断在写入后读，所以显示 0。
+    //  现在三个字段都升级为 @State（写入即触发重绘，build 必拿新值），
+    //  并且**下标命中就立即放行**，不再因为 faceBoxUri 是空串而误判 mismatch。
+    const bound: boolean = this.faceBoxIdx === this.cur ||
+      (this.faceBoxIdx < 0 && this.samePictureOf(this.faceBoxUri, uri));
     if (!bound || this.faceScan === undefined) {
       // 显示**归一化后的文件名**与长度，不做尾部截断 —— 一眼看出差在哪。
       const nmA: string = this.normNameOf(this.faceBoxUri);
