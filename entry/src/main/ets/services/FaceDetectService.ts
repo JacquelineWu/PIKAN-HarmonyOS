@@ -362,6 +362,67 @@ export class FaceDetectService {
     }
   }
 
+  /** 第一百五十六轮：**送检图内容自检** —— 判断这张图是不是「尺寸对但像素乱」。
+   *
+   *  实机在 w=1290 h=1716（比例正确）下仍 r=0、p=0.00，说明模型看到的不是一张正常照片。
+   *  常见成因：预览用的 PixelMap 已经按 EXIF 旋转过，但 `ImageInfo.size` 还是原图尺寸；
+   *  按错误尺寸重建后像素会被斜切 / 拉伸 —— 尺寸数字看着对，内容却是垃圾。
+   *
+   *  自检办法（9 点采样）：在 3×3 网格取像素，统计
+   *    · 全透明（alpha=0）比例
+   *    · 纯黑 / 纯白比例
+   *    · 采样方差（全 0 = 纯色 ⇒ 必然是坏图）
+   *  返回一句话结论，写进诊断行（`chk=`）。成本极低（9 次 readPixels，几十微秒）。
+   */
+  private async inspectPixels(px: image.PixelMap, w: number, h: number): Promise<string> {
+    try {
+      let zeros: number = 0;
+      let sum: number = 0;
+      let sum2: number = 0;
+      let n: number = 0;
+      const opts: image.PositionArea = {
+        pixels: new ArrayBuffer(4),
+        offset: 0,
+        stride: 4,
+        region: { size: { width: 1, height: 1 }, x: 0, y: 0 }
+      };
+      for (let gy: number = 1; gy <= 3; gy++) {
+        for (let gx: number = 1; gx <= 3; gx++) {
+          const x: number = Math.min(w - 1, Math.round(w * gx / 4));
+          const y: number = Math.min(h - 1, Math.round(h * gy / 4));
+          opts.region = { size: { width: 1, height: 1 }, x: x, y: y };
+          await px.readPixels(opts);
+          const u8: Uint8Array = new Uint8Array(opts.pixels);
+          const v: number = (u8[0] + u8[1] + u8[2]) / 3;
+          if (u8[3] === 0) {
+            zeros++;
+          }
+          sum += v;
+          sum2 += v * v;
+          n++;
+        }
+      }
+      if (n === 0) {
+        return 'noSample';
+      }
+      const mean: number = sum / n;
+      const varc: number = Math.max(0, sum2 / n - mean * mean);
+      if (zeros === n) {
+        return 'allTransparent';
+      }
+      if (varc < 1) {
+        return 'flat' + Math.round(mean);
+      }
+      if (zeros > 0) {
+        return 'alpha' + zeros + '/' + n;
+      }
+      return 'ok m' + Math.round(mean);
+    } catch (e) {
+      const err: BusinessError = e as BusinessError;
+      return 'chkErr' + (err.code !== undefined ? err.code : '');
+    }
+  }
+
   /** 对「已准备好的送检图」执行一次 detect（不负责转换）。 */
   private async detectWith(px: image.PixelMap, info: image.ImageInfo,
     edge: number): Promise<FaceDetectResult> {
@@ -375,6 +436,8 @@ export class FaceDetectService {
     out.height = pi !== undefined ? pi.size.height : info.size.height;
     out.inputW = out.width;
     out.inputH = out.height;
+    // 第一百五十六轮：送检前先给像素内容做一次自检（9 点采样），结果进诊断行。
+    out.failStep = await this.inspectPixels(px, out.width, out.height);
     try {
       const visionInfo: faceDetector.VisionInfo = { pixelMap: px };
       const faces: Array<faceDetector.Face> =
@@ -399,7 +462,7 @@ export class FaceDetectService {
         }
       }
       out.ok = true;
-      out.failStep = 'ok';
+      out.failStep = 'detect ' + out.failStep;
       out.rawCount = out.rects.length;
       out.maxProb = maxProb;
       out.firstRect = firstRect;
