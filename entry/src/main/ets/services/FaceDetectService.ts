@@ -241,7 +241,25 @@ export class FaceDetectService {
       srcFormat: -1, converted: false, failStep: 'none',
       rawCount: 0, maxProb: 0, firstRect: '-'
     };
-    const srcLong: number = Math.max(info.size.width, info.size.height);
+    // ⚠️ 第一百八十四轮：**info 与 PixelMap 的实际尺寸可能不一致**。
+    //  实机 `in=1691x1989`（原图 960x1280）：cloneForDetect 走 decodeClone 后，
+    //  克隆图的真实尺寸是 1691x1989，而 info 仍是源图的 960x1280。
+    //  用错误的尺寸算缩放比 ⇒ 送检图比例/尺寸全错 ⇒ 模型检不到。
+    //  这里以**克隆图自己的 getImageInfo 为准**，重建一份 info。
+    let real: image.ImageInfo = info;
+    try {
+      const wi: image.ImageInfo = await work.getImageInfo();
+      if (wi !== undefined && wi.size !== undefined && wi.size.width > 0 && wi.size.height > 0) {
+        real = wi;
+        if (wi.size.width !== info.size.width || wi.size.height !== info.size.height) {
+          hilog.warn(DOMAIN, TAG, 'face: clone size ' + wi.size.width + 'x' + wi.size.height +
+            ' != srcInfo ' + info.size.width + 'x' + info.size.height + ' (use clone)');
+        }
+      }
+    } catch (e) {
+      // 取不到就沿用传入的 info
+    }
+    const srcLong: number = Math.max(real.size.width, real.size.height);
     let last: FaceDetectResult = empty;
     let tried: number = 0;
     for (let i: number = 0; i < FACE_INPUT_EDGES.length; i++) {
@@ -251,7 +269,7 @@ export class FaceDetectService {
       //  旧逻辑在 i>0 时因 srcLong <= 上一档 直接 break ⇒ 只送检一次就收工，
       //  小脸永远没机会被放大后再试。现在「检不到就往上插值放大再试」，
       //  小脸在大图里更容易过模型的最小尺寸门槛。
-      const r: FaceDetectResult = await this.detectAtEdge(work, info, edge);
+      const r: FaceDetectResult = await this.detectAtEdge(work, real, edge);
       last = r;
       tried++;
       if (r.ok && r.rects.length > 0) {
@@ -266,9 +284,9 @@ export class FaceDetectService {
     }
     // 阶梯全失败 → 最后再试一次「原尺寸直送」（不缩不扩）。大图里人脸占比更大，
     // 有些设备上这条路反而能出结果（实机 R151 的 1924×2560 缩放大图就曾是 0 张）。
-    const raw: FaceConvResult = await this.trySameSize(work, info);
+    const raw: FaceConvResult = await this.trySameSize(work, real);
     if (raw.px !== undefined) {
-      const r: FaceDetectResult = await this.detectWith(raw.px, info, FACE_INPUT_EDGES[0]);
+      const r: FaceDetectResult = await this.detectWith(raw.px, real, FACE_INPUT_EDGES[0]);
       if (r.rects.length > 0) {
         return r;
       }
@@ -279,7 +297,7 @@ export class FaceDetectService {
     // 第一百五十八轮：整图怎么都检不到 → **分区切片**再试一次。
     //  实机日志（R157）显示 960/1439/1919x2560 三档全 0 张，说明模型对整幅大图里的
     //  小脸无感；切成 3×3 重叠块、每块单独放大送检，再把框映射回整图坐标。
-    const tiled: FaceDetectResult = await this.detectByTiles(work, info);
+    const tiled: FaceDetectResult = await this.detectByTiles(work, real);
     if (tiled.rects.length > 0) {
       return tiled;
     }
