@@ -777,6 +777,16 @@ cd /storage/Users/currentUser/WorkBuddy/Project/heicviewer
 | R148 | in=960x1280 n=0：删掉「小图不放大」的 break，允许插值放大重试 | 见 README 正文 |
 | R149 | R148 仍 962x1280：放大分支被 `k < 0.999` 挡掉 → 改为 k≠1 即缩放 | 见 README 正文 |
 | R150 | R149 仍 962x1280：scale() 对只读图静默无效 → 按 tw×th 重新解码 + 尺寸校验 | 见 README 正文 |
+| R151~R155 | 阶梯放大 + 原尺寸直送；诊断行补 step=（init/srcInfo/srcSize）| 见 README 正文 |
+| R156~R161 | 送检图像素自检（9 点采样）+ 送检图可导出（沙箱 / 右键菜单）| 见 README 正文 |
+| **R162** | **送检图全黑**：`createPixelMap(new ArrayBuffer())` 不读源像素 → 先 readPixelsToBuffer | 见 README 正文 |
+| R163 | 送检图取错张：用 cur 猜 uri → 记录 viewPixelUri 归属 | 见 README 正文 |
+| R164 | 改了算法没升 FACE_ALGO_VER → 旧缓存一直命中，修复被缓存挡住 | 见 README 正文 |
+| R168 | step=srcInfo：src 失效时**从 uri 重新解码**一张独立检测图 | 见 README 正文 |
+| R171/R172 | myToken 拦截散落两处；@Watch 引用不变不触发 → showDecoded 直接调 | 见 README 正文 |
+| **R174** | **applyFaceScan 漏写 faceBoxUri** → 绘制层永远认为框不属于当前图 | 见 README 正文 |
+| **R176** | **in=147x1989**：scale(k,k) 毁了宽高比 → 统一走 desiredSize + badAspect 防线 | 见 README 正文 |
+| **R178** | **uri 全串比较**把同一张图判成不同 → 归一化后比文件名（samePictureOf） | 见 README 正文 |
 | 附 | R36 / R37 / R38 既有步骤 | 5662–5668 / 6019–6027 / 6455–6461 |
 | 附 | 更早轮次的 9 组散落步骤（见下方附节） | 4337–5462 |
 
@@ -12905,3 +12915,54 @@ Issue 与 PR 欢迎提交到：
 - Gitee：https://gitee.com/flyercat/PIKAN-HarmonyOS
 
 提交 PR 即表示同意你的贡献同样以 MIT 许可对外提供。
+
+---
+
+## 附：人脸框排查全记录（R137 → R178，42 轮）
+
+这不是一次普通 bug，而是**九个缺陷层层叠加**，每修好一个就露出下一个。
+完整记录在此，供后来者少走弯路。
+
+### 九个根因（按被发现顺序）
+
+| # | 根因 | 轮次 | 实机症状 |
+|---|---|---|---|
+| 1 | 框层 `@Builder` 调用写在**属性链上**，不生成组件节点 | R147 | 检测、坐标全对，就是没渲染节点 |
+| 2 | `createPixelMap(new ArrayBuffer(n), …)` **不读源像素** | **R162** | 送检图全黑（`min=max=0, colors=1`） |
+| 3 | 用 `this.cur` 猜 uri，与异步到达的 PixelMap 错配 | R163 | 画面第 01 张，送检图却是第 10 张 |
+| 4 | 改了检测算法却**没升 `FACE_ALGO_VER`** | R164 | 旧结果一直命中缓存，修复被自己挡住 |
+| 5 | 借用预览 PixelMap 跨 `await` 使用 | R168 | `step=srcInfo`，时好时坏 |
+| 6 | `faceToken` 作废异步结果（**两处**：函数内 + 调用点） | R170/R171 | 只有第一张能出框 |
+| 7 | `@Watch` 是**引用相等**判据，缓存复用同一对象就不触发 | R172 | 切图后检测一次都不跑 |
+| 8 | `applyFaceScan` **漏写 `faceBoxUri`** | **R174** | 检测成功、坐标正确、永远不画 |
+| 9 | `PixelMap.scale(k,k)` 破坏宽高比 | **R176** | `in=147x1989`（源 960x1280） |
+| 10 | **uri 全串比较**把同一张图判成不同 | **R178** | `draw=uri-mismatch(红毛衣女士≠03)` |
+
+### 五条可以复用的经验
+
+**① 有中间产物，就导出来人眼看。**
+`face_probe.png` 一张图顶十五轮盲猜 —— 统计出 `min=max=0 colors=1` 的那一刻，
+"全黑图"这个根因就板上钉钉了。**任何图像/AI 链路，都要能把送检图落到用户手里。**
+
+**② 校验尺寸不等于校验正确。**
+两次栽在同一件事上：全黑图（尺寸对）、宽高比被毁（尺寸对）。
+现在 `toRgbaSmall2` 有三道防线：`badAspect`（宽高比 <0.05 或 >20）、
+`badTarget`（边 <32）、`notBlank`（9 点采样纯色/全透明）。
+
+**③ 同一判据可能散落多处，改判定必须 grep 全部出现点。**
+R170 只删了函数内部的 token 校验，调用点那份还在，白改一轮。
+
+**④ "当前显示哪张"要用意图状态，不用结果状态。**
+`viewPixelUri` 要等解码完成才更新（滞后，有窗口期）；
+`curItemUri` 是用户点击瞬间就变（立刻）。UI 归属判断一律用后者。
+
+**⑤ 永远不要用 uri 全串相等判断"是不是同一个文件"。**
+uri 可能带 `file://` 前缀、`?` 参数、百分号编码、不同挂载点。
+`samePictureOf()` 的做法：去参数 → 去前缀 → 取末段 → `decodeURIComponent` → 比文件名。
+
+### 本机环境限制
+
+本机（HarmonyOS PC）**没有可用的 hdc 调试通道**：
+`hdc list targets` 空、无 server 进程、`tconn` 静默失败。
+所以所有排查量必须**上屏**（`Ctrl+D` 诊断行），不能只写 hilog。
+导出送检图走「相片右键菜单 → 导出人脸检测图」（`DocumentViewPicker.save`，零权限）。
