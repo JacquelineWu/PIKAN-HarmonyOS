@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R165';
+const ESC_BUILD_TAG: string = 'R166';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1525,6 +1525,10 @@ struct Index {
   /** 第一百三十七轮：Core Vision Kit 人脸检测 —— 当前页命中的正方形框（相对页框左上角，vp）。
    *  空数组 = 无人脸 ⇒ 不画任何边框（用户要求）。检测在后台跑，绝不阻塞上屏。 */
   @State faceBoxes: Array<FaceBox> = [];
+  /** 第一百六十六轮：框换算诊断（本机无 hdc，只能上屏）—— 第一个框的 vp 坐标 / 页框 vp 尺寸 / 原始像素框。 */
+  @State faceBox0: string = '';
+  @State facePaneVp: string = '';
+  @State faceRaw0: string = '';
   /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
   private faceBoxUri: string = '';
   /** 检测输入图的像素尺寸（显示朝向）—— 框换算的比例基准。 */
@@ -7413,10 +7417,19 @@ struct Index {
       this.faceDispW = hit.width;
       this.faceDispH = hit.height;
       this.faceBoxes = this.boxesOfScan(hit);
+      {
+        const bx: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
+        this.facePaneVp = Math.round(bx.w) + 'x' + Math.round(bx.h);
+        this.faceBox0 = this.faceBoxes.length > 0
+          ? (Math.round(this.faceBoxes[0].x) + ',' + Math.round(this.faceBoxes[0].y) +
+            ' s' + Math.round(this.faceBoxes[0].side)) : 'none';
+        this.faceRaw0 = hit.rects.length > 0
+          ? (Math.round(hit.rects[0].left) + ',' + Math.round(hit.rects[0].top) + ' ' +
+            Math.round(hit.rects[0].width) + 'x' + Math.round(hit.rects[0].height)) : '-';
+      }
       this.faceDiagSet('cache[' + this.shortNameOf(uri) + '] n=' + this.faceBoxes.length +
-        ' in=' + hit.width + 'x' + hit.height +
-        ' frame=' + Math.round(this.fitPaneBoxOf(LOUPE_PANE_LEFT).w) + 'x' +
-        Math.round(this.fitPaneBoxOf(LOUPE_PANE_LEFT).h));
+        ' in=' + hit.width + 'x' + hit.height + ' pane=' + this.facePaneVp +
+        ' b0=' + this.faceBox0 + ' raw0=' + this.faceRaw0);
       return;
     }
     // ② 同一张图正在检测中 → 不重复发（解码落地 / 上屏两条路会各来一次）。
@@ -7502,17 +7515,23 @@ struct Index {
     }
     this.faceScan = scan;
     // 第一百六十五轮：无条件打印换算结果（框数 / 页框 / 第一个框的 vp 坐标）。
+    // 第一百六十六轮：本机没有 hdc，日志看不到 ⇒ 把「框换算全链路」直接上屏诊断行：
+    //   pane = 页框 vp 尺寸，b0 = 第一个框的 vp 坐标与边长，raw0 = 原始像素框。
+    //   有这行就能判断：框被换算成 0/负数？落在页框外？还是页框本身算小了。
     {
       const bx: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
       const bs: Array<FaceBox> = this.boxesOfScan(scan);
-      hilog.info(DOMAIN, TAG, 'FACEBOX scan=' + scan.width + 'x' + scan.height +
-        ' rects=' + scan.rects.length + ' boxes=' + bs.length +
-        ' pane=' + Math.round(bx.w) + 'x' + Math.round(bx.h) +
-        (bs.length > 0 ? (' b0=' + Math.round(bs[0].x) + ',' + Math.round(bs[0].y) +
-          ' ' + Math.round(bs[0].side)) : ''));
+      const r0: string = scan.rects.length > 0
+        ? (Math.round(scan.rects[0].left) + ',' + Math.round(scan.rects[0].top) + ' ' +
+          Math.round(scan.rects[0].width) + 'x' + Math.round(scan.rects[0].height)) : '-';
+      this.faceBox0 = bs.length > 0
+        ? (Math.round(bs[0].x) + ',' + Math.round(bs[0].y) + ' s' + Math.round(bs[0].side))
+        : 'none';
+      this.facePaneVp = Math.round(bx.w) + 'x' + Math.round(bx.h);
+      this.faceRaw0 = r0;
     }
-    this.faceDiagSet('detect[' + this.shortNameOf(uri) + '] w=' + scan.width + ' h=' + scan.height + ' r=' +
-      scan.rects.length + ' p=' + this.maxProbOf(scan.probs).toFixed(2));
+    this.faceDiagSet('detect[' + this.shortNameOf(uri) + '] r=' + scan.rects.length +
+      ' pane=' + this.facePaneVp + ' b0=' + this.faceBox0 + ' raw0=' + this.faceRaw0);
     this.faceDispW = scan.width;
     this.faceDispH = scan.height;
     this.faceBoxUri = uri;
