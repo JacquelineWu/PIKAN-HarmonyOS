@@ -30,6 +30,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import {
   FaceTile, RawFaceRect, faceTileRegionsOf, faceRectFromTile, dedupeFaceIndices
 } from '../common/FaceBox';
+import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x1E01;
@@ -94,6 +95,8 @@ export class FaceDetectService {
   private unavailableUntil: number = 0;
   /** 是否至少成功初始化过一次（用于 release 判定）。 */
   private inited: boolean = false;
+  /** 第一百五十九轮：送检图已落盘过一次就不再写（避免每次切图都产生 IO）。 */
+  private probeDumped: boolean = false;
 
   /** 是否已经在一次失败冷却里。 */
   available(): boolean {
@@ -293,6 +296,16 @@ export class FaceDetectService {
       const t: FaceTile = tiles[i];
       const tilePx: image.PixelMap | undefined =
         await this.cropTileFromJpeg(jpeg, t, FACE_TILE_EDGE);
+      if (i === 0 && tilePx !== undefined) {
+        try {
+          const ti: image.ImageInfo = await tilePx.getImageInfo();
+          hilog.info(DOMAIN, TAG, 'face tile[0] region=' + Math.round(t.x) + ',' +
+            Math.round(t.y) + ' ' + Math.round(t.w) + 'x' + Math.round(t.h) +
+            ' out=' + ti.size.width + 'x' + ti.size.height);
+        } catch (e) {
+          // 忽略
+        }
+      }
       if (tilePx === undefined) {
         continue;
       }
@@ -638,6 +651,52 @@ export class FaceDetectService {
     }
   }
 
+  /** 第一百五十九轮：**把送检图落盘**，用于实机排查「模型到底看到了什么」。
+   *
+   *  连续 12 次检测（整图 3 档 + 原尺寸 + 9 块）全部 0 张，这已经不像「脸太小」，
+   *  更像「模型看到的图内容不对」。把送检图存成 PNG，人眼一看就知道：
+   *    · 图正常 → 确实是模型检不到，需要换策略；
+   *    · 图全黑 / 花屏 / 旋转 90° / 只有一条边 → 是我们的转换坏了，立刻能看出来。
+   *
+   *  只写**第一张**（避免刷屏），路径：应用沙箱 files/face_probe.png。
+   *  导出：hdc file recv /data/app/el2/100/base/com.workbuddy.heicviewer/haps/entry/files/face_probe.png
+   */
+  private async dumpProbe(px: image.PixelMap, tag: string): Promise<void> {
+    if (this.probeDumped) {
+      return;
+    }
+    this.probeDumped = true;
+    let packer: image.ImagePacker | undefined = undefined;
+    let file: fileIo.File | undefined = undefined;
+    try {
+      packer = image.createImagePacker();
+      const png: ArrayBuffer = await packer.packToData(px, { format: 'image/png', quality: 100 });
+      const dir: string = getContext(this as Object).filesDir;
+      const path: string = dir + '/face_probe.png';
+      file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE |
+        fileIo.OpenMode.TRUNC);
+      fileIo.writeSync(file.fd, png);
+      hilog.info(DOMAIN, TAG, 'face probe dumped: ' + tag + ' -> ' + path);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'face probe dump failed: ' + JSON.stringify(e as BusinessError));
+    } finally {
+      if (file !== undefined) {
+        try {
+          fileIo.closeSync(file);
+        } catch (e) {
+          // 忽略
+        }
+      }
+      if (packer !== undefined) {
+        try {
+          await packer.release();
+        } catch (e) {
+          // 忽略
+        }
+      }
+    }
+  }
+
   /** 对「已准备好的送检图」执行一次 detect（不负责转换）。 */
   private async detectWith(px: image.PixelMap, info: image.ImageInfo,
     edge: number): Promise<FaceDetectResult> {
@@ -651,8 +710,12 @@ export class FaceDetectService {
     out.height = pi !== undefined ? pi.size.height : info.size.height;
     out.inputW = out.width;
     out.inputH = out.height;
-    // 第一百五十六轮：送检前先给像素内容做一次自检（9 点采样），结果进诊断行。
-    out.failStep = await this.inspectPixels(px, out.width, out.height);
+    // 送检前先给像素内容做一次自检（9 点采样）——
+    // 第一百五十九轮：把结论写进日志（之前只在 failStep 里，被后续覆盖掉了）。
+    await this.dumpProbe(px, out.width + 'x' + out.height);
+    const chk: string = await this.inspectPixels(px, out.width, out.height);
+    hilog.info(DOMAIN, TAG, 'face inspect ' + out.width + 'x' + out.height + ': ' + chk);
+    out.failStep = chk;
     try {
       const visionInfo: faceDetector.VisionInfo = { pixelMap: px };
       const faces: Array<faceDetector.Face> =
