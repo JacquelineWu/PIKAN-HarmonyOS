@@ -155,7 +155,16 @@ export class FaceDetectService {
    *
    * @param src 预览当前显示的那张图
    */
-  async detect(src: image.PixelMap): Promise<FaceDetectResult> {
+  /** 人脸检测主入口。
+   *
+   *  第一百六十八轮：`src` 可能已经被缓存释放（实机 `step=srcInfo`、诊断行 `raw=0 in=0x0`），
+   *  所以再给一条**兜底来源** `uri`：src 失效时直接从文件重新解码一张专用检测图。
+   *  这条路径完全绕开「预览 PixelMap 的生命周期」，是最稳的取图方式。
+   *
+   *  @param src 预览层当前显示的 PixelMap（可能已失效，仅作快速路径）
+   *  @param uri 这张图的 file uri（src 失效时用它重新解码）
+   */
+  async detect(src: image.PixelMap | undefined, uri: string = ''): Promise<FaceDetectResult> {
     const empty: FaceDetectResult = {
       ok: false, width: 0, height: 0, rects: [], probs: [], inputW: 0, inputH: 0,
       srcFormat: -1, converted: false, failStep: 'none',
@@ -169,8 +178,32 @@ export class FaceDetectService {
       return empty;
     }
     // 顺手记录源图信息，便于对比「源图 vs 送检图」。
-    const info: image.ImageInfo | undefined = await this.infoOf(src);
+    let info: image.ImageInfo | undefined = (src !== undefined) ? await this.infoOf(src) : undefined;
     if (info === undefined) {
+      // ★ 快速路径失败 → 从文件重新解码一张（不依赖预览层）
+      if (uri.length > 0) {
+        const fromFile: image.PixelMap | undefined = await this.decodeFromUri(uri);
+        if (fromFile !== undefined) {
+          const fi: image.ImageInfo | undefined = await this.infoOf(fromFile);
+          if (fi !== undefined && fi.size.width > 0 && fi.size.height > 0) {
+            hilog.info(DOMAIN, TAG, 'face detect: decoded from uri (src was unusable)');
+            try {
+              return await this.detectOnClone(fromFile, fi);
+            } finally {
+              try {
+                await fromFile.release();
+              } catch (e) {
+                // 忽略
+              }
+            }
+          }
+          try {
+            await fromFile.release();
+          } catch (e) {
+            // 忽略
+          }
+        }
+      }
       empty.failStep = 'srcInfo';
       hilog.warn(DOMAIN, TAG, 'face detect skipped: getImageInfo failed');
       return empty;
@@ -666,6 +699,44 @@ export class FaceDetectService {
     }
     // 兜底：重编码 → 解码（系统编解码器负责搬像素，最可靠）
     return this.decodeClone(src);
+  }
+
+  /** 第一百六十八轮：**直接从文件 uri 解码一张检测图**（完全绕开预览 PixelMap 的生命周期）。
+   *
+   *  实机 R167 截图出现 `step=srcInfo`：传进来的 PixelMap 已失效。
+   *  与其去追「谁 release 了它」，不如换一条独立的路 —— 用 ImageSource 从文件重新解码。
+   *  这条路的成本是一次文件读取 + 一次解码，比整条检测链的时延小得多。
+   */
+  private async decodeFromUri(uri: string): Promise<image.PixelMap | undefined> {
+    let srcImg: image.ImageSource | undefined = undefined;
+    try {
+      const f: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      try {
+        srcImg = image.createImageSource(f.fd);
+        if (srcImg === undefined) {
+          return undefined;
+        }
+        // 只要求 RGBA，尺寸交给后续缩放（这里不限制，保留原始信息）
+        const px: image.PixelMap | undefined = await srcImg.createPixelMap({
+          desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+          editable: false
+        });
+        return px;
+      } finally {
+        fileIo.closeSync(f);
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'face decodeFromUri failed: ' + JSON.stringify(e as BusinessError));
+      return undefined;
+    } finally {
+      if (srcImg !== undefined) {
+        try {
+          await srcImg.release();
+        } catch (e) {
+          // 忽略
+        }
+      }
+    }
   }
 
   /** 兜底克隆：packToData(JPEG) → createImageSource → createPixelMap（原尺寸 RGBA）。 */

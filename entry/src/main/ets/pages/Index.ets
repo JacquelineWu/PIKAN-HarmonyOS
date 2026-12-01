@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R167';
+const ESC_BUILD_TAG: string = 'R168';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7318,7 +7318,7 @@ struct Index {
     }
     this.rightFacePending = uri;
     const myToken: number = this.faceToken;
-    faceDetectService.detect(px).then((res: FaceDetectResult) => {
+    faceDetectService.detect(px, uri).then((res: FaceDetectResult) => {
       if (this.rightFacePending === uri) {
         this.rightFacePending = '';
       }
@@ -7445,7 +7445,7 @@ struct Index {
     if (this.faceBoxUri !== uri) {
       this.clearFaceBoxes();
     }
-    faceDetectService.detect(px).then((res: FaceDetectResult) => {
+    faceDetectService.detect(px, uri).then((res: FaceDetectResult) => {
       if (this.facePendingKey === key) {
         this.facePendingKey = '';
       }
@@ -13041,7 +13041,7 @@ struct Index {
       this.status = '正在准备送检图…';
       faceDetectService.resetProbe();
       try {
-        await faceDetectService.detect(px);
+        await faceDetectService.detect(px, uri);
       } catch (e) {
         // 检测失败也继续尝试导出（可能已有旧文件）
       }
