@@ -44,6 +44,12 @@ export const FACE_INPUT_EDGES: Array<number> = [1280, 1920, 2560];
 /** 单次检测超时：超过就放弃（宁可这次不画框，也不让界面等待）。 */
 const FACE_DETECT_TIMEOUT_MS: number = 6000;
 
+/** 送检图转换结果（含失败步骤，实机诊断用）。 */
+interface FaceConvResult {
+  px: image.PixelMap | undefined;
+  step: string;
+}
+
 /** 一张图的人脸检测结果。 */
 export interface FaceDetectResult {
   /** 是否成功跑完检测（false = 服务不可用 / 超时 / 异常）。 */
@@ -60,6 +66,8 @@ export interface FaceDetectResult {
   inputH: number;
   srcFormat: number;
   converted: boolean;
+  /** 失败发生在哪一步（pack / decode / resize / aspect / none），用于实机排查。 */
+  failStep: string;
 }
 
 export class FaceDetectService {
@@ -128,7 +136,7 @@ export class FaceDetectService {
   async detect(src: image.PixelMap): Promise<FaceDetectResult> {
     const empty: FaceDetectResult = {
       ok: false, width: 0, height: 0, rects: [], probs: [], inputW: 0, inputH: 0,
-      srcFormat: -1, converted: false
+      srcFormat: -1, converted: false, failStep: 'none'
     };
     const ready: boolean = await this.ensureReady();
     if (!ready) {
@@ -166,10 +174,14 @@ export class FaceDetectService {
     edge: number): Promise<FaceDetectResult> {
     const out: FaceDetectResult = {
       ok: false, width: 0, height: 0, rects: [], probs: [],
-      inputW: 0, inputH: 0, srcFormat: Number(info.pixelFormat), converted: false
+      inputW: 0, inputH: 0, srcFormat: Number(info.pixelFormat), converted: false,
+      failStep: 'none'
     };
-    const small: image.PixelMap | undefined = await this.toRgbaSmall(src, info, edge);
+    const conv: FaceConvResult = await this.toRgbaSmall2(src, info, edge);
+    out.failStep = conv.step;
+    const small: image.PixelMap | undefined = conv.px;
     if (small === undefined) {
+      hilog.warn(DOMAIN, TAG, 'face input FAILED at step: %{public}s', conv.step);
       return out;
     }
     const sInfo: image.ImageInfo | undefined = await this.infoOf(small);
@@ -217,140 +229,107 @@ export class FaceDetectService {
     }
   }
 
-  /** 把任意 PixelMap 转成「RGBA_8888 + 长边 = targetEdge」的送检图。
-   *
-   *  ⚠️ 第一百四十六轮：**必须两步走，不能把 desiredSize 一步交给 createPixelMap**。
-   *
-   *  实机诊断行给过铁证：`in=1419x1419`（一张 3:4 竖图被转成了**正方形**）。
-   *  原因是 `createImageSource(jpeg).createPixelMap({ desiredSize })` 在部分来源
-   *  （带 EXIF 旋转 / 带 HDR 增益图 / 某些 HEIC 转码路径）上会把「显示朝向」与
-   *  「存储朝向」混在一起取缩放，结果两轴各按各的算 —— 竖图被拉成正方形，
-   *  人脸被横向拉宽，模型必然检出 0 张。
-   *
-   *  现在分两步，几何完全由我们自己算：
-   *    ① 解码到 **原生尺寸**（只要求 RGBA_8888，不给 desiredSize）→ 拿到真实 w×h；
-   *    ② 按 `k = min(1, targetEdge / max(w,h))` 自己算 tw×th（**等比例**），
-   *       用 `PixelMap.scale(k, k)` 缩放 —— 这一个 API 只做等比缩放，不解释 EXIF，
-   *       不会再出现「两轴算法不一致」。
-   *  另外新增 `toSquare-ish` 防护：只要宽高比与源图偏差超过 2%，就整档判失败
-   *  （宁可换下一档 / 报错，也绝不把变形图交给模型）。
-   */
-  private async toRgbaSmall(src: image.PixelMap, info: image.ImageInfo,
-    targetEdge: number): Promise<image.PixelMap | undefined> {
+  /** 转换结果 + 失败步骤（实机诊断用）。 */
+  private async toRgbaSmall2(src: image.PixelMap, info: image.ImageInfo,
+    targetEdge: number): Promise<FaceConvResult> {
     const w0: number = info.size.width;
     const h0: number = info.size.height;
     if (!(w0 > 0) || !(h0 > 0)) {
-      return undefined;
+      return { px: undefined, step: 'size0' };
     }
+    const long: number = w0 > h0 ? w0 : h0;
+    const want: number = (targetEdge > 0 && Number.isFinite(targetEdge)) ? targetEdge : long;
+    const rawK: number = want / long;
+    const k: number = Math.min(rawK > 0 ? rawK : 1, 4);
+    const tw: number = Math.max(1, Math.round(w0 * k));
+    const th: number = Math.max(1, Math.round(h0 * k));
+
+    // ---------- 路径 A：直接对源 PixelMap 做 scale（快，不需要 pack） ----------
+    const a: FaceConvResult = await this.tryScaleOnly(src, info, k, tw, th);
+    if (a.px !== undefined) {
+      return a;
+    }
+    // ---------- 路径 B：重编码 JPEG 后用 desiredSize 精确重建 ----------
+    return this.tryPackResize(src, info, k, tw, th, a.step);
+  }
+
+  /** 路径 A：`editable` 副本 + scale；尺寸不符则作废。 */
+  private async tryScaleOnly(src: image.PixelMap, info: image.ImageInfo,
+    k: number, tw: number, th: number): Promise<FaceConvResult> {
+    if (Math.abs(k - 1) <= 0.001) {
+      // 不需要缩放：直接复制一份 RGBA（用 readPixels 太重，这里交给路径 B）
+      return { px: undefined, step: 'noscale' };
+    }
+    let copy: image.PixelMap | undefined = undefined;
+    try {
+      // createPixelMap 带 desiredPixelFormat 即可得到可编辑的 RGBA 副本
+      copy = await image.createPixelMap(src.getPixelBytesNumber() > 0
+        ? new ArrayBuffer(src.getPixelBytesNumber()) : new ArrayBuffer(4), {
+        size: { width: info.size.width, height: info.size.height },
+        srcPixelFormat: info.pixelFormat,
+        pixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: true
+      });
+    } catch (e) {
+      return { px: undefined, step: 'copyA' };
+    }
+    if (copy === undefined) {
+      return { px: undefined, step: 'copyA' };
+    }
+    try {
+      await copy.scale(k, k);
+      const ci: image.ImageInfo = await copy.getImageInfo();
+      if (ci.size.width === tw && ci.size.height === th) {
+        return { px: copy, step: 'scaled' };
+      }
+      await copy.release();
+      return { px: undefined, step: 'scaleNoEffect' };
+    } catch (e) {
+      try {
+        await copy.release();
+      } catch (e2) {
+        // 忽略
+      }
+      return { px: undefined, step: 'scaleErr' };
+    }
+  }
+
+  /** 路径 B：packToData(JPEG) → createImageSource → createPixelMap(desiredSize)。 */
+  private async tryPackResize(src: image.PixelMap, info: image.ImageInfo,
+    k: number, tw: number, th: number, prevStep: string): Promise<FaceConvResult> {
     let packer: image.ImagePacker | undefined = undefined;
     let source: image.ImageSource | undefined = undefined;
-    let full: image.PixelMap | undefined = undefined;
     try {
-      // ① 重编码成 JPEG：格式 / stride / 色彩一次归一（避开 YUV / HDR 增益图）
       packer = image.createImagePacker();
-      const jpeg: ArrayBuffer = await packer.packToData(src, { format: 'image/jpeg', quality: 95 });
+      const jpeg: ArrayBuffer = await packer.packToData(src, {
+        format: 'image/jpeg', quality: 95
+      });
       source = image.createImageSource(jpeg);
-      // ② 解到**原生尺寸**，只统一像素格式，不给 desiredSize
-      full = await source.createPixelMap({
+      const resized: image.PixelMap | undefined = await source.createPixelMap({
+        desiredSize: { width: tw, height: th },
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
         editable: false
       });
-      const fi: image.ImageInfo | undefined = await this.infoOf(full);
-      if (fi === undefined) {
-        return undefined;
+      if (resized === undefined) {
+        return { px: undefined, step: 'decB undefined (' + prevStep + ')' };
       }
-      const w: number = fi.size.width;
-      const h: number = fi.size.height;
-      if (!(w > 0) || !(h > 0)) {
-        return undefined;
+      const ri: image.ImageInfo = await resized.getImageInfo();
+      if (ri.size.width === tw && ri.size.height === th) {
+        return { px: resized, step: 'packed' };
       }
-      const long: number = w > h ? w : h;
-      const want: number = (targetEdge > 0 && Number.isFinite(targetEdge)) ? targetEdge : long;
-      // ⚠️ 第一百四十八轮：允许**插值放大**（k > 1）。
-      //  原来 `long > want ? want/long : 1` 意味着「原图比目标档小就保持原尺寸」，
-      //  于是 960×1280 的图在 1920/2560 档位下根本没被放大，阶梯形同虚设。
-      //  人脸检测对小脸很敏感，插值放大后更容易过最小尺寸门槛（代价是慢一点）。
-      //  上限保护：最大放大 4×，避免把 200px 的图硬撑到 2560。
-      const rawK: number = want / long;
-      const k: number = Math.min(rawK > 0 ? rawK : 1, 4);
-      let out: image.PixelMap = full;
-      // ③ 目标尺寸与源图不同 → **重新创建**一张目标尺寸的 PixelMap（不依赖 scale 的原地语义）。
-      //  ⚠️ 第一百五十轮：`PixelMap.scale()` 是**原地**操作、且对 editable=false 的图可能
-      //  静默无效 —— 实机 R149 包里 in= 仍停在 962×1280 就是证据。这里改成
-      //  「用目标尺寸重新解码一次」：JPEG 已在内存里，desiredSize 给出精确的 tw×th，
-      //  ImageSource 会按比例缩放（宽高由我们算好、与源图同比例 ⇒ 不会变形）。
-      if (Math.abs(k - 1) > 0.001) {
-        const tw: number = Math.max(1, Math.round(w * k));
-        const th: number = Math.max(1, Math.round(h * k));
-        const resized: image.PixelMap | undefined = await source.createPixelMap({
-          desiredSize: { width: tw, height: th },
-          desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
-          editable: false
-        });
-        if (resized !== undefined) {
-          try {
-            const ri: image.ImageInfo = await resized.getImageInfo();
-            // 只接受「尺寸确实变成 tw×th」的结果，否则保留原尺寸（不接受静默失败）
-            if (ri.size.width === tw && ri.size.height === th) {
-              try {
-                await full.release();
-              } catch (e) {
-                // 忽略
-              }
-              out = resized;
-            } else {
-              hilog.warn(DOMAIN, TAG, 'face resize ignored: got %{public}dx%{public}d want %{public}dx%{public}d',
-                ri.size.width, ri.size.height, tw, th);
-              try {
-                await resized.release();
-              } catch (e) {
-                // 忽略
-              }
-            }
-          } catch (e) {
-            try {
-              await resized.release();
-            } catch (e2) {
-              // 忽略
-            }
-          }
-        }
-      }
-
-      // ④ 变形防护：宽高比与源图偏差 > 2% ⇒ 这档作废（宁可无框，也不给模型一张变形的图）
-      const srcAr: number = w0 / h0;
-      const outAr: number = out.getImageInfoSync().size.width /
-        out.getImageInfoSync().size.height;
-      const dev: number = Math.abs(outAr - srcAr) / srcAr;
-      if (dev > 0.02) {
-        hilog.warn(DOMAIN, TAG, 'face input aspect distorted: %{public}f vs %{public}f',
-          outAr, srcAr);
-        try {
-          await out.release();
-        } catch (e) {
-          // 忽略
-        }
-        return undefined;
-      }
-      // 所有权交给调用方（detectAtEdge 会 release）。
-      // 如果 out 与 full 是同一张（未重采样），把 full 置空避免 finally 重复释放；
-      // 如果 out 是新图，full 仍由 finally 释放（这里不动）。
-      if (out === full) {
-        full = undefined;
-      }
-      return out;
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'face input re-encode failed: %{public}s',
-        JSON.stringify(e as BusinessError));
-      return undefined;
-    } finally {
+      hilog.warn(DOMAIN, TAG, 'face resize ignored: got %{public}dx%{public}d want %{public}dx%{public}d',
+        ri.size.width, ri.size.height, tw, th);
       try {
-        if (full !== undefined) {
-          await full.release();
-        }
+        await resized.release();
       } catch (e) {
         // 忽略
       }
+      return { px: undefined, step: 'sizeMismatch ' + ri.size.width + 'x' + ri.size.height };
+    } catch (e) {
+      const err: BusinessError = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'face pack failed: %{public}s', JSON.stringify(err));
+      return { px: undefined, step: 'packErr ' + (err.code !== undefined ? err.code : '?') };
+    } finally {
       try {
         if (source !== undefined) {
           await source.release();
