@@ -32,8 +32,10 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 const DOMAIN: number = 0x1E01;
 const TAG: string = 'PikanFace';
 
-/** 初始化失败后的冷却时间：这段时间内不再尝试（服务可能临时不可用）。 */
-const FACE_INIT_COOLDOWN_MS: number = 60000;
+/** 初始化失败后的冷却时间：这段时间内不再尝试（服务可能临时不可用）。
+ *  第一百五十五轮：60s → 15s。实机排查时 60s 太长，一次 init 失败会让后面一分钟
+ *  所有检测都直接 step=init 返回，看起来像「根本没跑」。 */
+const FACE_INIT_COOLDOWN_MS: number = 15000;
 /** 送检图片长边**起始**尺寸：官方约束要求输入成像质量 720p 以上
  *  （224 < 高 < 15210，100 < 宽 < 10000），太小的人脸直接被判无效 ⇒ 返回 0 张。
  *  实测 768×1024 这种「刚好等于 1024」的输入会漏检，因此从 1280 起步。 */
@@ -145,14 +147,27 @@ export class FaceDetectService {
       srcFormat: -1, converted: false, failStep: 'none',
       rawCount: 0, maxProb: 0, firstRect: '-'
     };
+    // 第一百五十五轮：每个提前返回都打上**具体 step**，再也不会出现「step=none 猜不出」。
     const ready: boolean = await this.ensureReady();
     if (!ready) {
+      empty.failStep = 'init';
+      hilog.warn(DOMAIN, TAG, 'face detect skipped: init unavailable');
       return empty;
     }
+    // 顺手记录源图信息，便于对比「源图 vs 送检图」。
     const info: image.ImageInfo | undefined = await this.infoOf(src);
     if (info === undefined) {
+      empty.failStep = 'srcInfo';
+      hilog.warn(DOMAIN, TAG, 'face detect skipped: getImageInfo failed');
       return empty;
     }
+    if (!(info.size.width > 0) || !(info.size.height > 0)) {
+      empty.failStep = 'srcSize ' + info.size.width + 'x' + info.size.height;
+      hilog.warn(DOMAIN, TAG, 'face detect skipped: bad source size');
+      return empty;
+    }
+    hilog.info(DOMAIN, TAG, 'face detect begin: src=%{public}dx%{public}d fmt=%{public}d',
+      info.size.width, info.size.height, Number(info.pixelFormat));
     const srcLong: number = Math.max(info.size.width, info.size.height);
     let last: FaceDetectResult = empty;
     let tried: number = 0;
@@ -169,6 +184,9 @@ export class FaceDetectService {
       if (r.ok && r.rects.length > 0) {
         return r;
       }
+    }
+    if (tried === 0) {
+      last.failStep = 'noEdge';
     }
     if (tried > 1) {
       hilog.info(DOMAIN, TAG, 'face detect: tried %{public}d edges, still none', tried);
