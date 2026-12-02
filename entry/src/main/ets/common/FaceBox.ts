@@ -150,6 +150,11 @@ export interface FaceScan {
   rects: Array<RawFaceRect>;
   /** 与 rects 一一对应的置信度。 */
   probs: Array<number>;
+  /** 第二百轮：这份结果**由哪条检测路径产出**（诊断用）。
+   *  整图阶梯走 'edge'，原尺寸直送走 'same'，分区切片走 'tile'。
+   *  「第一圈不错、一圈之后错」时，靠它判断前后两次是否走了不同路径
+   *  （切片对小脸更敏感，但块边界会把框拉偏）。 */
+  step?: string;
 }
 
 /** 预览内容是否变了（决定要不要重新检测 / 重新换算）。
