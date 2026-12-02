@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R190';
+const ESC_BUILD_TAG: string = 'R191';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1092,6 +1092,15 @@ const POS_KEY_SRC: string = 'lastSrc';
  *  与 POS_KEY_URI 的区别：那个记的是「停在第几张」（切过去就记，哪怕没解出来），
  *  这个只在真的解出画面后才记，预热解不开的图毫无意义。 */
 const POS_KEY_OK: string = 'lastOkUri';
+/** 第一百九十一轮：**界面状态持久化** —— 退出前保存、下次进入自动恢复。
+ *  · uiMode  ：预览模式（PM_MODE_SINGLE / PM_MODE_SPREAD）。
+ *               只存有效用户态；PM_MODE_AUTO 是历史初值，不再写入。
+ *  · uiSort  ：左栏排列（sortField），大小/日期/档案名。
+ *  · uiSortAsc：三个方向打包成一个整数（名字 1 / 日期 4 / 大小 16 位），
+ *               避免三个 key 各自写失败导致方向错乱。 */
+const POS_KEY_UI_MODE: string = 'uiMode';
+const POS_KEY_UI_SORT: string = 'uiSort';
+const POS_KEY_UI_SORT_ASC: string = 'uiSortAsc';
 /** 上次用 picker 选过的**原始目录 URI**（持久授权的根）。
  *  重开时先 fileShare.activatePermission(它)，再恢复快照 → 直接出图。
  *  老版本没有这个 key → 没有持久授权，退回「探测 + 只读名单态」。 */
@@ -1686,8 +1695,15 @@ struct Index {
   }
 
   /** 并排右页的扫描结果与绑定（右页是另一张图，必须独立一套）。 */
-  private rightFaceScan: FaceScan | undefined = undefined;
-  private rightFaceUri: string = '';
+  /** 第一百九十一轮：**升级为 @State**，与左页（R188）完全同口径。
+   *  普通字段在「写入 → faceRev++ → build」之间会被读到旧值，
+   *  表现为右页绿框不出现 / 出现上一张的框。 */
+  @State rightFaceScan: FaceScan | undefined = undefined;
+  @State rightFaceUri: string = '';
+  /** 右页扫描结果属于哪个列表下标（-1 = 未绑定）。与左页 faceBoxIdx 同义。 */
+  @State rightFaceIdx: number = -1;
+  /** 右页绘制层自检结论（'ok' / 'aspect-drift …'），诊断用。 */
+  rightFaceWhy: string = '';
   private rightFacePending: string = '';
   /** 当前这张图最近一次的扫描结果（原始像素矩形）；绘制时按当前页框现算。
    *  没有它就无法在窗口尺寸变化后重新换算（而 vp 框一旦按旧页框算好就不对了）。 */
@@ -2868,6 +2884,10 @@ struct Index {
     if (this.restoreCancelled) {
       return; // 3 秒看门狗已作废这次尝试，别再启动激活 / 恢复
     }
+    // 第一百九十一轮：**先恢复界面状态**（显示模式 + 左栏排列），再恢复内容。
+    //  顺序很重要 —— 排列字段决定列表顺序，模式决定要不要并排；
+    //  两者都要在 applyItems / refreshSpread 之前就位，否则会先按默认值渲染一帧。
+    this.restoreUiState();
     const act: number = persistAction(this.savedDirUri.length > 0,
       AUTO_SHOW_LAST_ON_START, this.userActed, this.resumeDone);
     if (act === PERSIST_SKIP || !persistTimeoutSafe(PERSIST_ACTIVATE_MS, PERSIST_TIMEOUT_MAX_MS)) {
@@ -4163,6 +4183,59 @@ struct Index {
    *  ⚠️ 这里**刻意不写大快照**：快照是几百条 uri，切后台同步写大 value 会拖慢页面隐藏，
    *     而且快照在换源时已由 flushPos() 的防抖写过；退出只需要补上「最后停在哪一张」。
    *     真正没写过的极端情况（刚换源 500ms 内就退出）由启动时的单张兜底覆盖。 */
+  /** 第一百九十一轮：把界面状态（预览模式 + 左栏排列）写进 Preferences。
+   *  单独 try —— 写失败只影响这两项，绝不回卷已落盘的核心位置数据。 */
+  private putUiStateSync(store: preferences.Preferences): void {
+    try {
+      // 只持久化「确定的用户态」：AUTO 是历史初值，用户没主动选过，不写。
+      if (this.previewMode === PM_MODE_SINGLE || this.previewMode === PM_MODE_SPREAD) {
+        store.putSync(POS_KEY_UI_MODE, this.previewMode);
+      }
+      store.putSync(POS_KEY_UI_SORT, this.sortField);
+      // 三个方向打包：位 0 = 名字升序，位 1 = 日期升序，位 2 = 大小升序。
+      const bits: number = (this.sortNameAsc ? 1 : 0) |
+        (this.sortDateAsc ? 2 : 0) | (this.sortSizeAsc ? 4 : 0);
+      store.putSync(POS_KEY_UI_SORT_ASC, bits);
+      store.flushSync();
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'putUiStateSync failed: %{public}s', JSON.stringify(e));
+    }
+  }
+
+  /** 第一百九十一轮：从 Preferences 恢复界面状态。
+   *  **零 IO、同步读**，在 §启动恢复链的 900ms 定时器里调用，不阻塞首帧。
+   *  缺省 / 越界值一律落回「默认单张 + 档案名升序」，绝不因脏数据崩溃。 */
+  private restoreUiState(): void {
+    const store: preferences.Preferences | undefined = this.prefs;
+    if (store === undefined) {
+      return;
+    }
+    try {
+      const m: number = store.getSync(POS_KEY_UI_MODE, PM_MODE_SINGLE) as number;
+      this.previewMode = (m === PM_MODE_SPREAD) ? PM_MODE_SPREAD : PM_MODE_SINGLE;
+    } catch (e) {
+      this.previewMode = PM_MODE_SINGLE;
+    }
+    try {
+      const f: number = store.getSync(POS_KEY_UI_SORT, SF_NAME) as number;
+      const nf: number = sortFieldOf(f);
+      if (nf === SF_NAME || nf === SF_DATE || nf === SF_SIZE) {
+        this.sortField = nf;
+      }
+    } catch (e) {
+      this.sortField = SF_NAME;
+    }
+    try {
+      const bits: number = store.getSync(POS_KEY_UI_SORT_ASC, 3) as number;
+      this.sortNameAsc = (bits & 1) !== 0;
+      this.sortDateAsc = (bits & 2) !== 0;
+      this.sortSizeAsc = (bits & 4) !== 0;
+    } catch (e) {
+      // 保持默认
+    }
+  }
+
+
   private flushPosSync(): void {
     let p: LastPos | undefined = this.posPending;
     if (p === undefined) {
@@ -4186,6 +4259,8 @@ struct Index {
       store.putSync(POS_KEY_COUNT, p.count);
       store.putSync(POS_KEY_SRC, p.src);
       store.putSync(POS_KEY_OK, this.okUri);
+      // 第一百九十一轮：顺手把「显示模式 + 左栏排列」一并落盘。
+      this.putUiStateSync(store);
       store.putSync(POS_KEY_DIR, this.savedDirUri); // 切后台也补一次，进程被杀不丢授权根
       // 第三十一轮：核心状态先同步 flush 落盘（进程被杀也必达），再单独写增强 key。
       // R30 把两个增强 key 的 putSync 排在 flushSync 之前且共用同一个 try：
@@ -7447,6 +7522,8 @@ struct Index {
     if (hit !== undefined) {
       this.rightFaceScan = hit;
       this.rightFaceUri = uri;
+      const hIdx2: number = this.indexOfItemUri(uri);
+      this.rightFaceIdx = hIdx2 >= 0 ? hIdx2 : this.spreadB;
       this.faceRev++;          // 第一百八十三轮：右页结果落地也要重绘
       return;
     }
@@ -7471,6 +7548,8 @@ struct Index {
           this.items[this.spreadB].uri === uri) {
         this.rightFaceScan = scan;
         this.rightFaceUri = uri;
+        const nIdx2: number = this.indexOfItemUri(uri);
+        this.rightFaceIdx = nIdx2 >= 0 ? nIdx2 : this.spreadB;
         this.faceRev++;        // 第一百八十三轮
       }
     }).catch(() => {
@@ -7485,13 +7564,37 @@ struct Index {
     if (this.textMode) {
       return [];
     }
-    if (this.rightFaceUri !== uri || this.rightFaceScan === undefined) {
+    // 第一百九十一轮：判据与左页 faceBoxesFor **完全对齐**（此前只有右页是旧写法）。
+    //  旧写法 `this.rightFaceUri !== uri` 有两个问题：
+    //   ① 全串比较 —— 同一张图的 uri 形态不同就判不等（R178 已给左页修过，右页漏了）；
+    //   ② 普通字段 —— build 时读到旧值（R188 已给左页修过，右页漏了）。
+    //  现改为：**下标命中即放行**，未绑定（-1）才退回 samePictureOf 字符串兜底。
+    const rIdx: number = this.indexOfItemUri(uri);
+    const bound: boolean = rIdx >= 0
+      ? this.rightFaceIdx === rIdx
+      : (this.rightFaceIdx < 0 && this.samePictureOf(this.rightFaceUri, uri));
+    if (!bound || this.rightFaceScan === undefined) {
       return [];
     }
     const scan: FaceScan = this.rightFaceScan;
     if (scan.rects.length === 0) {
-      return [];
+      return [];                               // 确实没人脸 ⇒ 不画
     }
+    // 第一百八十九轮（左页）/ 第一百九十一轮（右页）：
+    //  scan 的坐标系宽高比必须与右页当前图一致，否则 scale 用错基准 ⇒ 框整体错位。
+    const rW: number = this.rightImgW;
+    const rH: number = this.rightImgH;
+    if (rW > 0 && rH > 0 && scan.width > 0 && scan.height > 0) {
+      const aScan: number = scan.width / scan.height;
+      const aImg: number = rW / rH;
+      if (Math.abs(aScan - aImg) / aImg > 0.02) {
+        this.rightFaceWhy = 'aspect-drift scan=' + scan.width + 'x' + scan.height +
+          ' img=' + rW + 'x' + rH;
+        return [];
+      }
+    }
+    this.rightFaceWhy = 'ok';
+    // 右页**恒为并排半幅**：沿用 fitBoxWOf(RIGHT, true) + fitBoxHOf(true)，与图片层同源。
     const w: number = this.fitBoxWOf(LOUPE_PANE_RIGHT, true);
     const h: number = this.fitBoxHOf(true);
     return faceBoxesOf(scan.rects, scan.probs, scan.width, scan.height, w, h);
@@ -7500,6 +7603,8 @@ struct Index {
   private clearRightFace(): void {
     this.rightFaceScan = undefined;
     this.rightFaceUri = '';
+    this.rightFaceIdx = -1;
+    this.rightFaceWhy = '';
     this.faceRev++;            // 第一百八十三轮
     this.rightFacePending = '';
   }
@@ -9474,7 +9579,59 @@ struct Index {
       const asc: boolean = sortAscFor(next.field, next.nameAsc, next.dateAsc, next.sizeAsc);
       this.rows = this.resortDirRows(this.rows, next.field, asc);
       this.dataSource.reload(this.rows);
+      // ★★★ 第一百九十一轮：**图片列表态必须同步重排 this.items**。
+      //  实机问题：左栏按新顺序显示，但方向键 / 滚轮仍按旧顺序跳
+      //  —— 因为 go() 用的是 `this.items[cur + delta]` 的下标，
+      //  而这里只重排了 rows / dataSource，items 数组根本没动。
+      //  用户原话：「必须依据当前档案排列顺序动态计算目标，不能用写死逻辑」。
+      this.resortItemsBySort();
     }
+  }
+
+  /** 第一百九十一轮：按当前排序重排 `this.items`，并让 `cur` 继续指向同一张图。
+   *
+   *  `items` 是**翻页 / 滚轮 / 方向键 / 并排配对 / 预载窗口**的唯一索引源，
+   *  它必须与左栏显示顺序严格一致；否则「看到的顺序」和「跳转的顺序」就是两套。
+   *  纯内存操作，零 IO；当前图通过 uri 反查保持不跳。
+   */
+  private resortItemsBySort(): void {
+    if (this.items.length <= 1) {
+      return;
+    }
+    const keepUri: string = (this.cur >= 0 && this.cur < this.items.length)
+      ? this.items[this.cur].uri : '';
+    const keepName: string = (this.cur >= 0 && this.cur < this.items.length)
+      ? this.items[this.cur].name : '';
+    const asc: boolean = this.activeSortAsc();
+    const cmp = this.sortCmpOf(this.sortField);
+    const sorted: Array<ImageItem> = this.items.slice();
+    sorted.sort((a: ImageItem, b: ImageItem): number => {
+      const r: number = cmp(a, b);
+      return asc ? r : -r;
+    });
+    this.items = sorted;
+    // 当前图跟随：优先后查 uri，其次名字（uri 形态可能不一致，名字更稳）。
+    let idx: number = -1;
+    if (keepUri.length > 0) {
+      idx = this.indexOfItemUri(keepUri);
+    }
+    if (idx < 0 && keepName.length > 0) {
+      for (let i: number = 0; i < this.items.length; i++) {
+        if (this.items[i].name === keepName) {
+          idx = i;
+          break;
+        }
+      }
+    }
+    if (idx >= 0) {
+      this.cur = idx;
+    }
+    // 重排后并排配对 / 预载窗口都要跟着新顺序刷新（纯内存决策，不触发重扫）。
+    this.faceBoxIdx = -1;
+    this.rightFaceIdx = -1;
+    this.clearFaceBoxes();
+    this.clearRightFace();
+    this.refreshSpread();
   }
 
   /** 第四十二轮：缓存行按当前排序方向重排（缓存时可能是另一个方向）。
