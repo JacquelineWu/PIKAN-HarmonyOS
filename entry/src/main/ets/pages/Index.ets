@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R194';
+const ESC_BUILD_TAG: string = 'R195';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1562,6 +1562,10 @@ struct Index {
   @State faceBoxUri: string = '';
   /** 第一百九十三轮：当前 faceScan 是从哪张图得来的（诊断用；与 faceBoxUri 同步写）。 */
   faceScanFrom: string = '';
+  /** 第一百九十五轮：写入 faceScan 那一刻「这张图」的宽高比（w/h）。
+   *  与 scan 同批写入，**不再依赖 build 时读 this.imgW/imgH**
+   *  （快速连切时那是滞后值，会造成误判/漏判）。0 = 未知。 */
+  faceScanAspect: number = 0;
   /** 第一百八十二轮：扫描结果属于哪个**列表下标**。
    *  所有 uri 字符串比较（形态差异 / 编码差异 / 空串）全部绕开 ——
    *  下标是同一份 items 数组内的整数，天然唯一且无歧义。
@@ -1706,6 +1710,8 @@ struct Index {
   @State rightFaceIdx: number = -1;
   /** 右页绘制层自检结论（'ok' / 'aspect-drift …'），诊断用。 */
   rightFaceWhy: string = '';
+  /** 第一百九十五轮：右页 scan 写入时该图的宽高比（与 faceScanAspect 同义）。 */
+  rightFaceAspect: number = 0;
   private rightFacePending: string = '';
   /** 当前这张图最近一次的扫描结果（原始像素矩形）；绘制时按当前页框现算。
    *  没有它就无法在窗口尺寸变化后重新换算（而 vp 框一旦按旧页框算好就不对了）。 */
@@ -7495,6 +7501,17 @@ struct Index {
       }
       uri = this.items[this.cur].uri;          // 极少数路径没设归属时退回 cur
     }
+    // ★★★ 第一百九十五轮：**@Watch 兜底路径的归属守卫**。
+    //  快速连点上一张/下一张时，viewPixelMap 的赋值与 cur 的推进可能交错：
+    //  Watch 被触发时 viewPixelUri 还是上一张的，而画面已经换了。
+    //  这时若照旧去检测，就会把「上一张」的结果写进 faceScan，
+    //  紧接着被 boxesOfScan 按当前页框画出来 —— 表现就是绿框错位。
+    //  守卫：屏上这张必须就是列表里 cur 这一张，否则不检测（换图会由
+    //  showDecoded / loadViewNow 用自己的 uri 正常触发）。
+    if (this.cur >= 0 && this.cur < this.items.length &&
+        !this.samePictureOf(uri, this.items[this.cur].uri)) {
+      return;
+    }
     this.scheduleFaceDetect(uri, px);
     // 并排时右页是另一张图、另一块画布上的框：单独检测一份，绘在自己的页框里。
     this.scheduleRightFaceDetect();
@@ -7539,6 +7556,8 @@ struct Index {
     if (hit !== undefined) {
       this.rightFaceScan = hit;
       this.rightFaceUri = uri;
+      this.rightFaceAspect = (this.rightImgW > 0 && this.rightImgH > 0)
+        ? this.rightImgW / this.rightImgH : 0;
       const hIdx2: number = this.indexOfItemUri(uri);
       this.rightFaceIdx = hIdx2 >= 0 ? hIdx2 : this.spreadB;
       this.faceRev++;          // 第一百八十三轮：右页结果落地也要重绘
@@ -7565,6 +7584,8 @@ struct Index {
           this.items[this.spreadB].uri === uri) {
         this.rightFaceScan = scan;
         this.rightFaceUri = uri;
+        this.rightFaceAspect = (this.rightImgW > 0 && this.rightImgH > 0)
+          ? this.rightImgW / this.rightImgH : 0;
         const nIdx2: number = this.indexOfItemUri(uri);
         this.rightFaceIdx = nIdx2 >= 0 ? nIdx2 : this.spreadB;
         this.faceRev++;        // 第一百八十三轮
@@ -7599,14 +7620,14 @@ struct Index {
     }
     // 第一百八十九轮（左页）/ 第一百九十一轮（右页）：
     //  scan 的坐标系宽高比必须与右页当前图一致，否则 scale 用错基准 ⇒ 框整体错位。
-    const rW: number = this.rightImgW;
-    const rH: number = this.rightImgH;
-    if (rW > 0 && rH > 0 && scan.width > 0 && scan.height > 0) {
+    // 第一百九十五轮：与左页同口径 —— 用写入时刻记录的 rightFaceAspect，
+    //  不读 build 时的 rightImgW/H（快速连切时是滞后值）。
+    const aImg: number = this.rightFaceAspect;
+    if (aImg > 0 && scan.width > 0 && scan.height > 0) {
       const aScan: number = scan.width / scan.height;
-      const aImg: number = rW / rH;
       if (Math.abs(aScan - aImg) / aImg > 0.02) {
         this.rightFaceWhy = 'aspect-drift scan=' + scan.width + 'x' + scan.height +
-          ' img=' + rW + 'x' + rH;
+          ' aspect=' + aImg.toFixed(3);
         return [];
       }
     }
@@ -7621,6 +7642,7 @@ struct Index {
     this.rightFaceScan = undefined;
     this.rightFaceUri = '';
     this.rightFaceIdx = -1;
+    this.rightFaceAspect = 0;
     this.rightFaceWhy = '';
     this.faceRev++;            // 第一百八十三轮
     this.rightFacePending = '';
@@ -7647,11 +7669,22 @@ struct Index {
     // 第一百七十三轮：**进入即打标记**，这样诊断行能证明「这条路径有没有被走到」。
     this.faceDiagSet('enter[' + this.shortNameOf(uri) + ']');
     if (this.textMode || this.playing || this.slideBlending) {
+      // ★★★ 第一百九十五轮：**跳过检测时必须把旧框清掉**。
+      //  实机「页面停留一段时间后 / 连续快速切换后出现错位的绿框」：
+      //  自动切换（playing）/ 交叉淡化（slideBlending）期间这里直接 return，
+      //  既不检测也不清框 ⇒ 「上一张的框」以旧坐标留在屏上，
+      //  等下一帧图片换了位置，看起来就是「绿框错位」。
+      //  skip 的语义应该是「这张图没有框」，而不是「保持上一张的框」。
+      this.clearFaceBoxes();
+      this.clearRightFace();
       this.faceDiagSet('skip(text=' + (this.textMode ? 1 : 0) + ' play=' + (this.playing ? 1 : 0) +
         ' fade=' + (this.slideBlending ? 1 : 0) + ')');
       return;
     }
     if (!bulkIoAllowed(this.restoreMode)) {
+      // 第一百九十五轮：只读态同样不能保留上一张的框。
+      this.clearFaceBoxes();
+      this.clearRightFace();
       this.faceDiagSet('skip-ro[' + this.shortNameOf(uri) + '] ' + this.restoreMode);
       return;
     }
@@ -7700,6 +7733,7 @@ struct Index {
     if (hit !== undefined) {
       this.faceScan = hit;
       this.faceScanFrom = uri;   // 第一百九十三轮：记录这份 scan 的来源图（诊断用）
+      this.faceScanAspect = (this.imgW > 0 && this.imgH > 0) ? this.imgW / this.imgH : 0;
       this.faceBoxUri = uri;
       // 第一百八十三轮：缓存命中同样要 ++（这条路径之前完全不触发重绘）。
       this.faceRev++;
@@ -7870,6 +7904,7 @@ struct Index {
     //  实机表现：诊断行 `detect[03] r=1 b0=468,364 s129`（一切正常）但画面无框。
     this.faceBoxUri = uri;
     this.faceScanFrom = uri;   // 第一百九十三轮：记录来源图（诊断用）
+    this.faceScanAspect = (this.imgW > 0 && this.imgH > 0) ? this.imgW / this.imgH : 0;
     // 第一百八十三轮：结果落地 → 版本号 ++，让 @Builder 重新求值（否则不会重绘）。
     this.faceRev++;
     // 第一百八十二轮：下标与 uri 一起写。查不到下标说明这张不在列表里，退回 cur。
@@ -7914,6 +7949,7 @@ struct Index {
     }
     this.faceBoxUri = '';
     this.faceBoxIdx = -1;
+    this.faceScanAspect = 0;
     this.faceRev++;          // 第一百八十三轮：清空也要重绘（否则旧框会留在屏幕上）
     this.faceDispW = 0;
     this.faceDispH = 0;
@@ -7977,13 +8013,15 @@ struct Index {
     //  说明 scan 拿到了别张图的结果，或 scan 的坐标系尺寸与当前图不符，
     //  导致 faceBoxesOf 的 scale 用错基准 ⇒ 框整体缩放到错误位置。
     //  这里做一次宽高比校验；不符就当作「不可用」，本轮不画（宁可没框也不画错框）。
-    if (this.imgW > 0 && this.imgH > 0 && scan.width > 0 && scan.height > 0) {
+    //  第一百九十五轮：改用**写入时刻记录的** faceScanAspect 比对。
+    //  原来读 this.imgW/imgH 是 build 时的值 —— 快速连切时它可能已经换成下一张的，
+    //  既可能误拦（正确的框被挡掉），也可能漏拦（错位的框被放行）。
+    const aImg: number = this.faceScanAspect;
+    if (aImg > 0 && scan.width > 0 && scan.height > 0) {
       const aScan: number = scan.width / scan.height;
-      const aImg: number = this.imgW / this.imgH;
-      const drift: number = Math.abs(aScan - aImg) / aImg;
-      if (drift > 0.02) {
+      if (Math.abs(aScan - aImg) / aImg > 0.02) {
         this.faceDrawWhy = 'aspect-drift scan=' + scan.width + 'x' + scan.height +
-          ' img=' + this.imgW + 'x' + this.imgH;
+          ' aspect=' + aImg.toFixed(3);
         return [];
       }
     }
