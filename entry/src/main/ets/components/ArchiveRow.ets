@@ -44,8 +44,12 @@ export const ROW_TEXT: number = 4;
  *  整行 28vp → 26.4vp（−1.6vp = −1.6mm）；文字载体 .height(26) 完全不动。
  *  第七十五轮：名称右侧的向上箭头符号列整体移除，.height(26) 载体由该列原值迁入名称列（数值仍 26）。
  *  第七十六轮：名称栏与大小 / 内容数目栏之间统一 5mm（项目 1mm↔1vp 口径 = 5vp）。 */
+/** 第二百零五轮：**取消「梅花间竹」交替色**（用户要求）。
+ *  所有档案行统一使用同一个底色，不再按 idx 奇偶分色。
+ *  两个常量名保留（ROW_STRIPE_ODD 仍有引用处），但取同一个值，
+ *  这样「往上层」的反色底与普通行底仍共用同一个基色，观感一致。 */
 const ROW_STRIPE_EVEN: string = '#1e242e';
-const ROW_STRIPE_ODD: string = '#161a21';
+const ROW_STRIPE_ODD: string = '#1e242e';
 // 选中行底色：第一百一十八轮起由 common/RowColor.ROW_BG_SELECTED 统一提供（组件内不再写死）。
 
 /** 字节数 → 'B / KB / MB'，左栏「字节」列用；Index 左上角信息浮层也在用（R39 随行组件迁出并导出）。 */
@@ -298,7 +302,9 @@ export struct ArchiveRow {
     if (this.highlighted || this.selected) {
       return ROW_BG_SELECTED;
     }
-    return (this.idx % 2) === 0 ? ROW_STRIPE_EVEN : ROW_STRIPE_ODD;
+    // 第二百零五轮：不再按行奇偶交替 —— 全部行同一底色（用户要求）。
+    //  selected / highlighted 仍在上面优先返回选中色，选中态不受影响。
+    return ROW_STRIPE_EVEN;
   }
 
   aboutToAppear(): void {
