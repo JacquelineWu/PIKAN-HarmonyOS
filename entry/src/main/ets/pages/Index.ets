@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R214';
+const ESC_BUILD_TAG: string = 'R215';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2177,6 +2177,9 @@ struct Index {
    *  只靠左图尺寸会让「一页竖图 + 一页横图」被按同一比例摆放。
    *  与 `imgW/imgH`（左页）同一口径：都取自 PreviewEntry.w/h（原图像素，非解码后尺寸）。
    *  0 = 未知，纯函数会按另一页比例估算，真实值到达后派生布局自动重算。 */
+  /** 第二百一十五轮：右页当前"应该显示"的那张的 uri。
+   *  用于判断是否真的换了图（决定要不要立即清掉旧的 rightPixelMap）。 */
+  private rightUri: string = '';
   @State rightImgW: number = 0;
   @State rightImgH: number = 0;
   @State viewFailed: boolean = false;                 // 自解码确认失败 → 才回退到 Image(uri)
@@ -4682,6 +4685,20 @@ struct Index {
     this.rightToken++;
     const token: number = this.rightToken;
     this.releaseRightOwned();   // 上一张右页若是自解码的，先释放
+    // ★★★ 第二百一十五轮：**换图立即清掉上一张的像素图**。
+    //  实机「双列切换 / 重新加载后，名条与图片对不上」：
+    //  原来这里只在"命中缓存"或"解码成功"时才给 rightPixelMap 赋值，
+    //  换图那一刻**旧图仍留在 rightPixelMap 上** ——
+    //  于是出现"名条已是新名字、画面还是上一张"的错位窗口。
+    //  这里在为新 uri 取图前先清空，让它落到右页占位分支（中灰底），
+    //  语义变成「这张还没到」而不是「上一张还在」。
+    //  只在 uri 真的换了时清（同一张重解不清，避免缩放 / 升级时闪一下）。
+    if (this.rightUri !== uri) {
+      this.rightPixelMap = undefined;
+      this.rightImgW = 0;
+      this.rightImgH = 0;
+    }
+    this.rightUri = uri;
     const hit: PreviewEntry | undefined = this.previewEntry(uri);
     const srcLong: number = hit !== undefined ? Math.max(hit.w, hit.h) : 0;
     const need: number = this.displayEdge(srcLong);
@@ -11916,23 +11933,35 @@ struct Index {
     return w > 1 ? w : 1;
   }
 
-  /** 这一页此刻该显示的名字。uri 为空 / 不在序列里时**不返回空串**，
-   *  而是回落到「当前张」的名字 —— 宁可显示近似的名字，也不要在图上留一片空白。 */
+  /** 这一页此刻该显示的名字 —— **严格按这一页自己的 uri 反查**。
+   *
+   *  ★★★ 第二百一十五轮：修「双列模式左右两列档案名不对应」。
+   *
+   *  旧实现有一个"回落到当前张"的兜底：
+   *      // uri 两边都对不上（切图瞬间 / 旧引用）：回落到当前张的名字，绝不留空。
+   *      if (cur !== undefined) { return cur.name; }
+   *  本意是"宁可显示近似的名字，也别留空白"，但**在并排两页上这个兜底是错的**：
+   *  右页只要与 spreadRightItem() 对不上（翻页瞬间 spreadB 已变而 items 尚未同步、
+   *  重扫保位、排序重建……），右页名条就直接显示成了**左页的名字**
+   *  —— 于是两列名字一模一样，看起来就是"名称与图片不对应"。
+   *
+   *  现在改为：**先按 uri 在 items 里精确反查**（名称与图片同源，永远一一对应）；
+   *  只有在 uri 确实不在序列里（真正的旧引用 / 空 uri）时，才退回原来那套
+   *  右页/当前张匹配逻辑作为最后兜底，绝不把"另一页的名字"贴到这一页上。
+   */
   private nameOnPageOf(uri: string): string {
-    const cur: ImageItem | undefined = this.curItem();
+    // ① 首选：按这一页自己的 uri 精确反查（唯一正确来源）。
+    const exact: string = this.spreadNameOf(uri);
+    if (exact.length > 0) {
+      return exact;
+    }
+    // ② 兜底：uri 不在 items 里（旧引用 / 空串）。此时只允许匹配到**同一张**，
+    //    绝不再回落到"当前张"——那正是串名的来源。
     const right: ImageItem | undefined = this.spreadRightItem();
-    // 右页优先（它的 uri 由调用方给出且与 items[spreadB] 同源），否则用当前张。
-    if (right !== undefined && right.uri === uri) {
+    if (right !== undefined && right.uri === uri && right.name.length > 0) {
       return right.name;
     }
-    if (cur !== undefined && cur.uri === uri) {
-      return cur.name;
-    }
-    // uri 两边都对不上（切图瞬间 / 旧引用）：回落到当前张的名字，绝不留空。
-    if (cur !== undefined) {
-      return cur.name;
-    }
-    return this.spreadNameOf(uri);
+    return '';
   }
 
   /** 由 uri 反查档案名（名字与图片严格同源：都取 items 里同一条记录）。 */
