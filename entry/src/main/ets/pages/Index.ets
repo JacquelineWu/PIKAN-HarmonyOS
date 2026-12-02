@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R201';
+const ESC_BUILD_TAG: string = 'R202';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -6117,6 +6117,8 @@ struct Index {
     if (idx < 0 || idx >= this.items.length) {
       return;
     }
+    // 第二百零二轮：与 go() 同口径 —— **先同步作废旧框，再改 cur**。
+    this.dropFaceForTurn(this.cur, idx);
     this.cur = idx;
     this.resetView();
     // 只读名单态：名单照常可选 / 高亮 / 记位置，只切断一切 uri IO。
@@ -6157,6 +6159,10 @@ struct Index {
     }
     const n = this.items.length;
     const prevCur: number = this.cur;
+    // ★★★ 第二百零二轮：**先同步作废旧框，再改 cur**（不依赖 @Watch 的响应式）。
+    //  R201 只挂了 @Watch，实机仍未生效 —— @Watch 回调里改 @State 可能被合并/延迟。
+    //  这里在赋值前直接清，顺序上保证「屏幕上的框」绝不会跨过 cur 的变化存活。
+    this.dropFaceForTurn(prevCur, ((this.cur + delta) % n + n) % n);
     this.cur = ((this.cur + delta) % n + n) % n;
     // 第一百九十七轮：记录每次翻页的 (旧cur → 新cur)，用于定位回绕问题
     this.goTrace = prevCur + '>' + this.cur + (this.goTrace.length > 24 ? '' : '|' + this.goTrace);
@@ -7938,6 +7944,20 @@ struct Index {
    *  只做「作废」，不触发检测：检测由 showDecoded / loadViewNow 用自己的 uri 正常发起。
    *  这样即使某个切图路径忘了调 clearFaceBoxes，旧框也绝不会被当成新图的结果复用。
    */
+  /** 第二百零二轮：翻页专用的作废 —— **同步执行，不依赖 @Watch**。
+   *
+   *  @Watch 回调里改 @State 在实机上可能被合并 / 延迟，导致「旧框跨过 cur 变化存活」。
+   *  这里在 cur 赋值之前直接清，是唯一能保证时序的做法。
+   *  同图（下标不变）不调用本方法，所以「同图重解」不会让框闪没。
+   */
+  private dropFaceForTurn(from: number, to: number): void {
+    if (from === to) {
+      return;                       // 没换图：保留现有框，避免闪断
+    }
+    this.clearFaceBoxes();
+    this.clearRightFace();
+  }
+
   onCurChanged(): void {
     if (this.faceOwnerIdx !== -1 || this.faceScan !== undefined) {
       this.clearFaceBoxes();
