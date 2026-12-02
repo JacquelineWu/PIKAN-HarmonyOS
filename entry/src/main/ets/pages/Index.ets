@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R200';
+const ESC_BUILD_TAG: string = 'R201';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1355,7 +1355,17 @@ struct Index {
    *  用 @Watch 一处收口，5 个 source 赋值点（恢复 / applyItems ×2 / 文本态 / 上层清单）
    *  全部自动跟随，不需要在业务分支里手写调用。 */
   @State @Watch('syncWindowTitle') source: string = '尚未打开';
-  @State cur: number = -1;          // 当前选中索引；-1 表示空
+  /** ★★★ 第二百零一轮：**cur 一变就作废旧框**（本次「绿框残留上一次结果」的根治）。
+   *
+   *  实机：「发生错位时，绿框仍是上一次正确状态识别到的同一个框，不更新也不清除，
+   *        一直残留」。本质是**归属失效没有被强制执行**。
+   *  原来只在 showPreviewOf 里清框，而 cur 有 10 个赋值点，
+   *  只要有一条路径没走 showPreviewOf（或顺序稍有不同），
+   *  faceOwnerIdx 就会恰好仍等于新的 cur，旧 faceScan 被当成新图的扫描结果复用。
+   *
+   *  现在把「cur 变化 ⇒ 框作废」做成**语言级的自动结果**（@Watch），
+   *  不再依赖任何调用点记得清 —— 这是唯一不会漏的收口点。 */
+  @State @Watch('onCurChanged') cur: number = -1;          // 当前选中索引；-1 表示空
   /** 第五十九轮：往上层落地后「返回前所在子目录名」的反色标记（空串 = 无反色）。
    *  ⚠️ 与 cur / selected / dataSource 的常规选中链完全隔离：不参与点选、目录切换、
    *  翻页、预载；只由 browseUp() 成功落地时设置，由 applyItems / showUpListInApp 收口，
@@ -7923,6 +7933,20 @@ struct Index {
 
   /** 清空标注（换成另一张图 / 结果确实没有脸 / 页面销毁）。
    *  **不在「同图重解」「检测失败」「画布变化」时调用** —— 那些都不该让框闪没。 */
+  /** 第二百零一轮：cur 变化的唯一收口 —— 立刻作废左右两页的框归属。
+   *
+   *  只做「作废」，不触发检测：检测由 showDecoded / loadViewNow 用自己的 uri 正常发起。
+   *  这样即使某个切图路径忘了调 clearFaceBoxes，旧框也绝不会被当成新图的结果复用。
+   */
+  onCurChanged(): void {
+    if (this.faceOwnerIdx !== -1 || this.faceScan !== undefined) {
+      this.clearFaceBoxes();
+    }
+    if (this.rightFaceIdx !== -1 || this.rightFaceScan !== undefined) {
+      this.clearRightFace();
+    }
+  }
+
   private clearFaceBoxes(): void {
     this.faceScan = undefined;
     if (this.faceBoxes.length > 0) {
