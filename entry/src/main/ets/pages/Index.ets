@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R195';
+const ESC_BUILD_TAG: string = 'R197';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1554,6 +1554,8 @@ struct Index {
   faceDrawWhy: string = '';
   /** 第一百八十七轮：绘制层**实际使用**的页框与扫描尺寸（诊断用，普通字段）。 */
   faceUsedPane: string = '';
+  /** 第一百九十七轮：最近几次翻页轨迹（诊断用）。 */
+  goTrace: string = '';
   /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
   /** 第一百八十八轮：**改为 @State**。
    *  它被 faceBoxesFor() 在 build 时读取；普通字段在「写入 → 触发重绘」之间
@@ -1566,6 +1568,11 @@ struct Index {
    *  与 scan 同批写入，**不再依赖 build 时读 this.imgW/imgH**
    *  （快速连切时那是滞后值，会造成误判/漏判）。0 = 未知。 */
   faceScanAspect: number = 0;
+  /** 第一百九十六轮：**这份 faceScan 属于哪个列表下标**（与 scan 同批写入）。
+   *  绘制层只认这一个等式：faceOwnerIdx === cur。
+   *  与 faceBoxIdx 的区别：faceBoxIdx 历史上被当成「当前图下标」到处写，
+   *  这里刻意用独立字段，保证「scan 归属」不会被别的逻辑覆盖。 */
+  @State faceOwnerIdx: number = -1;
   /** 第一百八十二轮：扫描结果属于哪个**列表下标**。
    *  所有 uri 字符串比较（形态差异 / 编码差异 / 空串）全部绕开 ——
    *  下标是同一份 items 数组内的整数，天然唯一且无歧义。
@@ -6137,7 +6144,10 @@ struct Index {
       return;
     }
     const n = this.items.length;
+    const prevCur: number = this.cur;
     this.cur = ((this.cur + delta) % n + n) % n;
+    // 第一百九十七轮：记录每次翻页的 (旧cur → 新cur)，用于定位回绕问题
+    this.goTrace = prevCur + '>' + this.cur + (this.goTrace.length > 24 ? '' : '|' + this.goTrace);
     // 第九十七轮：幻灯片自动推进**不再复位缩放**。复位会让新旧两张在淡化中途
     // 突然变成不同尺寸（叠显层与主图读的是同一个 zoom，但内容已经换了）= 视觉跳变。
     // 用户手动翻页 / 滚轮仍照旧 resetView（行为不变）。
@@ -7731,15 +7741,8 @@ struct Index {
       }
     }
     if (hit !== undefined) {
-      this.faceScan = hit;
-      this.faceScanFrom = uri;   // 第一百九十三轮：记录这份 scan 的来源图（诊断用）
-      this.faceScanAspect = (this.imgW > 0 && this.imgH > 0) ? this.imgW / this.imgH : 0;
-      this.faceBoxUri = uri;
-      // 第一百八十三轮：缓存命中同样要 ++（这条路径之前完全不触发重绘）。
-      this.faceRev++;
-      // 第一百八十二轮：下标与 uri 一起写，保持两者同步。
-      const hIdx: number = this.indexOfItemUri(uri);
-      this.faceBoxIdx = hIdx >= 0 ? hIdx : this.cur;
+      // 第一百九十六轮：**一次性提交**（scan + 归属下标 + 尺寸 同批写入）。
+      this.commitFaceScan(uri, hit);
       this.faceDispW = hit.width;
       this.faceDispH = hit.height;
       this.faceBoxes = this.boxesOfScan(hit);
@@ -7846,6 +7849,7 @@ struct Index {
       ' img=' + this.imgW + 'x' + this.imgH +
       ' bidx=' + this.faceBoxIdx + '/cur=' + this.cur +
       ' from=' + this.shortNameOf(this.faceScanFrom) +
+      ' go=' + this.goTrace +
       (half ? ' H' : ' S');
     // 第一百六十五轮：把「原始 rect → 换算后的 vp 框 → 页框尺寸」全打出来。
     //  实机出现「cache n=1 但画面无框」时，能立刻看出是换算成 0 / 负数，还是落到页框外。
@@ -7896,47 +7900,10 @@ struct Index {
     if (scan.rects.length > 0) {
       this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
     }
-    this.faceScan = scan;
-    // ★★★ 第一百七十四轮：**这里漏了 faceBoxUri 赋值** —— 本次问题的最终根因。
-    //  faceBoxesFor(uri) 的第一道判断就是 `this.faceBoxUri !== uri → return []`，
-    //  检测分支不写这个字段，于是「检测成功、坐标正确、但永远画不出框」；
-    //  缓存分支有写（所以命中缓存时偶尔能看到框）。
-    //  实机表现：诊断行 `detect[03] r=1 b0=468,364 s129`（一切正常）但画面无框。
-    this.faceBoxUri = uri;
-    this.faceScanFrom = uri;   // 第一百九十三轮：记录来源图（诊断用）
-    this.faceScanAspect = (this.imgW > 0 && this.imgH > 0) ? this.imgW / this.imgH : 0;
-    // 第一百八十三轮：结果落地 → 版本号 ++，让 @Builder 重新求值（否则不会重绘）。
-    this.faceRev++;
-    // 第一百八十二轮：下标与 uri 一起写。查不到下标说明这张不在列表里，退回 cur。
-    {
-      const nIdx: number = this.indexOfItemUri(uri);
-      this.faceBoxIdx = nIdx >= 0 ? nIdx : this.cur;
-    }
-    // 第一百六十五轮：无条件打印换算结果（框数 / 页框 / 第一个框的 vp 坐标）。
-    // 第一百六十六轮：本机没有 hdc，日志看不到 ⇒ 把「框换算全链路」直接上屏诊断行：
-    //   pane = 页框 vp 尺寸，b0 = 第一个框的 vp 坐标与边长，raw0 = 原始像素框。
-    //   有这行就能判断：框被换算成 0/负数？落在页框外？还是页框本身算小了。
-    {
-      // 第一百八十五轮：与绘制同源（并排时半幅）。
-      const bxW: number = this.fitBoxWOf(LOUPE_PANE_LEFT, this.spreadShown());
-      const bxH: number = this.fitBoxHOf(this.spreadShown());
-      const bs: Array<FaceBox> = this.boxesOfScan(scan);
-      const r0: string = scan.rects.length > 0
-        ? (Math.round(scan.rects[0].left) + ',' + Math.round(scan.rects[0].top) + ' ' +
-          Math.round(scan.rects[0].width) + 'x' + Math.round(scan.rects[0].height)) : '-';
-      this.faceBox0 = bs.length > 0
-        ? (Math.round(bs[0].x) + ',' + Math.round(bs[0].y) + ' s' + Math.round(bs[0].side))
-        : 'none';
-      this.facePaneVp = Math.round(bxW) + 'x' + Math.round(bxH) +
-        (this.spreadShown() ? ' spread' : ' single');
-      this.faceRaw0 = r0;
-    }
-    this.faceDiagSet('detect[' + this.shortNameOf(uri) + '] cur=' + this.cur +
-      ' idx=' + this.faceBoxIdx + ' r=' + scan.rects.length +
-      ' pane=' + this.facePaneVp + ' b0=' + this.faceBox0 + ' raw0=' + this.faceRaw0);
+    // 第一百九十六轮：**一次性提交**（scan + 归属下标 + 尺寸 同批写入）。
+    this.commitFaceScan(uri, scan);
     this.faceDispW = scan.width;
     this.faceDispH = scan.height;
-    this.faceBoxUri = uri;
     this.faceBoxes = this.boxesOfScan(scan);
   }
 
@@ -7949,6 +7916,7 @@ struct Index {
     }
     this.faceBoxUri = '';
     this.faceBoxIdx = -1;
+    this.faceOwnerIdx = -1;
     this.faceScanAspect = 0;
     this.faceRev++;          // 第一百八十三轮：清空也要重绘（否则旧框会留在屏幕上）
     this.faceDispW = 0;
@@ -7958,6 +7926,28 @@ struct Index {
   /** 这一页此刻该画的框：uri 对得上、非文本预览、且按**当前页框**现算。
    *  因为换算完全由 @State（canvasW/H、zoom、fitMode、rot）驱动，
    *  窗口 / 适配 / 旋转变化时下一次 build 自动重算，不需要额外触发点。 */
+  /** ★★★ 第一百九十六轮：**人脸框的唯一提交入口**（根因修复）。
+   *
+   *  背景：R178~R195 八轮都是「在绘制时加判据去猜 scan 属不属于当前图」，
+   *  判据越加越多（bound / owner-idx / aspect-drift），却始终没消除
+   *  「多个 @State 分开赋值、build 在中间读」这个根本窗口。
+   *  往返切换时请求与结果交错，任何一条判据被凑巧满足，就会画出别张图的框。
+   *
+   *  现在改为**一次性提交**：scan 与它的归属下标、图尺寸、uri 在同一批里写入，
+   *  绘制层只认 `faceOwnerIdx === cur` 这一个等式，不再做任何字符串猜测。
+   *  这样「框属于哪张」不再是一个需要推断的问题，而是随数据一起来的确定值。
+   */
+  private commitFaceScan(uri: string, scan: FaceScan): void {
+    const idx: number = this.indexOfItemUri(uri);
+    this.faceScan = scan;
+    this.faceBoxUri = uri;
+    this.faceScanFrom = uri;
+    this.faceBoxIdx = idx;
+    this.faceOwnerIdx = idx;
+    this.faceScanAspect = (this.imgW > 0 && this.imgH > 0) ? this.imgW / this.imgH : 0;
+    this.faceRev++;          // 驱动 @Builder 重建（唯一重绘信号）
+  }
+
   private faceBoxesFor(uri: string): Array<FaceBox> {
     if (this.textMode) {
       return [];
@@ -7978,16 +7968,16 @@ struct Index {
     //  「已绑定但下标不等于 cur」交给下面的下标归属强校验处理，
     //  这样职责单一：本行放行「没有归属信息但 uri 对得上」，
     //  下面的校验拦住「有归属信息但归属错了」。
-    const bound: boolean = this.faceBoxIdx < 0
-      ? this.samePictureOf(this.faceBoxUri, uri)
-      : true;
-    if (!bound || this.faceScan === undefined) {
+    // ★★★ 第一百九十六轮：**唯一判据 —— faceOwnerIdx === cur**。
+    //  删掉了 R178 的字符串比较、R188 的 idx 放行、R192 的二次校验：
+    //  那些都是在「归属未知」的前提下做推断，推断必然有猜错的时候。
+    //  现在归属随数据一起提交（见 commitFaceScan），比对一次整数即可。
+    if (this.faceScan === undefined || this.faceOwnerIdx !== this.cur) {
       // 显示**归一化后的文件名**与长度，不做尾部截断 —— 一眼看出差在哪。
       const nmA: string = this.normNameOf(this.faceBoxUri);
       const nmB: string = this.normNameOf(uri);
-      this.faceDrawWhy = 'mismatch A[' + nmA.length + ']=' + nmA +
-        ' B[' + nmB.length + ']=' + nmB +
-        ' same=' + (this.samePictureOf(this.faceBoxUri, uri) ? 1 : 0);
+      this.faceDrawWhy = 'owner=' + this.faceOwnerIdx + '/cur=' + this.cur +
+        ' A[' + nmA.length + ']=' + nmA + ' B[' + nmB.length + ']=' + nmB;
       return [];
     }
     this.faceDrawWhy = 'ok';
@@ -8004,10 +7994,6 @@ struct Index {
     //      就会把别张的 scan 当成这张的扫描结果画上去 ⇒ 框整体错位。
     //  现在：**scan 的归属下标必须严格等于 cur**，不等就当作不可用（本轮不画）。
     //  这比 R188 的「idx === cur 放行」更严：它同时保证 scan 与 idx 是同一批写入的。
-    if (this.faceBoxIdx !== this.cur) {
-      this.faceDrawWhy = 'owner-idx bidx=' + this.faceBoxIdx + ' cur=' + this.cur;
-      return [];
-    }
     // 第一百八十九轮：**一致性校验** —— scan 的坐标系宽度必须与「当前这张图」匹配。
     //  实机「顺序选 1/2/3 正常，回退到 1/2 就错位」：
     //  说明 scan 拿到了别张图的结果，或 scan 的坐标系尺寸与当前图不符，
