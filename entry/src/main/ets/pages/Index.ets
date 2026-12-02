@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R188';
+const ESC_BUILD_TAG: string = 'R189';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7431,7 +7431,11 @@ struct Index {
     if (!(srcW > 0) || !(srcH > 0)) {
       hilog.info(DOMAIN, TAG, 'right face schedule: px unusable, rely on uri fallback');
     }
-    const hit: FaceScan | undefined = this.faceCache.get(uri);
+    // ★ 第一百八十九轮：**key 必须与写入时一致**（带 FACE_ALGO_VER 前缀）。
+    //  实机这里读的是裸 uri，而写入用的是 `FACE_ALGO_VER + '|' + uri`，
+    //  两者永不相等 ⇒ 右页缓存命中率恒为 0，每次都重新推理。
+    const rKey: string = FACE_ALGO_VER + '|' + uri;
+    const hit: FaceScan | undefined = this.faceCache.get(rKey);
     if (hit !== undefined) {
       this.rightFaceScan = hit;
       this.rightFaceUri = uri;
@@ -7453,7 +7457,7 @@ struct Index {
       }
       // 第一百五十四轮：空结果不入缓存（否则以后永远命中「没有脸」）。
       if (scan.rects.length > 0) {
-        this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
+        this.faceCache.set(rKey, scan);
       }
       if (this.spreadB >= 0 && this.spreadB < this.items.length &&
           this.items[this.spreadB].uri === uri) {
@@ -7547,7 +7551,22 @@ struct Index {
     //  算法一变就 +1，旧缓存整体失效。
     const key: string = FACE_ALGO_VER + '|' + uri;
     // ① 这张图已经扫描过 → 直接用原始矩形现算（零推理），框永不消失。
-    const hit: FaceScan | undefined = this.faceCache.get(key);
+    const hit0: FaceScan | undefined = this.faceCache.get(key);
+    // 第一百八十九轮：**缓存命中前先校验坐标系一致性**。
+    //  顺序选图正常、回退就错位 ⇒ 命中的是「另一种送检档位 / 另一种切片方式」留下的结果，
+    //  它的 width/height 与当前图的宽高比不符，换算 scale 用错基准 ⇒ 框整体偏移。
+    //  不符就当作未命中，重新检测（顶层会写入一份与当前一致的）。
+    let hit: FaceScan | undefined = hit0;
+    if (hit !== undefined && this.imgW > 0 && this.imgH > 0 &&
+        hit.width > 0 && hit.height > 0) {
+      const aHit: number = hit.width / hit.height;
+      const aImg: number = this.imgW / this.imgH;
+      if (Math.abs(aHit - aImg) / aImg > 0.02) {
+        hilog.warn(DOMAIN, TAG, 'face cache aspect mismatch, redetect: ' +
+          hit.width + 'x' + hit.height + ' vs img ' + this.imgW + 'x' + this.imgH);
+        hit = undefined;
+      }
+    }
     if (hit !== undefined) {
       this.faceScan = hit;
       this.faceBoxUri = uri;
@@ -7658,7 +7677,8 @@ struct Index {
     // 第一百八十七轮：把**本次真正使用**的页框尺寸与扫描尺寸记下来（普通字段，供诊断读）。
     //  实机 s113 与手算 162 不符，说明诊断打印的 pane 与绘制实际用的不是同一组值。
     this.faceUsedPane = Math.round(box.w) + 'x' + Math.round(box.h) +
-      ' scan=' + scan.width + 'x' + scan.height + (half ? ' H' : ' S');
+      ' scan=' + scan.width + 'x' + scan.height +
+      ' img=' + this.imgW + 'x' + this.imgH + (half ? ' H' : ' S');
     // 第一百六十五轮：把「原始 rect → 换算后的 vp 框 → 页框尺寸」全打出来。
     //  实机出现「cache n=1 但画面无框」时，能立刻看出是换算成 0 / 负数，还是落到页框外。
     if (scan.rects.length > 0 && boxes.length === 0) {
@@ -7798,6 +7818,21 @@ struct Index {
     const scan: FaceScan = this.faceScan;
     if (scan.rects.length === 0) {
       return [];                               // 确实没人脸 ⇒ 不画
+    }
+    // 第一百八十九轮：**一致性校验** —— scan 的坐标系宽度必须与「当前这张图」匹配。
+    //  实机「顺序选 1/2/3 正常，回退到 1/2 就错位」：
+    //  说明 scan 拿到了别张图的结果，或 scan 的坐标系尺寸与当前图不符，
+    //  导致 faceBoxesOf 的 scale 用错基准 ⇒ 框整体缩放到错误位置。
+    //  这里做一次宽高比校验；不符就当作「不可用」，本轮不画（宁可没框也不画错框）。
+    if (this.imgW > 0 && this.imgH > 0 && scan.width > 0 && scan.height > 0) {
+      const aScan: number = scan.width / scan.height;
+      const aImg: number = this.imgW / this.imgH;
+      const drift: number = Math.abs(aScan - aImg) / aImg;
+      if (drift > 0.02) {
+        this.faceDrawWhy = 'aspect-drift scan=' + scan.width + 'x' + scan.height +
+          ' img=' + this.imgW + 'x' + this.imgH;
+        return [];
+      }
     }
     return this.boxesOfScan(scan);
   }
