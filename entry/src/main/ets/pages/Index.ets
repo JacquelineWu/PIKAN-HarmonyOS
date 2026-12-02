@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R215';
+const ESC_BUILD_TAG: string = 'R216';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -11842,7 +11842,7 @@ struct Index {
 
       // 左上角档案名（第一百二十九轮：受右键菜单「显示档案名」开关控制）。
       if (this.showImageName) {
-        this.spreadNameBar(uri, this.pageWFitLeft(half), half)
+        this.spreadNameBar(0, this.pageWFitLeft(half), half)
       }
     }
     .width(this.pageWFitLeft(half))
@@ -11861,7 +11861,7 @@ struct Index {
    *
    *  入参 uri 就是这一页真正画着的那张 —— 左右两页各取各的，名称与图片一一对应。 */
   @Builder
-  spreadNameBar(uri: string, w: number, halfMode: boolean) {
+  spreadNameBar(side: number, w: number, halfMode: boolean) {
     // 第一百二十七轮：**名称必须跟着当前那张图走**（左右两页各取各的 uri）。
     // 第一百三十八轮修正：标签落点不再是「页框左上角 + 固定内缩」，而是交给纯函数
     //  labelSpotOf 按**当前页框 / 当前容器 / 当前缩放后的可见区**现算 ——
@@ -11870,7 +11870,8 @@ struct Index {
     //    · 页框纵向溢出：可见区从裁切线开始，标签同样跟着下移，不会跑出画面；
     //    · 窗口 / 缩放改变：w 与容器都变 ⇒ 下一次 build 自动重算，无需触发点。
     // 宽度上限再按「字号 × 字数」收一次：长名字先换行，两行仍放不下才省略。
-    Text(this.nameOnPageOf(uri))
+    // 第二百一十六轮：**uri 在 builder 内部现读**（不走参数，避免按值传参导致的"名字不跟图变"）。
+    Text(this.nameOnPageOf(this.pageUriNow(side)))
       .fontSize(SPREAD_NAME_FONT)
       .fontColor(SPREAD_NAME_FG)
       // 描边 = 文字自己的对比度来源（无底板后必须靠它压住亮背景）。
@@ -11881,13 +11882,13 @@ struct Index {
       .textOverflow({ overflow: TextOverflow.Ellipsis })
       .textAlign(TextAlign.Start)
       .align(Alignment.TopStart)
-      .width(this.nameSpotOf(uri, w, halfMode).w)
+      .width(this.nameSpotOf(side, w, halfMode).w)
       // 坐标系与图片同源（页框左上角），但 x / y 用的是**可见区**的左上角内缩，
       // 所以无论放大、缩小、横竖缩放还是并排溢出，标签永远落在看得见的那一块里。
-      .position({ x: this.nameSpotOf(uri, w, halfMode).x,
-        y: this.nameSpotOf(uri, w, halfMode).y })
+      .position({ x: this.nameSpotOf(side, w, halfMode).x,
+        y: this.nameSpotOf(side, w, halfMode).y })
       .visibility(labelFitsOf(this.pageH(halfMode), this.contHOf(halfMode),
-        this.nameSpotOf(uri, w, halfMode).y) ? Visibility.Visible : Visibility.Hidden)
+        this.nameSpotOf(side, w, halfMode).y) ? Visibility.Visible : Visibility.Hidden)
       .hitTestBehavior(HitTestMode.Transparent)
   }
 
@@ -11896,10 +11897,12 @@ struct Index {
    *  · 容器 = 预览区实际可见区域（单张用整幅画布，并排用画布 —— 两页合并居中后
    *    每一页可见的就是它自己框与画布的交集）；
    *  · 宽度上限取「容器可用宽」与「按字号估算的文字宽」的较小值。 */
-  private nameSpotOf(uri: string, pageW: number, half: boolean): LabelSpot {
+  private nameSpotOf(side: number, pageW: number, half: boolean): LabelSpot {
+    // 第二百一十六轮：入参由 uri 改为 side —— 与 spreadNameBar 同源，
+    // 保证「量宽度用的名字」和「画出来的名字」永远是同一张图的。
     return labelSpotOf(pageW, this.pageH(half), this.frameW(), this.frameH(),
       SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP,
-      this.nameTextWOf(this.nameOnPageOf(uri)));
+      this.nameTextWOf(this.nameOnPageOf(this.pageUriNow(side))));
   }
 
   /** 容器高（两页同高；单张 = 整幅画布高）。用于「标签是否还有可见高度」的判定。 */
@@ -11962,6 +11965,29 @@ struct Index {
       return right.name;
     }
     return '';
+  }
+
+  /** 第二百一十六轮：**这一页此刻应该显示哪张图** —— builder 内部直接读状态用。
+   *
+   *  为什么需要：@Builder 的**普通参数按值传递**，参数变化不会触发 builder 内部刷新
+   *  （R186 已实机验证过这一点）。名条原来靠 `spreadNameBar(uri, …)` 的 uri 参数取值，
+   *  于是「打开预览时是 01，翻页后图变了、名条还是 01」——
+   *  因为 builder 用的仍是首次传进去的那个 uri。
+   *
+   *  正确做法（与 R186 同一条规则）：**动态值不要在参数里传，在 builder 内部直接读 @State**。
+   *  这里把"左页 / 右页各自该显示哪张"抽成方法，名条在内部调用它。
+   *  side: 0 = 左页（当前张），1 = 右页（对开）。
+   */
+  private pageUriNow(side: number): string {
+    if (side === 1) {
+      const b: number = this.spreadB;
+      if (b >= 0 && b < this.items.length) {
+        return this.items[b].uri;
+      }
+      return '';
+    }
+    const cur: ImageItem | undefined = this.curItem();
+    return cur !== undefined ? cur.uri : '';
   }
 
   /** 由 uri 反查档案名（名字与图片严格同源：都取 items 里同一条记录）。 */
@@ -12038,7 +12064,7 @@ struct Index {
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_RIGHT, half))
 
       if (this.showImageName) {
-        this.spreadNameBar(uri, this.pageWFitRight(half), half)
+        this.spreadNameBar(1, this.pageWFitRight(half), half)
       }
     }
     .width(this.pageWFitRight(half))
