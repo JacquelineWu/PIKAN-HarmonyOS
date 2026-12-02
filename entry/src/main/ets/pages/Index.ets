@@ -131,7 +131,7 @@ import { SPLIT_DIVIDER_W,
 import { SF_NAME, SF_DATE, SF_SIZE, SortState, sortFieldOf, sortAscFor,
   sortAfterTapOf, sortStatusOf } from '../common/SortFields';
 // 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
-import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnSelAfterRemoveOf,
+import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnMoveWrapOf, tnSelAfterRemoveOf,
   tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
   tnActionStatusOf, tnDeleteAskOf,
   TN_PREVIEW_IMAGE, TN_PREVIEW_TEXT, tnAutoPreviewOf } from '../common/TreeNav';
@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R206';
+const ESC_BUILD_TAG: string = 'R207';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -10881,7 +10881,14 @@ struct Index {
     //   现在只有**专用删除键** KEYCODE_FORWARD_DEL 才删；Backspace 交回下方
     //   `case KEYCODE_DEL / KEYCODE_BACK` → browseUp()（与工具行「←」同一收口）。
     if (code === KeyCode.KEYCODE_DPAD_UP || code === KeyCode.KEYCODE_DPAD_DOWN) {
-      this.selRow = tnMoveOf(this.selRow, code === KeyCode.KEYCODE_DPAD_UP ? -1 : 1,
+      // ★★★ 第二百零七轮：上下键改为**首尾循环**，与左右键一致。
+      //  用户反馈：左右键到顶/到底会回卷，上下键不会。
+      //  根因就在这里 —— 上下键根本没走 go()（go 里有取模回卷），
+      //  而是被这个 if 提前 return，交给 tnMoveOf；而 tnMoveOf 的语义是
+      //  「越界夹到首/尾（不循环，和系统文件管理器一致）」。
+      //  现在换成 tnMoveWrapOf（循环版）；tnMoveOf 原样保留给目录树用。
+      //  左右键仍走下方 case DPAD_LEFT/RIGHT → go(±1)，行为不变。
+      this.selRow = tnMoveWrapOf(this.selRow, code === KeyCode.KEYCODE_DPAD_UP ? -1 : 1,
         this.rows.length);
       // 第一百二十二轮：移到可预览的档案就立即预览（不可预览的只更新提示）。
       this.previewHighlightedRow();

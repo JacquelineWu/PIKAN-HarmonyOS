@@ -76,6 +76,35 @@ export function tnMoveOf(sel: number, delta: number, count: number): number {
   return next;
 }
 
+/** ↑ / ↓ 之后的新选中下标 —— **首尾循环版**（第二百零七轮）。
+ *
+ *  与 tnMoveOf 的唯一区别：越界时**回卷到另一端**，而不是夹在首 / 尾。
+ *    · 在第一项按 ↑ → 最后一项；
+ *    · 在最后一项按 ↓ → 第一项。
+ *  为什么单独加一个函数而不改 tnMoveOf：
+ *    · tnMoveOf 的「夹到首尾不回卷」是**目录树**的既定语义（与系统文件管理器一致），
+ *      不能因为档案列表改了需求就跟着变；
+ *    · 两个函数各自职责单一，调用方按需选，互不影响。
+ *  边界：count <= 0（空列表）返回 TN_NONE；count === 1 时两项都是同一个下标。
+ */
+export function tnMoveWrapOf(sel: number, delta: number, count: number): number {
+  if (!(count > 0)) {
+    return TN_NONE;
+  }
+  const last: number = count - 1;
+  const cur: number = sel >= 0 && sel <= last ? sel : TN_NONE;
+  if (delta === 0) {
+    return cur === TN_NONE ? TN_NONE : cur;
+  }
+  const step: number = delta > 0 ? 1 : -1;
+  if (cur === TN_NONE) {
+    // 未选中时的落点与 tnMoveOf 一致：↓ 到第一项，↑ 到最后一项。
+    return step > 0 ? 0 : last;
+  }
+  // 关键：用取模实现循环，正负都能正确回卷（负余数再加 count 归一）。
+  return ((cur + step) % count + count) % count;
+}
+
 /** 删除 / 刷新之后，选中下标该怎么落：
  *  · 列表空了 → TN_NONE；
  *  · 删的是最后一项 → 落到新的最后一项（不越界）；
