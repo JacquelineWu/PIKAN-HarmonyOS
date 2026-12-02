@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R209';
+const ESC_BUILD_TAG: string = 'R210';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1566,6 +1566,8 @@ struct Index {
   faceUsedPane: string = '';
   /** 第一百九十七轮：最近几次翻页轨迹（诊断用）。 */
   goTrace: string = '';
+  /** 第二百一十轮：最近一次点击的映射诊断。 */
+  tapTrace: string = '';
   /** 第一百九十九轮：imgW/imgH 的最近写入轨迹（来源标记 + 值），诊断用。 */
   imgTrace: string = '';
   /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
@@ -6012,6 +6014,17 @@ struct Index {
       return;
     }
     this.selRow = rowIdx;
+    // 第二百一十轮：点击链路诊断 —— 直接看 rowIdx / itemIndex / items 名 是否一致。
+    {
+      const rr: ImageItem = this.rows[rowIdx];
+      const ii: number = rr.itemIndex ?? -1;
+      const nm: string = rr.name;
+      const byItems: string = (ii >= 0 && ii < this.items.length) ? this.items[ii].name : '-';
+      const idxByUri: number = this.indexOfItemUri(rr.uri);
+      this.tapTrace = 'tap row=' + rowIdx + ' name=' + nm + ' ii=' + ii +
+        ' items[ii]=' + byItems + ' uriIdx=' + idxByUri +
+        ' rows=' + this.rows.length + ' items=' + this.items.length;
+    }
     this.previewHighlightedRow();
   }
 
@@ -6154,7 +6167,8 @@ struct Index {
     this.showPreviewOf(idx);
     this.refreshSpread();
     this.scrollOnTap(idx);
-    this.status = this.pageLabel();
+    // 第二百一十轮：把点击映射诊断拼到状态栏末尾（临时，定位完即撤）
+    this.status = this.pageLabel() + '  ⟨' + this.tapTrace + '⟩';
     // LazyForEach 不会自动感知 selected 变化，通知数据源重取 @Prop（只重建可见的几行）
     this.dataSource.reload(this.rows);
     this.schedulePreload();
@@ -9742,12 +9756,20 @@ struct Index {
           this.fillSizes();
         }
       }
-      // ★★★ 第一百九十一轮：**图片列表态必须同步重排 this.items**。
-      //  实机问题：左栏按新顺序显示，但方向键 / 滚轮仍按旧顺序跳
-      //  —— 因为 go() 用的是 `this.items[cur + delta]` 的下标，
-      //  而这里只重排了 rows / dataSource，items 数组根本没动。
-      //  用户原话：「必须依据当前档案排列顺序动态计算目标，不能用写死逻辑」。
-      this.resortItemsBySort();
+      // ★★★ 第二百一十轮：**图库态 rows === items，不能再排第二次**。
+      //
+      //  实机「按名字倒序时，点最上方却高亮最底部（上下颠倒）」：
+      //  上面 resortDirRows 已经把 rows 排成倒序，并且 imgs 里的对象**就是 items 里的同一批对象**
+      //  （图库态 applyItems(list) 时 this.rows = this.items = list）。
+      //  此时再调 resortItemsBySort()，它会按 asc=false 对 items **重新排一遍** ——
+      //  等于把已经倒序的数组再倒一次 ⇒ **items 变回正序，rows 仍是倒序** ⇒ 两者镜像。
+      //  于是「点第 0 行（应为最上面那张）」拿到的 itemIndex 指向 items 的末项 ⇒ 高亮跳到底部。
+      //
+      //  正确做法：rows 与 items 是同一引用时，排序一次即可，不要再动 items。
+      //  目录态（rows ≠ items）也不需要走这里 —— 排序走 openFolder 重新列举。
+      if (this.rows !== this.items) {
+        this.resortItemsBySort();
+      }
     }
   }
 
