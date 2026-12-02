@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R210';
+const ESC_BUILD_TAG: string = 'R211';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1566,8 +1566,6 @@ struct Index {
   faceUsedPane: string = '';
   /** 第一百九十七轮：最近几次翻页轨迹（诊断用）。 */
   goTrace: string = '';
-  /** 第二百一十轮：最近一次点击的映射诊断。 */
-  tapTrace: string = '';
   /** 第一百九十九轮：imgW/imgH 的最近写入轨迹（来源标记 + 值），诊断用。 */
   imgTrace: string = '';
   /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
@@ -6014,17 +6012,6 @@ struct Index {
       return;
     }
     this.selRow = rowIdx;
-    // 第二百一十轮：点击链路诊断 —— 直接看 rowIdx / itemIndex / items 名 是否一致。
-    {
-      const rr: ImageItem = this.rows[rowIdx];
-      const ii: number = rr.itemIndex ?? -1;
-      const nm: string = rr.name;
-      const byItems: string = (ii >= 0 && ii < this.items.length) ? this.items[ii].name : '-';
-      const idxByUri: number = this.indexOfItemUri(rr.uri);
-      this.tapTrace = 'tap row=' + rowIdx + ' name=' + nm + ' ii=' + ii +
-        ' items[ii]=' + byItems + ' uriIdx=' + idxByUri +
-        ' rows=' + this.rows.length + ' items=' + this.items.length;
-    }
     this.previewHighlightedRow();
   }
 
@@ -6167,8 +6154,7 @@ struct Index {
     this.showPreviewOf(idx);
     this.refreshSpread();
     this.scrollOnTap(idx);
-    // 第二百一十轮：把点击映射诊断拼到状态栏末尾（临时，定位完即撤）
-    this.status = this.pageLabel() + '  ⟨' + this.tapTrace + '⟩';
+    this.status = this.pageLabel();
     // LazyForEach 不会自动感知 selected 变化，通知数据源重取 @Prop（只重建可见的几行）
     this.dataSource.reload(this.rows);
     this.schedulePreload();

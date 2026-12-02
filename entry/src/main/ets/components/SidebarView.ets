@@ -298,24 +298,33 @@ export struct SidebarView {
             //  · 命中行右键 Press 先上抛窗口坐标，再 stopPropagation 阻断冒泡到根
             //    .onMouse，避免顺带翻转放大镜；预览区 / 空白区右键 toggle 逐字保留。
             //  · 两条分支共用 archiveRowOf()，行内一切属性 / 交互零差异。
-            if (fcHitOf(item.kind ?? ROW_IMAGE)) {
-              ListItem() {
-                this.archiveRowOf(item, idx);
-              }
-              .onMouse((event: MouseEvent) => {
-                if (fcStopPropagationOf(event.action === MouseAction.Press,
-                  event.button === MouseButton.Right, true)) {
-                  const dx: number = Number(event.displayX ?? event.x);
-                  const dy: number = Number(event.displayY ?? event.y);
-                  this.onContextMenu(idx, dx, dy);
-                  event.stopPropagation();
-                }
-              })
-            } else {
-              ListItem() {
-                this.archiveRowOf(item, idx);
-              }
+            // ★★★ 第二百一十一轮：**builder 必须返回唯一一个根节点**。
+            //
+            //  实机「按名字倒序时，点最上面的 10，诊断却是 row=8 / name=02」——
+            //  row 从 0 变成 n-1，是**精确镜像**。
+            //  根因：原来这里是 if / else 各自 new 一个 ListItem()：
+            //      if (fcHitOf(...)) { ListItem() {...} } else { ListItem() {...} }
+            //  LazyForEach 的 item builder 要求**返回唯一节点**；分支产生两个不同的
+            //  节点实例后，复用/重建时 idx 与 item 会按分支位置错配，
+            //  于是「第 0 行」拿到了「最后一行」的下标 —— 镜像就是这么来的。
+            //
+            //  现在合并成**一个** ListItem，右键能力改为在同一个节点上按条件短路：
+            //  非命中行（目录 / 文本）进 onMouse 后立即返回，不弹菜单，行为与原先一致。
+            ListItem() {
+              this.archiveRowOf(item, idx);
             }
+            .onMouse((event: MouseEvent) => {
+              if (!fcHitOf(item.kind ?? ROW_IMAGE)) {
+                return;                    // 非命中行：与原来"没有 onMouse"等价
+              }
+              if (fcStopPropagationOf(event.action === MouseAction.Press,
+                event.button === MouseButton.Right, true)) {
+                const dx: number = Number(event.displayX ?? event.x);
+                const dy: number = Number(event.displayY ?? event.y);
+                this.onContextMenu(idx, dx, dy);
+                event.stopPropagation();
+              }
+            })
           }, (item: ImageItem) => item.uri)
         }
         .layoutWeight(1)
