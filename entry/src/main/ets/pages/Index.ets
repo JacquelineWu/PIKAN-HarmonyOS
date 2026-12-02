@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R212';
+const ESC_BUILD_TAG: string = 'R213';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1415,6 +1415,9 @@ struct Index {
    *  第一百三十二轮：按用户要求，相片菜单里的下拉菜单连同三个选项已整块移除；
    *  该状态与全部适配几何**原样保留**，只是暂时没有界面入口。 */
   @State fitMode: number = PM_FIT_CONTAIN;
+  /** 第二百一十三轮：恢复出「按大小排序」但体积尚未探测时置 true，
+   *  内容就位后由 resortItemsBySort 触发一次 fillSizes（否则排序退化成原始顺序）。 */
+  private sortSizePendingFill: boolean = false;
   @State sortField: number = SF_NAME;
   @State sortNameAsc: boolean = true;
   @State sortDateAsc: boolean = true;
@@ -4212,6 +4215,24 @@ struct Index {
    *     真正没写过的极端情况（刚换源 500ms 内就退出）由启动时的单张兜底覆盖。 */
   /** 第一百九十一轮：把界面状态（预览模式 + 左栏排列）写进 Preferences。
    *  单独 try —— 写失败只影响这两项，绝不回卷已落盘的核心位置数据。 */
+  /** ★★★ 第二百一十三轮：**用户一改排列就立即保存**。
+   *
+   *  实机：「调整排列后重开 APP，排列又回到默认」。
+   *  根因：`putUiStateSync` 只被 `flushPosSync()` 调用，而它只在退出时跑，
+   *  且有两条致命短路：
+   *    · `FLUSH_SKIP` 分支（没有任何待写图片位置时）只存目录上下文就 return，
+   *      根本不写 UI 状态 —— 用户"只改了排列、没翻页"就完全存不下来；
+   *    · 直接关窗口不一定触发 onPageHide。
+   *  现在改为**变更即存**：排序 / 显示模式一改就立刻落盘，退出路径保持不变作为兜底。
+   */
+  private saveUiStateNow(): void {
+    const store: preferences.Preferences | undefined = this.prefs;
+    if (store === undefined) {
+      return;                 // prefs 还没建好：退出兜底会再写一次
+    }
+    this.putUiStateSync(store);
+  }
+
   private putUiStateSync(store: preferences.Preferences): void {
     try {
       // 只持久化「确定的用户态」：AUTO 是历史初值，用户没主动选过，不写。
@@ -4260,6 +4281,11 @@ struct Index {
     } catch (e) {
       // 保持默认
     }
+    // 第二百一十三轮：**配置失效兜底**。
+    //  若保存的是「按大小」而体积尚未探测（重启后 size 全是 -1），
+    //  按 size 排序会退化成"原始顺序"，看起来像排序失效。
+    //  这里标记一次待补探测，由恢复链在内容就位后触发 fillSizes 重新排。
+    this.sortSizePendingFill = (this.sortField === SF_SIZE);
   }
 
 
@@ -4273,6 +4299,11 @@ struct Index {
     if (act === FLUSH_SKIP) {
       // 第三十六轮：没有图片位置 ≠ 没有目录位置，独立同步落盘后照常返回。
       this.flushDirContextSync(store);
+      // 第二百一十三轮：**这里也必须写 UI 状态**。
+      //  否则"只改排列、没翻页"的用户退出后排列设置全丢（本次问题的直接成因）。
+      if (store !== undefined) {
+        this.putUiStateSync(store);
+      }
       return;
     }
     if (act === FLUSH_ASYNC || store === undefined || p === undefined) {
@@ -9776,6 +9807,8 @@ struct Index {
         this.resortItemsBySort();
       }
     }
+    // 第二百一十三轮：排列一改就落盘（目录态 / 图库态都走到这里）。
+    this.saveUiStateNow();
   }
 
   /** 第一百九十一轮：按当前排序重排 `this.items`，并让 `cur` 继续指向同一张图。
@@ -9838,6 +9871,15 @@ struct Index {
     this.clearFaceBoxes();
     this.clearRightFace();
     this.refreshSpread();
+    // 第二百一十三轮：恢复出「按大小排序」且体积未探测时，补一轮探测。
+    //  fillSizes 每批落地都会检查 sortField===SF_SIZE 并重排（见 R203），
+    //  所以这里触发一次就够，标记随即清掉，不会反复触发。
+    if (this.sortSizePendingFill) {
+      this.sortSizePendingFill = false;
+      if (bulkIoAllowed(this.restoreMode)) {
+        this.fillSizes();
+      }
+    }
   }
 
   /** 第四十二轮：缓存行按当前排序方向重排（缓存时可能是另一个方向）。
@@ -14399,6 +14441,8 @@ struct Index {
     this.markUserActive();
     if (act === PM_ACT_SPREAD) {
       this.previewMode = pmSpreadModeOf(on);
+    // 第二百一十三轮：显示模式（单张 / 并排）也是"排列选项"，变更即存。
+    this.saveUiStateNow();
       // 播放中拨并排：把进入播放时抓的快照一起改掉，否则开关拨了、画面要等停播才变。
       this.slideSpreadHold = on;
       this.refreshSpread();
