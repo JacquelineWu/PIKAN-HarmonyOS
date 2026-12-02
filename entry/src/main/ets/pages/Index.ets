@@ -280,7 +280,7 @@ import { PM_ACT_EXIF, PM_ACT_PROBE, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_A
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY,
   PM_MENU_W, PM_MENU_ITEM_H, PM_MENU_TITLE_H, PM_MENU_PAD_V, PM_MENU_PAD_H,
   PM_SWITCH_W, PM_SWITCH_H, PM_SWITCH_GAP,
-  PM_MODE_AUTO, PM_MODE_SPREAD, PmMenuItem, PmMenuPos, PmExifField,
+  PM_MODE_AUTO, PM_MODE_SINGLE, PM_MODE_SPREAD, PmMenuItem, PmMenuPos, PmExifField,
   pmItemsOf, pmHasActOf, pmSpreadWantedOf, pmSpreadModeOf,
   pmMenuWidthOf, pmSwitchStatusOf, pmSwitchDescOf,
   pmExifBadgeVisibleOf, pmPhotoReadyOf, pmExifPanelTitleOf, pmExifEmptyOf,
@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R189';
+const ESC_BUILD_TAG: string = 'R190';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1707,7 +1707,15 @@ struct Index {
   /** 预览形态：AUTO（初始值，既有竖图自动对开）/ SPREAD（并排开关「开」）/ SINGLE（「关」）。
    *  第一百零七轮起用户只有「并排」一个开关，AUTO 只是首次进入时的初值，
    *  一旦拨动开关就固定为 SPREAD 或 SINGLE，不再回到 AUTO。 */
-  @State previewMode: number = PM_MODE_AUTO;
+    /** 第一百九十轮：**默认改为单张显示**（PM_MODE_SINGLE）。
+   *
+   *  原来是 PM_MODE_AUTO —— 竖图时自动左右对开。用户要求「初始化时只显示一张，
+   *  不展示多张并列」，所以默认落到单页。
+   *  · 并排功能**没有删除**：相片右键菜单里的「并排」开关仍然可用，
+   *    打开即切到 PM_MODE_SPREAD，关掉回到 PM_MODE_SINGLE；
+   *  · PM_MODE_AUTO 常量保留（其它判据与回归测试仍在用），只是不再是初始值；
+   *  · 该状态不持久化，刷新 / 重进页面都回到这里定义的初值 ⇒ 始终单张。 */
+  @State previewMode: number = PM_MODE_SINGLE;
   /** 真全屏：应用内三块栏 + 系统标题栏 / dock / 状态栏 / 导航栏全部不显示，画面只剩图片。
    *  2026-11-11 起 applyWindowFullScreen() 会调 window 最大化沉浸接口，详见该方法注释。 */
   @State fullscreen: boolean = false;
