@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R193';
+const ESC_BUILD_TAG: string = 'R194';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7143,7 +7143,16 @@ struct Index {
     //  @Watch 就不触发，检测自然一次都不跑。
     //  这里在「确定要显示某张图」的**唯一落点**上直接调，配合下面 @Watch 的兜底，
     //  两条路都覆盖，且 scheduleFaceDetect 内部有 facePendingKey 去重。
-    this.scheduleFaceDetect(e.uri, e.px);
+    // ★★★ 第一百九十四轮：**必须先把 imgW/imgH 等「图的信息」写好，再触发检测**。
+    //  实机症状：「往返重复选择显示过的图片就错位」，而第一次显示正常。
+    //  原因：scheduleFaceDetect 命中 faceCache 时是**同步返回**的，
+    //  旧代码在 imgW/imgH 赋值【之前】就调它 —— 那一刻 imgW/imgH 还是
+    //  上一张（或被 showPreviewOf 置 0）的值，
+    //    · R189 的宽高比校验用错基准；
+    //    · boxesOfScan 按错的图尺寸/页框比例换算 ⇒ 框整体错位。
+    //  第一次显示不会触发，因为那条路是异步的，回来时 imgW/imgH 早已就绪。
+    //  现在把图信息全部写到位置后，**只在末尾触发一次**检测（原来前后各调一次，
+    //  前者既错又多余，scheduleFaceDetect 内部本就有 facePendingKey 去重）。
     this.viewPixelMap = e.px;
     this.imgW = e.w;
     this.imgH = e.h;
