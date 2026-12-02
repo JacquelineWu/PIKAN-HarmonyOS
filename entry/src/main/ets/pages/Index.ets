@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R192';
+const ESC_BUILD_TAG: string = 'R193';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1560,6 +1560,8 @@ struct Index {
    *  存在读到旧值的窗口（实机 draw=mismatch A=<empty> 而 idx 已经是 0）。
    *  作为 @State，写入即标记，build 必然拿到新值。 */
   @State faceBoxUri: string = '';
+  /** 第一百九十三轮：当前 faceScan 是从哪张图得来的（诊断用；与 faceBoxUri 同步写）。 */
+  faceScanFrom: string = '';
   /** 第一百八十二轮：扫描结果属于哪个**列表下标**。
    *  所有 uri 字符串比较（形态差异 / 编码差异 / 空串）全部绕开 ——
    *  下标是同一份 items 数组内的整数，天然唯一且无歧义。
@@ -7688,6 +7690,7 @@ struct Index {
     }
     if (hit !== undefined) {
       this.faceScan = hit;
+      this.faceScanFrom = uri;   // 第一百九十三轮：记录这份 scan 的来源图（诊断用）
       this.faceBoxUri = uri;
       // 第一百八十三轮：缓存命中同样要 ++（这条路径之前完全不触发重绘）。
       this.faceRev++;
@@ -7799,6 +7802,7 @@ struct Index {
       ' scan=' + scan.width + 'x' + scan.height +
       ' img=' + this.imgW + 'x' + this.imgH +
       ' bidx=' + this.faceBoxIdx + '/cur=' + this.cur +
+      ' from=' + this.shortNameOf(this.faceScanFrom) +
       (half ? ' H' : ' S');
     // 第一百六十五轮：把「原始 rect → 换算后的 vp 框 → 页框尺寸」全打出来。
     //  实机出现「cache n=1 但画面无框」时，能立刻看出是换算成 0 / 负数，还是落到页框外。
@@ -7856,6 +7860,7 @@ struct Index {
     //  缓存分支有写（所以命中缓存时偶尔能看到框）。
     //  实机表现：诊断行 `detect[03] r=1 b0=468,364 s129`（一切正常）但画面无框。
     this.faceBoxUri = uri;
+    this.faceScanFrom = uri;   // 第一百九十三轮：记录来源图（诊断用）
     // 第一百八十三轮：结果落地 → 版本号 ++，让 @Builder 重新求值（否则不会重绘）。
     this.faceRev++;
     // 第一百八十二轮：下标与 uri 一起写。查不到下标说明这张不在列表里，退回 cur。
