@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R208';
+const ESC_BUILD_TAG: string = 'R209';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -5024,6 +5024,15 @@ struct Index {
       list.push(item);
     }
     list.sort((a: ImageItem, b: ImageItem) => naturalCompare(a.name, b.name));
+    // ★★★ 第二百零九轮：**排序后重编 itemIndex**（本次「倒序后高亮方向反」的根因之一）。
+    //  itemIndex 原本在排序**前**按原始序号 i 赋值，排序一执行就与 items 下标脱钩：
+    //    · 图库态 rows === items，rowOfItem 直接返回 idx（看起来没问题）；
+    //    · 但 R208 的 isSelectedRow 用 `item.itemIndex === cur` 判定，
+    //      脱钩后「哪一行算选中」就落到错误的行上 —— 表现为高亮方向跟着反。
+    //  这里排序后按最终位置重编，保证 itemIndex ≡ items 下标。
+    for (let i: number = 0; i < list.length; i++) {
+      list[i].itemIndex = i;
+    }
     this.applyItems(list, src, '');
   }
 
@@ -11968,6 +11977,8 @@ struct Index {
             rowCount: this.rowCount,
             resumeHint: this.resumeHint,
             cur: this.cur,
+            // 第二百零九轮：当前图的 uri —— 图片行选中/高亮按它判定，不依赖下标映射。
+            curUri: this.curItemUri(),
             // 第一百二十轮：目录树选中行（单击 / ↑↓ 只高亮，不打开）。
             selRow: this.selRow,
             // 第五十九轮：往上层落地后的反色标记（空串 = 无反色），与 cur 并列下传。

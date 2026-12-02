@@ -56,6 +56,9 @@ export struct SidebarView {
   @Prop rowCount: number = 0;
   @Prop resumeHint: string = '';
   @Prop cur: number = -1;
+  /** 第二百零九轮：当前预览图的 uri —— 图片行的选中/高亮判定用它，
+   *  不依赖任何下标映射（排序 / 重排 / 倒序都不会错）。 */
+  @Prop curUri: string = '';
   /** 第一百二十轮：目录树当前选中行（单击 / ↑↓ 只移动它，不打开）。 */
   @Prop selRow: number = -1;
   /** 第五十九轮：Index 下传的「返回前所在子目录名」；空串表示没有行反色。
@@ -133,10 +136,19 @@ export struct SidebarView {
    *  非图片行（目录/文本，itemIndex=-1）退回 idx 比 selRow。 */
   private isSelectedRow(item: ImageItem, idx: number): boolean {
     const k: number = item.kind ?? ROW_IMAGE;
-    const ii: number = item.itemIndex ?? -1;
-    if (k === ROW_IMAGE && ii >= 0) {
-      return ii === this.cur;
+    if (k === ROW_IMAGE) {
+      // ★★★ 第二百零九轮：图片行改用 **uri 直接比对当前图**。
+      //  实机「按档案名倒序后，上下左右方向与滚轮的高亮方向全反了，
+      //        但预览图本身是正确的」：
+      //  说明 cur 走对了，只有「哪一行显示成选中」判错。
+      //  旧判据 `item.itemIndex === cur` 依赖 itemIndex 与 items 下标严格一致 ——
+      //  而 itemIndex 是排序时按数组位置编的，任何一种排序/重排路径只要漏一次，
+      //  高亮就会落到偏移的行上；正序时偏移不易察觉，倒序时看起来就是"方向反了"。
+      //  uri 是**不随排序变化**的稳定标识，直接与当前图的 uri 比对，
+      //  从根上不再依赖下标映射，任何排序方向都不会错。
+      return this.curUri !== '' && item.uri === this.curUri;
     }
+    // 非图片行（目录 / 文本）仍按行下标做高亮（键盘在列表里移动用）。
     return idx === this.selRow;
   }
 
