@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R216';
+const ESC_BUILD_TAG: string = 'R217';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7509,7 +7509,7 @@ struct Index {
     this.ensureViewSysPx(uri, best.px, token);
     // 第九十九轮：解码落地 → 判一次「图 vs 图框」，不够大就走 Core Vision Kit 超分。
     // 放在这里而不是渲染路径：低频、只跑一次、失败无副作用（画面继续用 best.px）。
-    this.maybeSuperResolve(uri, best.px, token);
+    this.maybeSuperResolve(uri, best.px, token, best.srcW, best.srcH);
     // 第一百三十八轮：**清晰图上屏同样是「预览内容更新」**，必须同步刷新人脸标注。
     // 之前只接了 showDecoded（预载命中）那条路，首次打开 / 未命中预载时这张图就没有框 ——
     // 用户看到的现象就是「切图后仍是第一张的结果」。
@@ -8195,7 +8195,8 @@ struct Index {
     return this.boxesOfScan(scan);
   }
 
-  private maybeSuperResolve(uri: string, px: image.PixelMap, token: number): void {
+  private maybeSuperResolve(uri: string, px: image.PixelMap, token: number,
+    srcWIn: number = 0, srcHIn: number = 0): void {
     if (this.textMode || this.playing || this.slideBlending) {
       return;
     }
@@ -8203,17 +8204,33 @@ struct Index {
     if (!this.srMode) {
       return;
     }
-    let info: image.ImageInfo | undefined = undefined;
-    try {
-      info = px.getImageInfoSync();
-    } catch (e) {
-      return;
+    // ★★★ 第二百一十七轮：**比较必须用「原图尺寸」，不能用「解码后的显示尺寸」**。
+    //
+    //  审计结论（本项目超分长期"看着有、其实不跑"的根因）：
+    //    px 是 decodePx(uri, viewEdge) 的产物，它的 getImageInfoSync() 返回的
+    //    **是解码档位尺寸（≈ viewEdge）**，不是原图尺寸。
+    //    于是 srcEdge ≈ viewEdge，而 needEdge = max(viewEdge, 画布×zoom×1.05)，
+    //    **zoom=1 时 needEdge 恰好等于 viewEdge ⇒ srcEdge >= need 恒成立 ⇒ 永远 ENOUGH**。
+    //    也就是说：用户不放大到 1.15 倍以上，超分一次都不会跑；
+    //    就算跑了，比较的也是"解码图 vs 图框"，而不是"原图 vs 图框"，判据本身没意义。
+    //
+    //  正确来源是 PreviewEntry 里的 srcW / srcH（源图原始像素，未缩放），
+    //  由调用方从解码结果带进来。取不到时才退回解码尺寸（保持旧行为、不崩）。
+    let srcW: number = Number(srcWIn) || 0;
+    let srcH: number = Number(srcHIn) || 0;
+    if (!(srcW > 0) || !(srcH > 0)) {
+      let info: image.ImageInfo | undefined = undefined;
+      try {
+        info = px.getImageInfoSync();
+      } catch (e) {
+        return;
+      }
+      if (info === undefined || info.size === undefined) {
+        return;
+      }
+      srcW = Number(info.size.width) || 0;
+      srcH = Number(info.size.height) || 0;
     }
-    if (info === undefined || info.size === undefined) {
-      return;
-    }
-    const srcW: number = Number(info.size.width) || 0;
-    const srcH: number = Number(info.size.height) || 0;
     // 「图框所需尺寸」用与解码同一套口径算，但**不夹源图上限**，否则永远算不出差多少。
     const needEdge: number = superResNeedEdgeOf(this.viewEdge(), this.canvasW, this.canvasH,
       this.zoom, DISPLAY_HEADROOM);
@@ -14649,7 +14666,10 @@ struct Index {
     if (idx === this.cur && this.viewPixelMap !== undefined) {
       const uri: string = this.items[this.cur].uri;
       this.viewSrKeyDone = '';                 // 允许同一张再算一次（刚被关掉过）
-      this.maybeSuperResolve(uri, this.viewPixelMap, this.curToken);
+      // 第二百一十七轮：同样带上**原图尺寸**（判据必须用原图，不能用解码档位尺寸）。
+      const e: PreviewEntry | undefined = this.previewEntry(uri);
+      this.maybeSuperResolve(uri, this.viewPixelMap, this.curToken,
+        e !== undefined ? e.srcW : 0, e !== undefined ? e.srcH : 0);
     }
   }
 }
