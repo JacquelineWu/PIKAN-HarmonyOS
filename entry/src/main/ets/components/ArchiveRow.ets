@@ -302,9 +302,15 @@ export struct ArchiveRow {
     if (this.highlighted || this.selected) {
       return ROW_BG_SELECTED;
     }
-    // 第二百零五轮：不再按行奇偶交替 —— 全部行同一底色（用户要求）。
-    //  selected / highlighted 仍在上面优先返回选中色，选中态不受影响。
-    return ROW_STRIPE_EVEN;
+    // ★★★ 第二百零六轮：**未选中行完全透明**，直接透出父容器底色。
+    //  用户要求：「未被选中的档案列底色应与所在页面或父容器背景色保持一致，
+    //  不要显示额外的灰色高亮或选中态背景；仅已选中的档案列保留高亮样式。」
+    //  为什么用透明而不是写死容器色：
+    //    · 透明 = 天然与任何父背景一致，左栏换主题 / 换底色都不用再改这里；
+    //    · 写死 '#161a21' 只是"当前恰好相同"，一旦容器色变化就会重新露出色差；
+    //    · 行间 1vp 缝隙也就不再是"深色细线"，而是与背景连成一片。
+    //  选中态（selected / highlighted）在上一分支已优先返回 ROW_BG_SELECTED，不受影响。
+    return '#00000000';   // ARGB 全透明：透出父容器底色（本函数返回 string）
   }
 
   aboutToAppear(): void {
