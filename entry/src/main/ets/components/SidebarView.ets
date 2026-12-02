@@ -127,6 +127,19 @@ export struct SidebarView {
   /** 第七十二轮：把原有的 ArchiveRow 构造原样收进 @Builder，让「带菜单 / 不带菜单」
    *  两条 ListItem 分支共用同一份构造代码 —— 行内属性、hover、点击、双击逐字不变。
    *  绝不在 ArchiveRow 里塞菜单：行组件只负责画与既有交互，零回归最稳。 */
+  /** 第二百零八轮：「这一行是不是当前选中/高亮的行」的**唯一判断**。
+   *  selected 与 highlighted 都调它，从根本上杜绝「两行同时高亮」。
+   *  判据优先用 itemIndex（图片在 items 里的真实下标）比 cur；
+   *  非图片行（目录/文本，itemIndex=-1）退回 idx 比 selRow。 */
+  private isSelectedRow(item: ImageItem, idx: number): boolean {
+    const k: number = item.kind ?? ROW_IMAGE;
+    const ii: number = item.itemIndex ?? -1;
+    if (k === ROW_IMAGE && ii >= 0) {
+      return ii === this.cur;
+    }
+    return idx === this.selRow;
+  }
+
   @Builder
   archiveRowOf(item: ImageItem, idx: number) {
     ArchiveRow({
@@ -136,8 +149,21 @@ export struct SidebarView {
       mtime: item.mtime ?? 0,
       kind: item.kind ?? ROW_IMAGE,
       idx: idx,
-      selected: (item.itemIndex ?? idx) === this.cur,
-      highlighted: idx === this.selRow,
+      // ★★★ 第二百零八轮：**selected 与 highlighted 必须是同一个判断**。
+      //
+      //  实机「用鼠标点选 02，会同时高亮 02 和 03」：
+      //  原来这里是两个**不同下标体系**的独立判断 ——
+      //      selected    : (item.itemIndex ?? idx) === this.cur    // items 下标 vs cur
+      //      highlighted : idx === this.selRow                     // rows 下标 vs selRow
+      //  而 ArchiveRow 里 `if (highlighted || selected) 蓝底`，
+      //  只要任意时刻两者落在**不同两行**，屏幕上就会出现两行高亮。
+      //  （目录态若含子文件夹，rows 下标与 items 下标天然错开一格，
+      //    selRow 与 cur 的换算只要有一条路径不同步，就立刻表现为"两行都亮"。）
+      //
+      //  现在统一：**只保留一个判断**，highlighted 直接跟随 selected。
+      //  selRow 仍保留（键盘/滚动定位要用），但**不再参与样式判定**。
+      selected: this.isSelectedRow(item, idx),
+      highlighted: this.isSelectedRow(item, idx),
       // 第五十九轮：只对「返回前所在子目录」那一行反色，其余行默认样式不变。
       inverted: upReturnInvertOf(item.name, this.upReturnName,
         item.kind ?? ROW_IMAGE, ROW_FOLDER, ROW_OTHER),
