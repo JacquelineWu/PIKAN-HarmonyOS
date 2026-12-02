@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R203';
+const ESC_BUILD_TAG: string = 'R204';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -6175,6 +6175,13 @@ struct Index {
     //  这里在赋值前直接清，顺序上保证「屏幕上的框」绝不会跨过 cur 的变化存活。
     this.dropFaceForTurn(prevCur, ((this.cur + delta) % n + n) % n);
     this.cur = ((this.cur + delta) % n + n) % n;
+    // ★★★ 第二百零四轮：**翻页必须同步 selRow**，否则高亮停在旧行。
+    //  实机「键盘上下选中是蓝底灰字，鼠标滚轮上下变成黑底高亮白字」：
+    //  两者各改各的状态 —— 键盘/点击改 selRow（蓝底 selected），
+    //  滚轮/方向键走 go() 只改 cur，selRow 不动 ⇒ 旧行仍 highlighted（黑底），
+    //  新行是 selected（蓝底），于是屏幕上同时出现两种样式，且当前档案不一致。
+    //  统一：selRow 永远跟随 cur 对应的行。
+    this.selRow = this.rowOfItem(this.cur);
     // 第一百九十七轮：记录每次翻页的 (旧cur → 新cur)，用于定位回绕问题
     this.goTrace = prevCur + '>' + this.cur + (this.goTrace.length > 24 ? '' : '|' + this.goTrace);
     // 第九十七轮：幻灯片自动推进**不再复位缩放**。复位会让新旧两张在淡化中途

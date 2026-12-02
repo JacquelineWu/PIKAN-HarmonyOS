@@ -279,7 +279,10 @@ export struct ArchiveRow {
    *  · 悬停不参与取色（悬停只弹缩略图浮层，行内文字保持原色，避免闪动）；
    *  · 选中态是同色相提亮一档，不是一律白色 —— 类型色身份与可读性同时保住。 */
   private labelColor(): string {
-    return rowFgOf(this.kind, this.selected, this.inverted, RC_THEME_DARK);
+    // 第二百零四轮：highlighted（键盘/滚轮高亮）与 selected（当前预览）**同一样式** ——
+    //  用户要求「键盘上下」与「鼠标滚轮上下」都是蓝底灰字，不再出现黑底白字。
+    const on: boolean = this.selected || this.highlighted;
+    return rowFgOf(this.kind, on, this.inverted, RC_THEME_DARK);
   }
 
   /** 「梅花间竹」交替底色：选中态优先，其余按 idx 奇偶两色成格（2026-11-11）。 */
@@ -287,11 +290,12 @@ export struct ArchiveRow {
     if (this.inverted) {
       return upReturnBgOf(true, ROW_STRIPE_EVEN);
     }
-    // 第一百二十轮：选中高亮优先于选中预览色（选中 ≠ 打开，两者可以同时存在）。
-    if (this.highlighted) {
-      return ROW_BG_HIGHLIGHT;
-    }
-    if (this.selected) {
+    // 第二百零四轮：**highlighted 与 selected 合并为同一个"选中"外观**。
+    //  原来 highlighted 优先返回 ROW_BG_HIGHLIGHT（#2c3f5e 黑蓝）+ 默认白字，
+    //  selected 返回 ROW_BG_SELECTED（#1f2730 蓝灰）+ 灰字 —— 两种方式选出两种样式，
+    //  屏幕上同时出现就是「一个黑底白字、一个蓝底灰字」。
+    //  用户要求统一为蓝底灰字：两者同色，谁先设都长一样。
+    if (this.highlighted || this.selected) {
       return ROW_BG_SELECTED;
     }
     return (this.idx % 2) === 0 ? ROW_STRIPE_EVEN : ROW_STRIPE_ODD;
