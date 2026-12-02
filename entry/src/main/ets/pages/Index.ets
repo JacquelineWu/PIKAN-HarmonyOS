@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R191';
+const ESC_BUILD_TAG: string = 'R192';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7064,6 +7064,12 @@ struct Index {
     // 第一百三十七轮：人脸框同理 —— 换图立刻清空，新图绝不会顶着上一张的框。
     this.faceToken++;
     this.facePendingKey = '';      // 第一百七十二轮：切图时清掉在途标记，否则新一轮会被去重挡掉
+    // 第一百九十二轮：**切图立刻解绑下标**。
+    //  clearFaceBoxes() 虽然会把 faceBoxIdx 归 -1，但那发生在本函数稍后；
+    //  这里再显式清一次，确保「cur 变化」与「框归属失效」之间没有一步的时间差 ——
+    //  循环翻页（cur 由 n-1 变 0）时若有旧下标残留，就可能被误判成新图的归属。
+    this.faceBoxIdx = -1;
+    this.rightFaceIdx = -1;
     // 第一百七十七轮：切图立刻清框 —— clearFaceBoxes 会把 faceBoxUri 置空，
     //  这样「新图还没算出来」这段时间画面上是干净的无框态，而不是顶着上一张的框。
     this.clearFaceBoxes();
@@ -7791,7 +7797,9 @@ struct Index {
     //  实机 s113 与手算 162 不符，说明诊断打印的 pane 与绘制实际用的不是同一组值。
     this.faceUsedPane = Math.round(box.w) + 'x' + Math.round(box.h) +
       ' scan=' + scan.width + 'x' + scan.height +
-      ' img=' + this.imgW + 'x' + this.imgH + (half ? ' H' : ' S');
+      ' img=' + this.imgW + 'x' + this.imgH +
+      ' bidx=' + this.faceBoxIdx + '/cur=' + this.cur +
+      (half ? ' H' : ' S');
     // 第一百六十五轮：把「原始 rect → 换算后的 vp 框 → 页框尺寸」全打出来。
     //  实机出现「cache n=1 但画面无框」时，能立刻看出是换算成 0 / 负数，还是落到页框外。
     if (scan.rects.length > 0 && boxes.length === 0) {
@@ -7916,8 +7924,13 @@ struct Index {
     //  faceBoxIdx(普通字段) 还是 -1，读到的是旧值；而诊断在写入后读，所以显示 0。
     //  现在三个字段都升级为 @State（写入即触发重绘，build 必拿新值），
     //  并且**下标命中就立即放行**，不再因为 faceBoxUri 是空串而误判 mismatch。
-    const bound: boolean = this.faceBoxIdx === this.cur ||
-      (this.faceBoxIdx < 0 && this.samePictureOf(this.faceBoxUri, uri));
+    // 第一百九十二轮：这里**只负责「未绑定」这一种情况**（下标 <0）。
+    //  「已绑定但下标不等于 cur」交给下面的下标归属强校验处理，
+    //  这样职责单一：本行放行「没有归属信息但 uri 对得上」，
+    //  下面的校验拦住「有归属信息但归属错了」。
+    const bound: boolean = this.faceBoxIdx < 0
+      ? this.samePictureOf(this.faceBoxUri, uri)
+      : true;
     if (!bound || this.faceScan === undefined) {
       // 显示**归一化后的文件名**与长度，不做尾部截断 —— 一眼看出差在哪。
       const nmA: string = this.normNameOf(this.faceBoxUri);
@@ -7931,6 +7944,19 @@ struct Index {
     const scan: FaceScan = this.faceScan;
     if (scan.rects.length === 0) {
       return [];                               // 确实没人脸 ⇒ 不画
+    }
+    // ★★★ 第一百九十二轮：**下标归属强校验**（本次「循环回第一张错位」的修复）。
+    //  实机：顺序浏览正常，翻到末尾循环回第 1 张后绿框位置与画面不符。
+    //  根因窗口：go() 取模后 cur 立刻变成 0，但此刻
+    //    · faceScan 可能还是第 n-1 张的（异步检测尚未返回），
+    //    · 而 faceBoxIdx 因「下标命中即放行」(R188) 只要等于 0 就放行 ——
+    //      当上一张恰好让 idx 变成 0（或 resortItemsBySort 后下标重排），
+    //      就会把别张的 scan 当成这张的扫描结果画上去 ⇒ 框整体错位。
+    //  现在：**scan 的归属下标必须严格等于 cur**，不等就当作不可用（本轮不画）。
+    //  这比 R188 的「idx === cur 放行」更严：它同时保证 scan 与 idx 是同一批写入的。
+    if (this.faceBoxIdx !== this.cur) {
+      this.faceDrawWhy = 'owner-idx bidx=' + this.faceBoxIdx + ' cur=' + this.cur;
+      return [];
     }
     // 第一百八十九轮：**一致性校验** —— scan 的坐标系宽度必须与「当前这张图」匹配。
     //  实机「顺序选 1/2/3 正常，回退到 1/2 就错位」：
