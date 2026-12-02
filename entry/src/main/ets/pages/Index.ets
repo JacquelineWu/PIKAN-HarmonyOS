@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R202';
+const ESC_BUILD_TAG: string = 'R203';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -5226,6 +5226,17 @@ struct Index {
       }
       i = end;
       if (changed) {
+        // ★★★ 第二百零三轮：**按大小排序时，size 补齐后必须重排**。
+        //  实机「按大小倒序排好后，上/下键与滚轮仍按旧顺序切换，高亮与选中错位」：
+        //  size 是异步分批 stat 出来的（fillSizes），用户点排序那一刻 items 里
+        //  绝大多数 size 还是 -1 ⇒ sortCmpOf 比较结果全是 0 ⇒ 排序等于没排；
+        //  而之后 size 填好了，items / rows 却再也没重排过 ⇒ 顺序永远停在旧值。
+        //  这里在每批 size 落地后按当前排序重排一次（内存操作，零 IO）。
+        if (this.sortField === SF_SIZE) {
+          this.rows = this.resortDirRows(this.rows, this.sortField, this.activeSortAsc());
+          this.resortItemsBySort();
+          return;                       // resortItemsBySort 内部已 reload
+        }
         this.dataSource.reload(this.rows); // 通知 LazyForEach 重取 @Prop
       }
       if (i < this.items.length) {
@@ -9701,6 +9712,20 @@ struct Index {
       const asc: boolean = sortAscFor(next.field, next.nameAsc, next.dateAsc, next.sizeAsc);
       this.rows = this.resortDirRows(this.rows, next.field, asc);
       this.dataSource.reload(this.rows);
+      // 第二百零三轮：切到「按大小」时，若还有 size 未探测（-1），立刻补一轮。
+      //  否则要等后台 fillSizes 慢慢跑，用户会看到「点了排序没反应」。
+      if (next.field === SF_SIZE) {
+        let missing: boolean = false;
+        for (let i2: number = 0; i2 < this.items.length; i2++) {
+          if ((this.items[i2].size ?? -1) < 0) {
+            missing = true;
+            break;
+          }
+        }
+        if (missing) {
+          this.fillSizes();
+        }
+      }
       // ★★★ 第一百九十一轮：**图片列表态必须同步重排 this.items**。
       //  实机问题：左栏按新顺序显示，但方向键 / 滚轮仍按旧顺序跳
       //  —— 因为 go() 用的是 `this.items[cur + delta]` 的下标，
@@ -9748,6 +9773,22 @@ struct Index {
     if (idx >= 0) {
       this.cur = idx;
     }
+    // ★★★ 第二百零三轮：**回填 rows[].itemIndex，让点击映射指向真正的 items 下标**。
+    //  实机「点某张档案，预览图 / 缩略图 / 左上角档案名三处对不上」：
+    //  列表点击靠 `r.itemIndex` 反查 items 下标（见 onRowTap），
+    //  但 resortItemsBySort 只排了 items，rows 里的 itemIndex 还是「按 rows 自身顺序」
+    //  编出来的旧值（resortDirRows 里 `imgs[i].itemIndex = i`）。
+    //  两个数组各排各的 ⇒ 点第 k 行拿到的是 items 里另一张图的下标 ⇒ 三处标识全错位。
+    //  这里按 uri 反查回填，保证 rows 与 items 用同一套下标。
+    for (let i: number = 0; i < this.rows.length; i++) {
+      const r: ImageItem = this.rows[i];
+      if ((r.kind ?? ROW_IMAGE) !== ROW_IMAGE) {
+        continue;
+      }
+      const real: number = this.indexOfItemUri(r.uri);
+      r.itemIndex = real >= 0 ? real : -1;
+    }
+    this.dataSource.reload(this.rows);
     // 重排后并排配对 / 预载窗口都要跟着新顺序刷新（纯内存决策，不触发重扫）。
     this.faceBoxIdx = -1;
     this.rightFaceIdx = -1;
