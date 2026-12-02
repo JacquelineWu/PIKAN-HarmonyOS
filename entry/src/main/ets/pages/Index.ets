@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R197';
+const ESC_BUILD_TAG: string = 'R198';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7833,6 +7833,10 @@ struct Index {
     //  右页 rightFaceBoxesFor 一直是 `fitBoxWOf(..., true) + fitBoxHOf(true)`，
     //  左页这里漏了 half，两页口径不一致 —— 这就是本轮的根因。
     //  half 判据与绘制层 pageWFitLeft(spreadShown()) 完全一致，保证同源。
+    // 第一百九十七轮：页框与图片层**同一套口径**（都走 fitBoxWOf / fitBoxHOf）。
+    //  曾试图改成「用 scan 自己的宽高比算框」，那是绕错方向 ——
+    //  真根因是 Image.onComplete 把**渲染尺寸**写进了 imgW/imgH（已在该处修掉）。
+    //  现在图片与框都基于同一个原图宽高比，天然对齐。
     const half: boolean = this.spreadShown();
     const base: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
     const box: PaneBox = {
@@ -11521,10 +11525,19 @@ struct Index {
           .height(this.pageH(half))
           .scale({ x: this.zoom * (this.flipH ? -1 : 1), y: this.zoom * (this.flipV ? -1 : 1) })
           .onComplete((ev) => {
-            if (ev && token === this.curToken) {
-              this.imgW = ev.width;
-              this.imgH = ev.height;
-            }
+            // ★★★ 第一百九十七轮：**这里绝不能写 imgW / imgH**（本次错位的真根因）。
+            //
+            //  ev.width / ev.height 是「Image 组件**渲染后**的尺寸」，
+            //  受 objectFit 与页框约束，**不是原图宽高**。
+            //  而 imgW/imgH 被 paneAspectOf() 当作**原图宽高比**用于计算页框：
+            //      boxesOfScan → fitBoxWOf → fitPaneBoxOf → paneAspectOf → imgW/imgH
+            //  一旦把渲染尺寸写进去，就成了「用页框算出的尺寸再去算页框」的循环依赖：
+            //      · 首帧用真原图尺寸算出的框是对的；
+            //      · onComplete 回来后 imgW/imgH 被改成渲染尺寸 ⇒ 下一帧页框变形；
+            //      · 之后只要不切图就一直用这对错值重算 ⇒ 「之后一直错」；
+            //      · 回绕到第 1 张（或任何重新触发 Image 加载的时机）都会踩中。
+            //  原图尺寸的正确来源只有 showDecoded / loadViewNow / loadQuick 的 e.w、e.h，
+            //  它们来自解码条目（真实像素），这里不再做任何覆盖。
           })
           .onError(() => {
             if (token === this.curToken) {
