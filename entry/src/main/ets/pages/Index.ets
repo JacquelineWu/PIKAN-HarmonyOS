@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R213';
+const ESC_BUILD_TAG: string = 'R214';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -4227,10 +4227,25 @@ struct Index {
    */
   private saveUiStateNow(): void {
     const store: preferences.Preferences | undefined = this.prefs;
-    if (store === undefined) {
-      return;                 // prefs 还没建好：退出兜底会再写一次
+    if (store !== undefined) {
+      this.putUiStateSync(store);
+      return;
     }
-    this.putUiStateSync(store);
+    // ★★★ 第二百一十四轮：**prefs 还没建好时不能直接放弃**。
+    //  实机「切到按大小/倒序 → 不翻页 → 直接关窗口 → 重开没保持」：
+    //  this.prefs 是**异步惰性创建**的（posStore() 里 await getPreferences），
+    //  用户重启后点排序时它多半还是 undefined，旧代码在这里直接 return，
+    //  而退出路径的 flushPosSync 又因为 FLUSH_SKIP / onPageHide 不触发而没跑
+    //  ⇒ 配置一次都没写进磁盘。
+    //  这里改为：拿不到缓存就异步取一次，取到立刻写（fire-and-forget，
+    //  写的是**当前**字段值，晚一点写也没关系，只要在进程退出前落地即可）。
+    this.posStore().then((p: preferences.Preferences | undefined) => {
+      if (p !== undefined) {
+        this.putUiStateSync(p);
+      }
+    }).catch(() => {
+      // 拿不到就交给退出兜底，不在这里抛
+    });
   }
 
   private putUiStateSync(store: preferences.Preferences): void {
@@ -5054,8 +5069,22 @@ struct Index {
       };
       list.push(item);
     }
-    list.sort((a: ImageItem, b: ImageItem) => naturalCompare(a.name, b.name));
-    // ★★★ 第二百零九轮：**排序后重编 itemIndex**（本次「倒序后高亮方向反」的根因之一）。
+    // ★★★ 第二百一十四轮：**快照恢复必须按当前排列状态排序**。
+    //
+    //  实机「切到按大小/倒序 → 不翻页 → 关窗口 → 重开没保持」：
+    //  restoreUiState() 明明把 sortField / sizeAsc 读回来了，但这里原来是
+    //      list.sort((a, b) => naturalCompare(a.name, b.name));   // ← 写死档案名正序
+    //  **完全不看 this.sortField / activeSortAsc()**，
+    //  于是快照恢复出来的列表永远是"档案名升序" —— 排列设置等于被无视。
+    //
+    //  现在改为按当前生效的字段与方向排（与 resortDirRows 同一套 sortCmpOf 口径）。
+    const cmpNow = this.sortCmpOf(this.sortField);
+    const ascNow: boolean = this.activeSortAsc();
+    list.sort((a: ImageItem, b: ImageItem): number => {
+      const r: number = cmpNow(a, b);
+      return ascNow ? r : -r;
+    });
+    // 第二百零九轮：排序后重编 itemIndex（保证 itemIndex ≡ items 下标）。
     //  itemIndex 原本在排序**前**按原始序号 i 赋值，排序一执行就与 items 下标脱钩：
     //    · 图库态 rows === items，rowOfItem 直接返回 idx（看起来没问题）；
     //    · 但 R208 的 isSelectedRow 用 `item.itemIndex === cur` 判定，
