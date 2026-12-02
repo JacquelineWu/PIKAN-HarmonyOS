@@ -256,7 +256,12 @@ export struct ArchiveRow {
   /** 第一百二十三轮：行只上抛「被点击了」，**单击 / 双击由 SidebarView 判**。
    *  为什么不在行内判：单击会立刻预览 → select() → dataSource.reload() →
    *  LazyForEach 重建行组件，行内的「上次点击时刻」会被清零，双击永远凑不齐两次。 */
-  onTap: (idx: number) => void = () => {};
+  /** ★★★ 第二百一十二轮：上抛的是**本行的 uri**，不再是行下标 idx。
+   *  实机「倒序时点最上面的 10，点亮最下面的 02」：
+   *  LazyForEach 复用行组件时，@Prop idx 不一定跟着刷新，
+   *  this.idx 可能还是上一轮复用时的旧值 ⇒ 点 A 亮 B。
+   *  uri 是行的身份标识，不随索引 / 排序 / 复用变化，是最可靠的定位依据。 */
+  onTap: (uri: string) => void = () => {};
   @State showHover: boolean = false;                       // 悬停浮层是否展开
   @State hoverPx: image.PixelMap | undefined = undefined;  // 悬停大图（384px 档）
   private alive: boolean = true;
@@ -531,7 +536,7 @@ export struct ArchiveRow {
       // 第一百二十一轮：不再用 TapGesture（与内置 click 在手势竞技场里互抢，双击不触发）。
       // 第一百二十三轮：单击 / 双击的判定搬到 SidebarView（列表层，不会被行重建抹掉），
       // 这里只把「这一行被点了」原样上抛，行内不持有任何点击状态。
-      this.onTap(this.idx);
+      this.onTap(this.uri);
     })
   }
 }

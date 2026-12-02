@@ -38,6 +38,19 @@ import { RowClickPlan, rowClickPlanOf } from '../common/RowClick';
 /** List 行间距（第十三轮：两行缝压到 1vp）；原 Index.ets 同值迁入。 */
 const LIST_ROW_GAP_VP: number = 1;
 
+/** 第二百一十二轮：把行 uri 映射成一个稳定的整数，只用于「两次点击是否同一行」的比较。
+ *  纯哈希、零依赖、同 uri 必得同值；不参与任何索引换算。 */
+function uriHashOf(u: string): number {
+  if (u.length === 0) {
+    return -1;
+  }
+  let h: number = 0;
+  for (let i: number = 0; i < u.length; i++) {
+    h = ((h * 31) + u.charCodeAt(i)) | 0;
+  }
+  return h;
+}
+
 @Component
 export struct SidebarView {
   // ---- Index 下传的状态快照（@Prop：父侧 @State 变化即同步重渲染）----
@@ -79,9 +92,9 @@ export struct SidebarView {
   dataSource: GalleryDataSource = new GalleryDataSource();
   // ---- 回调上抛（闭包在 Index 侧定义，读的永远是 Index 的最新状态）----
   restoreReadonly: () => boolean = (): boolean => false;
-  onRowTap: (i: number) => void = (i: number): void => {
+  onRowTap: (uri: string) => void = (uri: string): void => {
   };
-  onDblTap: (i: number) => void = (i: number): void => {
+  onDblTap: (uri: string) => void = (uri: string): void => {
   };
   onAction: (act: string) => void = (act: string): void => {
   };
@@ -104,16 +117,20 @@ export struct SidebarView {
    *  · 其余 → 单击（onRowTap：选中 + 可预览就立即预览）。
    *  状态放在本组件（列表层）而不是行内：单击会触发预览 → 列表重建行组件，
    *  行内字段会被清零，双击就永远凑不齐第二次。 */
-  private rowClickedOf(idx: number): void {
+  private rowClickedOf(uri: string): void {
+    // 第二百一十二轮：入参从"行下标"改为"行 uri"（见 ArchiveRow.onTap 的说明）。
+    // 本地仍用一个"行身份"整数喂给双击判定：用 uri 的稳定哈希代替下标，
+    // 只用于「两次点击是不是同一行」的比较，不参与任何索引换算。
+    const token: number = uriHashOf(uri);
     const plan: RowClickPlan = rowClickPlanOf(this.lastClickIdx, this.lastClickMs,
-      idx, Date.now());
+      token, Date.now());
     this.lastClickIdx = plan.nextIdx;
     this.lastClickMs = plan.nextMs;
     if (plan.dbl) {
-      this.onDblTap(idx);
+      this.onDblTap(uri);
       return;
     }
-    this.onRowTap(idx);
+    this.onRowTap(uri);
   }
 
   /** 第六十四轮：取某一行的内容量文案。读两个 @Prop 建立 V1 依赖，
@@ -188,8 +205,8 @@ export struct SidebarView {
       // 第一百一十轮：改为「宽度不足 → 隐藏大小 / 日期两列」，名称严格单行截断。
             thumbDisabled: this.restoreReadonly(),
       // 第一百二十三轮：行只上报「被点了」，单击 / 双击由 rowClickedOf 仲裁。
-      onTap: (i: number) => {
-        this.rowClickedOf(i);
+      onTap: (u: string) => {
+        this.rowClickedOf(u);
       }
     })
   }

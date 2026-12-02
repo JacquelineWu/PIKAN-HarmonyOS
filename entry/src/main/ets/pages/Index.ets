@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R211';
+const ESC_BUILD_TAG: string = 'R212';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -6006,6 +6006,25 @@ struct Index {
    *  · 文本 → openTextFile；
    *  · 目录 / 不支持预览 → 只高亮 + 提示，零 IO。
    *  与「打开目录后自动选中第一行」共用同一个 previewHighlightedRow()，两处行为天然一致。 */
+  /** 第二百一十二轮：按 uri 反查 rows 里的真实行下标。
+   *
+   *  为什么需要：LazyForEach 复用行组件时 @Prop idx 不一定刷新，
+   *  行上报的行下标可能是旧值 ⇒「倒序时点最上面的 10，点亮最下面的 02」。
+   *  uri 是行的身份，不随索引 / 排序 / 复用变化，用它反查最可靠。
+   *  查不到时返回 -1（调用方各自已有越界保护，不会误操作）。
+   */
+  private rowIndexOfUri(uri: string): number {
+    if (uri.length === 0) {
+      return -1;
+    }
+    for (let i: number = 0; i < this.rows.length; i++) {
+      if (this.rows[i].uri === uri) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   private onRowTap(rowIdx: number): void {
     this.markUserActive();   // 第六十四轮：点左栏档案行不算空闲
     if (rowIdx < 0 || rowIdx >= this.rows.length) {
@@ -12007,14 +12026,17 @@ struct Index {
             colSizeW: this.colSizeW,
             colDateW: this.colDateW,
             // 第一百一十轮：宽度不够时隐藏大小 / 日期两列（名称严格单行，超出截断）。
-            onRowTap: (i: number): void => {
-              this.onRowTap(i);
+            // 第二百一十二轮：回调入参由「行下标」改为「行 uri」——
+            //  下标会因 LazyForEach 复用 / 排序 / 倒序而错配，uri 不会。
+            //  这两个回调只在入口把 uri 翻译回真实行下标，内部逻辑一字未改。
+            onRowTap: (u: string): void => {
+              this.onRowTap(this.rowIndexOfUri(u));
             },
-            onDblTap: (i: number): void => {
+            onDblTap: (u: string): void => {
               // 第一百二十二轮：双击与回车同一条路径 —— 目录进入、文本预览、
               // **图片进入全屏显示**（openRowFullAt 内部收口）；右键菜单「打开」仍只预览。
               this.undoLastClickZoom();
-              this.openRowFullAt(i);
+              this.openRowFullAt(this.rowIndexOfUri(u));
             },
             onAction: (act: string): void => {
               this.doAction(act);
