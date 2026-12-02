@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R198';
+const ESC_BUILD_TAG: string = 'R199';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1556,6 +1556,8 @@ struct Index {
   faceUsedPane: string = '';
   /** 第一百九十七轮：最近几次翻页轨迹（诊断用）。 */
   goTrace: string = '';
+  /** 第一百九十九轮：imgW/imgH 的最近写入轨迹（来源标记 + 值），诊断用。 */
+  imgTrace: string = '';
   /** 这些框属于哪一张（切图瞬间旧框不能画在新图上）。 */
   /** 第一百八十八轮：**改为 @State**。
    *  它被 faceBoxesFor() 在 build 时读取；普通字段在「写入 → 触发重绘」之间
@@ -7172,6 +7174,7 @@ struct Index {
     this.viewPixelMap = e.px;
     this.imgW = e.w;
     this.imgH = e.h;
+    this.imgTrace = 'dec' + e.w + 'x' + e.h + (this.imgTrace.length > 22 ? '' : '|' + this.imgTrace);
     this.setViewMeta(e);
     this.clearBlur();      // FOCUS_BLUR 关掉后不再有过渡层，这里只是把状态归零
     // 第一百三十七轮：预览内容更新（这张图真正上屏了）→ 同步刷新人脸标注。
@@ -7218,6 +7221,7 @@ struct Index {
     if (this.imgW <= 0) {
       this.imgW = e.w; // 先让用户看到尺寸，清晰图到了再校正
       this.imgH = e.h;
+      this.imgTrace = 'low' + e.w + 'x' + e.h + (this.imgTrace.length > 22 ? '' : '|' + this.imgTrace);
     }
     let step: number = BLUR_STEPS;
     const tick = (): void => {
@@ -7360,6 +7364,7 @@ struct Index {
     this.viewPixelMap = best.px;
     this.imgW = best.w;
     this.imgH = best.h;
+    this.imgTrace = 'hi' + best.w + 'x' + best.h + (this.imgTrace.length > 22 ? '' : '|' + this.imgTrace);
     this.setViewMeta(best);
     // 第六十八轮：切图 / resize / 全屏 / 档位升级的共同落点 —— 一次系统 native AA 精炼。
     this.ensureViewSysPx(uri, best.px, token);
@@ -7848,12 +7853,15 @@ struct Index {
       scan.width, scan.height, box.w, box.h);
     // 第一百八十七轮：把**本次真正使用**的页框尺寸与扫描尺寸记下来（普通字段，供诊断读）。
     //  实机 s113 与手算 162 不符，说明诊断打印的 pane 与绘制实际用的不是同一组值。
-    this.faceUsedPane = Math.round(box.w) + 'x' + Math.round(box.h) +
+    // 第一百九十九轮：记录**绘制时实际参与换算**的三个量（不猜，直接看）
+    this.faceUsedPane = 'asp=' + (this.imgW > 0 ? (this.imgW / this.imgH).toFixed(3) : '0') +
+      ' scanAsp=' + (scan.height > 0 ? (scan.width / scan.height).toFixed(3) : '0') +
+      ' ' + Math.round(box.w) + 'x' + Math.round(box.h) +
       ' scan=' + scan.width + 'x' + scan.height +
       ' img=' + this.imgW + 'x' + this.imgH +
       ' bidx=' + this.faceBoxIdx + '/cur=' + this.cur +
       ' from=' + this.shortNameOf(this.faceScanFrom) +
-      ' go=' + this.goTrace +
+      ' go=' + this.goTrace + ' img=' + this.imgTrace +
       (half ? ' H' : ' S');
     // 第一百六十五轮：把「原始 rect → 换算后的 vp 框 → 页框尺寸」全打出来。
     //  实机出现「cache n=1 但画面无框」时，能立刻看出是换算成 0 / 负数，还是落到页框外。
