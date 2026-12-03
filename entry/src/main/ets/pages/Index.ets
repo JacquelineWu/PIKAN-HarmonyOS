@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R217';
+const ESC_BUILD_TAG: string = 'R218';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -394,7 +394,7 @@ const CANVAS_BG: string = '#5F5F5F';
 const FACE_ALGO_VER: number = 6;
 /** 第一百六十七轮：人脸框层渲染自检锚点（页框左上角画品红圆点）。
  *  排查「有框数据但看不见」时置 true；确认后置 false。 */
-const FACE_DEBUG_DOT: boolean = true;
+const FACE_DEBUG_DOT: boolean = false;
 const FACE_BOX_BORDER_W: number = 2;
 const FACE_BOX_COLOR: string = '#00E5A0';
 const FACE_BOX_RADIUS: number = 2;
@@ -11589,8 +11589,13 @@ struct Index {
    *  未超分时整个 Row 都不渲染（`if` 条件渲染），不是 opacity 0 的透明占位：
    *  既不占位、也不可能被点到、更不会在无障碍树里留一个空标签。 */
   @Builder
-  srBadgeLayer(uri: string) {
-    if (this.srBadgeShownFor(uri)) {
+  srBadgeLayer(side: number) {
+    // ★★★ 第二百一十八轮：与 R216 名条同一条规则 —— **动态值不进 @Builder 参数**。
+    //  原先是 srBadgeLayer(uri)，uri 按值传入；虽然内部还读 viewSrPx 等 @State
+    //  （这些一变会触发重建），但 uri 本身不保证随之刷新 ⇒
+    //  判据 `srUri === uri` 可能拿旧 uri 比 ⇒ 超分已生效却不出标记（或反之）。
+    //  改为静态 side 标志，uri 在内部用 pageUriNow(side) 现读，来源与图片层完全一致。
+    if (this.srBadgeShownFor(this.pageUriNow(side))) {
       Row() {
         Text(SR_BADGE_TEXT)
           .fontSize(SR_BADGE_FONT)
@@ -11844,7 +11849,7 @@ struct Index {
       // 但在放大镜之前 —— 放大镜是「用户正在用的工具」，不该被一枚标签挡住。
       // 标记不透明度恒为 1，不参与幻灯片淡化：它标的是「这一张是超分图」这个事实，
       // 若是跟着淡出层一起淡，反而会在过场里闪一下。
-      this.srBadgeLayer(uri);
+      this.srBadgeLayer(0);
 
       // 第十四轮：放大镜浮层排在最后一层（z 序最高），按左页 pane 独立判定。
       this.loupeLayer(LOUPE_PANE_LEFT, uri, half);
