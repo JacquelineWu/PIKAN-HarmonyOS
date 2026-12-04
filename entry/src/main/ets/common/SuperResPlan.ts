@@ -101,6 +101,47 @@ export function superResNeedEdgeOf(viewEdge: number, canvasW: number, canvasH: n
 }
 
 /**
+ * **图片实际在屏幕上的显示长边**（vp × 屏幕密度前的逻辑长边，用于超分判据）。
+ *
+ * 第二百二十二轮：为什么不再只用 superResNeedEdgeOf。
+ *
+ *  旧口径 `need = 画布长边 × factor`（全屏 factor=2.0）与**图片实际占多大**无关：
+ *  · 竖拍图（如 2000×3000）在横屏全屏下只占中间一条、宽约画布的 40%，
+ *    实际显示长边远小于画布长边，却被按"铺满画布"算 need ⇒ **系统性高估**；
+ *  · 结果就是这类图总差一点点够不到 SR_MIN_RATIO，被 skip-small-gain 挡掉
+ *    （实机 R221 诊断：src=2000x3000 need=3286 ratio=1.095 → 跳过）。
+ *
+ *  现在按「图片在渲染框里的实际缩放比 fit × 用户 zoom」把源图尺寸折算成显示长边，
+ *  再乘显示余量。这样"要不要超分"问的就是真问题：**屏幕上看到的这张，像素够不够**。
+ *
+ * @param srcW/srcH 源图像素尺寸
+ * @param fit       objectFit=Contain 下图片相对渲染框的**vp** 缩放比（Index.fitFactor()）
+ * @param density   设备像素密度（display.densityPixels，常见 1.0 / 3.0）
+ *                  —— fit 是 vp 比例，源图是物理像素，必须乘它才对得上
+ * @param zoom      用户缩放倍率（1 = 适应画布）
+ * @param headroom  显示余量（DISPLAY_HEADROOM，1.05）
+ */
+export function superResDisplayEdgeOf(srcW: number, srcH: number, fit: number,
+  zoom: number, density: number, headroom: number): number {
+  const w: number = Number(srcW);
+  const h: number = Number(srcH);
+  const f: number = Number(fit);
+  if (!(w > 0) || !(h > 0) || !(f > 0) || !Number.isFinite(w) || !Number.isFinite(h)) {
+    return 0;
+  }
+  const z: number = (Number(zoom) > 0) ? Number(zoom) : 1;
+  // 屏幕密度：fit 是 **vp 比例**，而源图是**物理像素**，必须乘 densityPixels 才能对齐。
+  // 漏掉它会把需求低估 1/3（density=3 时），横图因此永远算不到该超分的倍率。
+  const d: number = (Number(density) > 0) ? Number(density) : 1;
+  const hr: number = (Number(headroom) > 0) ? Number(headroom) : 1;
+  const shown: number = Math.max(w, h) * f * z * d;
+  if (!Number.isFinite(shown) || shown <= 0) {
+    return 0;
+  }
+  return Math.ceil(shown * hr);
+}
+
+/**
  * 核心判据：这张图要不要超分、超分到多大。
  *
  * 判断顺序（任一不满足即返回，`action` 说明原因，调用方据此决定「跑 / 不跑」）：

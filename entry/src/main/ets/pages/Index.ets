@@ -164,7 +164,7 @@ import { KeyCode } from '@ohos.multimodalInput.keyCode';
 // 第九十九轮：Core Vision Kit 图像超分 —— 判据在 common/SuperResPlan.ts（纯函数），
 // 能力调用在 services/SuperResolutionService.ts（唯一 import Kit 的地方），本页只做接线。
 import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
-  superResPlanOf, superResNeedEdgeOf, superResAcceptOf, superResKeyOf,
+  superResPlanOf, superResNeedEdgeOf, superResDisplayEdgeOf, superResAcceptOf, superResKeyOf,
   superResReasonOf } from '../common/SuperResPlan';
 import { SuperResolutionService, SuperResOutcome } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R221';
+const ESC_BUILD_TAG: string = 'R222';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -535,6 +535,11 @@ const SLIDE_INTERVAL: number = 3000;
 /** 第九十九轮：图像超分的调用超时（ms）。超分是 NPU 推理，正常几百毫秒；
  *  2.5s 还没回来就认定这拍不走超分，立刻用原图渲染（画面绝不等 AI）。 */
 const SR_TIMEOUT_MS: number = 2500;
+/** 第二百二十二轮：**强制超分**（诊断开关）。
+ *  置 true 时**忽略判据**，任何图都送进推理 —— 用来单独验证
+ *  「Core Vision Kit 在本机能不能出图」，排除判据干扰。
+ *  ⚠️ 验证完必须改回 false，否则每张图都会跑一次重推理（费电、切图变慢）。 */
+const FORCE_SR: boolean = true;
 /** 第九十六轮：幻灯片交叉淡化的总时长与每步间隔（步数真值源在 common/SlideFade.ts）。
  *  420ms：短于 3s 间隔的 1/6，用户读完一张的时间不受影响；又足够长到「看得出是淡入淡出」
  *  而不是「跳一下」。 */
@@ -8252,17 +8257,38 @@ struct Index {
       srcW = Number(info.size.width) || 0;
       srcH = Number(info.size.height) || 0;
     }
-    // 「图框所需尺寸」用与解码同一套口径算，但**不夹源图上限**，否则永远算不出差多少。
-    const needEdge: number = superResNeedEdgeOf(this.viewEdge(), this.canvasW, this.canvasH,
-      this.zoom, DISPLAY_HEADROOM);
+    // ★★★ 第二百二十二轮：**need 改为「图片实际显示长边」**。
+    //
+    //  旧口径 `superResNeedEdgeOf(viewEdge, 画布, zoom, 1.05)` 与图片占多大无关：
+    //  全屏下 factor=2.0 远大于 headroom=1.05，导致 need 恒等于 viewEdge = 画布长边×2，
+    //  对竖拍图（只占中间一条）是**系统性高估**，于是总差一点点够不到 SR_MIN_RATIO。
+    //  实机 R221 诊断串就是这个现象：src=2000x3000 need=3286 ratio=1.095 → skip-small-gain。
+    //
+    //  现在按 fitFactor()（图片相对渲染框的实际缩放比）× zoom 折算，
+    //  问的才真是"屏幕上这张够不够清晰"，而不是"画布有多大"。
+    const dispEdge: number = superResDisplayEdgeOf(srcW, srcH, this.fitFactor(),
+      this.zoom, this.loupeDensityOf(), DISPLAY_HEADROOM);
+    // 兜底：fitFactor 取不到（imgW/imgH 未就绪）时退回旧口径，绝不因拿不到尺寸就不判。
+    const needEdge: number = dispEdge > 0 ? dispEdge
+      : superResNeedEdgeOf(this.viewEdge(), this.canvasW, this.canvasH,
+        this.zoom, DISPLAY_HEADROOM);
     const plan: SuperResPlan = superResPlanOf(srcW, srcH, needEdge);
     // 第二百一十九轮：决策结果如实记下（含 srcW/srcH 来源，便于核对是否拿到原图尺寸）。
     this.setSrTrace('plan=' + superResReasonOf(plan.action) + ' src=' + srcW + 'x' + srcH +
       ' edge=' + plan.srcEdge + ' need=' + plan.needEdge);
-    if (plan.action !== SR_RUN) {
+    // 第二百二十二轮：**强制超分**（诊断用）。
+    //  判据若因倍率/上限跳过，强制开关仍把图送进推理，用来验证
+    //  「Core Vision Kit 在这台机器上到底能不能出图」。
+    //  验证完把 FORCE_SR 置 false 即可恢复正常判据。
+    const forceRun: boolean = FORCE_SR;
+    if (plan.action !== SR_RUN && !forceRun) {
       hilog.info(DOMAIN, TAG, 'sr plan %{public}s src=%{public}d need=%{public}d',
         superResReasonOf(plan.action), plan.srcEdge, plan.needEdge);
       return;
+    }
+    if (forceRun && plan.action !== SR_RUN) {
+      this.setSrTrace('FORCED ' + superResReasonOf(plan.action) + ' src=' + srcW + 'x' + srcH +
+        ' need=' + plan.needEdge);
     }
     const key: string = superResKeyOf(uri, plan.targetEdge);
     if (this.viewSrKeyDone === key) {
