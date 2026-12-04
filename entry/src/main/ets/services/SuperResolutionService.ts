@@ -17,8 +17,12 @@
  * 几个容易踩的点，写在这里免得后人重踩：
  *   ① `ImageSRAnalyzer` 的构造函数是 private，只能 `create()`；`create()` 会拉起模型 / 服务，
  *      属于**重操作**，所以只在真正需要超分时才初始化（懒加载），且全局复用同一个实例。
- *   ② `process()` 的入参是 `visionBase.Request` 的**类实例**（不是字面量对象），
- *      ArkTS 下必须 `new visionBase.Request()` 再赋 `inputData`。
+ *   ② `process()` 的入参 `visionBase.Request` 要用**对象字面量**构造：
+ *        const req: visionBase.Request = { inputData: { pixelMap: src } };
+ *      ⚠️ 第二百二十三轮更正：**不要 `new visionBase.Request()`**。
+ *      SDK 里它是 `declare namespace visionBase { class Request {...} }` —— 纯类型声明，
+ *      运行时没有真实构造函数，`new` 会**同步抛异常**（实机表现：`FAIL bad-request cost=0ms`）。
+ *      这条以前写反了（原文写"必须类实例、不能传字面量"），害得排查绕了很多轮。
  *   ③ 超分是异步推理，可能几秒不返回。需求要求「处理超时降级」，所以这里用超时竞速：
  *      超时先返回 undefined（画面用原图，绝不卡住），**迟到的结果必须 release**，否则泄漏。
  *   ④ 初始化失败会在 `unavailableUntil` 内直接短路（不再重试），避免每次切图都去拉一次
