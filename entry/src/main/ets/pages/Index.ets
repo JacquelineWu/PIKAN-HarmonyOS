@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R218';
+const ESC_BUILD_TAG: string = 'R219';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1547,6 +1547,9 @@ struct Index {
   /** 第一百零六轮：「超分辨模式」总开关。默认开（= R99 起的按需自动超分）；
    *  关掉即刻释放超分产物回原图，且后续不再触发。 */
   @State srMode: boolean = true;
+  /** 第二百一十九轮：超分诊断串（临时）。记录最近一次决策 / 结果，
+   *  用来区分「没进 maybeSuperResolve」「进了但判据跳过」「跑了但失败」「跑了并上屏」。 */
+  @State srTrace: string = '';
   /** 第一百三十七轮：Core Vision Kit 人脸检测 —— 当前页命中的正方形框（相对页框左上角，vp）。
    *  空数组 = 无人脸 ⇒ 不画任何边框（用户要求）。检测在后台跑，绝不阻塞上屏。 */
   @State faceBoxes: Array<FaceBox> = [];
@@ -6250,7 +6253,8 @@ struct Index {
     this.showPreviewOf(idx);
     this.refreshSpread();
     this.scrollOnTap(idx);
-    this.status = this.pageLabel();
+    this.status = this.pageLabel() +
+      (this.srTrace.length > 0 ? '  ⟨SR ' + this.srTrace + '⟩' : '');
     // LazyForEach 不会自动感知 selected 变化，通知数据源重取 @Prop（只重建可见的几行）
     this.dataSource.reload(this.rows);
     this.schedulePreload();
@@ -8198,10 +8202,12 @@ struct Index {
   private maybeSuperResolve(uri: string, px: image.PixelMap, token: number,
     srcWIn: number = 0, srcHIn: number = 0): void {
     if (this.textMode || this.playing || this.slideBlending) {
+      this.srTrace = 'skip text/play/blend';
       return;
     }
     // 第一百零六轮：「超分辨模式」总开关关闭 → 一律不触发（已上屏的产物由切换动作释放）。
     if (!this.srMode) {
+      this.srTrace = 'skip srMode=off';
       return;
     }
     // ★★★ 第二百一十七轮：**比较必须用「原图尺寸」，不能用「解码后的显示尺寸」**。
@@ -8235,6 +8241,9 @@ struct Index {
     const needEdge: number = superResNeedEdgeOf(this.viewEdge(), this.canvasW, this.canvasH,
       this.zoom, DISPLAY_HEADROOM);
     const plan: SuperResPlan = superResPlanOf(srcW, srcH, needEdge);
+    // 第二百一十九轮：决策结果如实记下（含 srcW/srcH 来源，便于核对是否拿到原图尺寸）。
+    this.srTrace = 'plan=' + superResReasonOf(plan.action) + ' src=' + srcW + 'x' + srcH +
+      ' edge=' + plan.srcEdge + ' need=' + plan.needEdge;
     if (plan.action !== SR_RUN) {
       hilog.info(DOMAIN, TAG, 'sr plan %{public}s src=%{public}d need=%{public}d',
         superResReasonOf(plan.action), plan.srcEdge, plan.needEdge);
@@ -8267,6 +8276,10 @@ struct Index {
       const op: image.PixelMap | undefined = out.pixelMap;
       if (op === undefined) {
         // 初始化失败 / 服务异常 / 超时：**静默降级**，画面继续用原图（GPU 放大），一行状态都不打扰用户
+        const why: string = this.srService !== undefined
+          ? this.srService.initErrorReason() : '';
+        this.srTrace = 'FAIL ' + out.reason + (why.length > 0 ? ' ' + why : '') +
+          ' cost=' + out.elapsedMs + 'ms | ' + this.srTrace;
         hilog.info(DOMAIN, TAG, 'sr skip reason=%{public}s cost=%{public}dms',
           out.reason, out.elapsedMs);
         return;
@@ -8304,6 +8317,8 @@ struct Index {
           hilog.warn(DOMAIN, TAG, 'sr old release skipped');
         }
       }
+      this.srTrace = 'APPLIED out=' + outW + 'x' + outH + ' cost=' + out.elapsedMs +
+        'ms | ' + this.srTrace;
       hilog.info(DOMAIN, TAG,
         'sr applied %{public}dx%{public}d (src %{public}dx%{public}d need=%{public}d) cost=%{public}dms',
         outW, outH, srcW, srcH, plan.needEdge, out.elapsedMs);

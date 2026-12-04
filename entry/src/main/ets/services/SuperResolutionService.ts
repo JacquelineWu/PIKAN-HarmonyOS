@@ -52,6 +52,14 @@ export class SuperResolutionService {
   private initing: Promise<boolean> | undefined = undefined;
   /** 能力不可用（初始化失败）的冷却截止时刻；0 = 从没失败过。 */
   private unavailableUntil: number = 0;
+  /** 第二百一十九轮：最近一次初始化失败的描述（code + message），供诊断串显示。
+   *  空串 = 从没失败过。 */
+  private lastInitError: string = '';
+
+  /** 最近一次初始化失败原因（诊断用；成功过则为空串）。 */
+  initErrorReason(): string {
+    return this.lastInitError;
+  }
 
   /** 是否已经在一次失败冷却里（只读给调用方做日志 / 跳过的快速判断）。 */
   available(): boolean {
@@ -82,12 +90,16 @@ export class SuperResolutionService {
     try {
       this.analyzer = await imageSuperResolution.ImageSRAnalyzer.create();
       this.unavailableUntil = 0;
+      this.lastInitError = '';
       hilog.info(DOMAIN, TAG, 'sr init ok');
       return true;
     } catch (e) {
       const err: BusinessError = e as BusinessError;
       this.analyzer = undefined;
       this.unavailableUntil = Date.now() + SR_INIT_COOLDOWN_MS;
+      // 第二百一十九轮：把错误码也留给上层，让诊断串能直接看到「为什么不可用」。
+      this.lastInitError = 'init:' + (err !== undefined ? (err.code | 0) : -1) +
+        (err !== undefined && err.message !== undefined ? '(' + err.message + ')' : '');
       hilog.warn(DOMAIN, TAG, 'sr init failed code=%{public}d msg=%{public}s',
         err !== undefined ? (err.code | 0) : -1,
         err !== undefined && err.message !== undefined ? err.message : '');
