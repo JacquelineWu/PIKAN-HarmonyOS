@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R220';
+const ESC_BUILD_TAG: string = 'R221';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -12642,12 +12642,18 @@ struct Index {
               // 刻意排在「退出 APP」之后：不改诊断层 if 与既有角标的既有相对顺序。
               ToolButton({ label: '内容量 ' + this.dirCountTtlLabel, act: 'dcTtl', flex: false,
                 onAction: (a: string): void => { this.doAction(a); } })
+              // 第二百二十一轮：**把 ⟨SR …⟩ 也拼进这个诊断角标**。
+              //  关键：状态栏那段 `Text(this.status …)` 在 `if (!this.fullscreen)` 里，
+              //  **全屏时根本不渲染**；而用户排查超分时几乎总是全屏看图，
+              //  所以只挂在 status 上等于看不到（R219/R220 两轮都栽在这）。
+              //  这个角标（Ctrl+D 诊断层）全屏可见，才是该挂的地方。
               Text(this.zoomPercentText() + ' · ' + ESC_BUILD_TAG +
                 ' · full=' + (this.fullscreen ? 'T' : 'F') +
                 ' · win=' + (this.winFullBySystem ? 'T' : 'F') +
                 ' · keys=' + this.keySeen +
                 ' · dsp=' + this.dispatchSeen + ' · hk=' + this.hkDiag +
-                ' · ' + this.winFocusDiag)
+                ' · ' + this.winFocusDiag +
+                (this.srTrace.length > 0 ? ' · SR ' + this.srTrace : ''))
                 .fontSize(12)
                 .fontColor('#dfe5ef')
                 .padding({ left: 8, right: 8, top: 4, bottom: 4 })
