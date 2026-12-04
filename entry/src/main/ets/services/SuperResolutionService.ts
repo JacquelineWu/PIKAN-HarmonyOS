@@ -132,14 +132,21 @@ export class SuperResolutionService {
     }
     const budget: number = (timeoutMs > 0) ? Math.round(timeoutMs) : 1;
 
-    // 请求体必须是类实例；inputData 用 ImageData 结构（{ pixelMap }）。
-    let req: visionBase.Request | undefined = undefined;
-    try {
-      req = new visionBase.Request();
-      req.inputData = { pixelMap: src };
-    } catch (e) {
-      return fail('bad-request');
-    }
+    // ★★★ 第二百二十三轮：**用对象字面量构造请求体，不要 `new visionBase.Request()`**。
+    //
+    //  实机 R222 诊断：`FAIL bad-request cost=0ms` —— 0ms 说明是**同步抛异常**，
+    //  连推理都没进。位置就在这一行。
+    //
+    //  查 SDK 声明（sdk/default/hms/ets/api/@hms.ai.vision.visionBase.d.ts）：
+    //      declare namespace visionBase {
+    //        class Request { inputData: InputData; scene?: SceneMode; requestId?: string; }
+    //      }
+    //  这是 `declare namespace` 里的**纯类型声明**，运行时没有真实构造函数，
+    //  `new` 一个只有声明的 class 在 ArkTS 里会直接抛错。
+    //  （对比 ImageSRAnalyzer：它给的是 `static create()` 工厂，同样说明不该 new。）
+    //
+    //  Request 的字段全是可选 / 简单赋值，因此用**对象字面量**满足类型即可。
+    const req: visionBase.Request = { inputData: { pixelMap: src } };
 
     return new Promise<SuperResOutcome>((resolve: (v: SuperResOutcome) => void): void => {
       let done: boolean = false;
@@ -163,7 +170,7 @@ export class SuperResolutionService {
         resolve({ pixelMap: undefined, reason: 'timeout', elapsedMs: Date.now() - started });
       }, budget);
 
-      analyzer.process(req as visionBase.Request).then((resp: imageSuperResolution.ISPResponse): void => {
+      analyzer.process(req).then((resp: imageSuperResolution.ISPResponse): void => {
         const px: image.PixelMap | undefined = resp !== undefined ? resp.pixelMap : undefined;
         finish(px, px === undefined ? 'empty-result' : '');
       }).catch((e: BusinessError): void => {
