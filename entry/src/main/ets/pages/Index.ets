@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R219';
+const ESC_BUILD_TAG: string = 'R220';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8199,15 +8199,30 @@ struct Index {
     return this.boxesOfScan(scan);
   }
 
+  /** 第二百二十轮：写超分诊断串，并**同步刷新状态栏**。
+   *
+   *  为什么需要这个包装：原来各条出口只写 `this.srTrace`，而 status 是在
+   *  `select()` 里一次性拼好的 —— 但超分发生在**之后**的异步解码回调
+   *  （loadViewNow → maybeSuperResolve），此时 status 早已赋值完毕，
+   *  再也不会重算 ⇒ 界面上**永远看不到 ⟨SR …⟩**，看起来像"根本没执行"。
+   *  （实机 R219 截图正是这样：状态栏只有 R219，一个字都没有。）
+   *  现在改成：每次写 trace 都把 status 重新拼一遍，改了就看得见。
+   */
+  private setSrTrace(t: string): void {
+    this.srTrace = t;
+    this.status = this.pageLabel() +
+      (this.srTrace.length > 0 ? '  ⟨SR ' + this.srTrace + '⟩' : '');
+  }
+
   private maybeSuperResolve(uri: string, px: image.PixelMap, token: number,
     srcWIn: number = 0, srcHIn: number = 0): void {
     if (this.textMode || this.playing || this.slideBlending) {
-      this.srTrace = 'skip text/play/blend';
+      this.setSrTrace('skip text/play/blend');
       return;
     }
     // 第一百零六轮：「超分辨模式」总开关关闭 → 一律不触发（已上屏的产物由切换动作释放）。
     if (!this.srMode) {
-      this.srTrace = 'skip srMode=off';
+      this.setSrTrace('skip srMode=off');
       return;
     }
     // ★★★ 第二百一十七轮：**比较必须用「原图尺寸」，不能用「解码后的显示尺寸」**。
@@ -8242,8 +8257,8 @@ struct Index {
       this.zoom, DISPLAY_HEADROOM);
     const plan: SuperResPlan = superResPlanOf(srcW, srcH, needEdge);
     // 第二百一十九轮：决策结果如实记下（含 srcW/srcH 来源，便于核对是否拿到原图尺寸）。
-    this.srTrace = 'plan=' + superResReasonOf(plan.action) + ' src=' + srcW + 'x' + srcH +
-      ' edge=' + plan.srcEdge + ' need=' + plan.needEdge;
+    this.setSrTrace('plan=' + superResReasonOf(plan.action) + ' src=' + srcW + 'x' + srcH +
+      ' edge=' + plan.srcEdge + ' need=' + plan.needEdge);
     if (plan.action !== SR_RUN) {
       hilog.info(DOMAIN, TAG, 'sr plan %{public}s src=%{public}d need=%{public}d',
         superResReasonOf(plan.action), plan.srcEdge, plan.needEdge);
@@ -8278,8 +8293,8 @@ struct Index {
         // 初始化失败 / 服务异常 / 超时：**静默降级**，画面继续用原图（GPU 放大），一行状态都不打扰用户
         const why: string = this.srService !== undefined
           ? this.srService.initErrorReason() : '';
-        this.srTrace = 'FAIL ' + out.reason + (why.length > 0 ? ' ' + why : '') +
-          ' cost=' + out.elapsedMs + 'ms | ' + this.srTrace;
+        this.setSrTrace('FAIL ' + out.reason + (why.length > 0 ? ' ' + why : '') +
+          ' cost=' + out.elapsedMs + 'ms | ' + this.srTrace);
         hilog.info(DOMAIN, TAG, 'sr skip reason=%{public}s cost=%{public}dms',
           out.reason, out.elapsedMs);
         return;
@@ -8317,8 +8332,8 @@ struct Index {
           hilog.warn(DOMAIN, TAG, 'sr old release skipped');
         }
       }
-      this.srTrace = 'APPLIED out=' + outW + 'x' + outH + ' cost=' + out.elapsedMs +
-        'ms | ' + this.srTrace;
+      this.setSrTrace('APPLIED out=' + outW + 'x' + outH + ' cost=' + out.elapsedMs +
+        'ms | ' + this.srTrace);
       hilog.info(DOMAIN, TAG,
         'sr applied %{public}dx%{public}d (src %{public}dx%{public}d need=%{public}d) cost=%{public}dms',
         outW, outH, srcW, srcH, plan.needEdge, out.elapsedMs);
