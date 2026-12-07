@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R225';
+const ESC_BUILD_TAG: string = 'R226';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -11819,6 +11819,19 @@ struct Index {
       if (plan.action !== SR_RUN) {
         this.srSkipUris.add(uri);
         this.srQueueSkipped++;
+        // 第二百二十六轮：记录**第一条被跳过**的完整中间值（fit / 框 / 密度 / zoom），
+        //  用于定位「为什么全被跳过」——只打结论 src/need 看不出 `fit` 是否算错。
+        if (this.srQueueSkipped === 1) {
+          this.srTrace = 'QSKIP ' + superResReasonOf(plan.action) +
+            ' src=' + e.srcW + 'x' + e.srcH +
+            ' dec=' + e.w + 'x' + e.h +
+            ' fit=' + this.fitFactorOf(e.w, e.h).toFixed(4) +
+            ' box=' + this.pageWLeft(this.spreadShown()).toFixed(0) + 'x' +
+            this.pageH(this.spreadShown()).toFixed(0) +
+            ' d=' + this.loupeDensityOf().toFixed(2) +
+            ' z=' + this.zoom.toFixed(2) +
+            ' need=' + plan.needEdge;
+        }
         hilog.info(DOMAIN, TAG, 'sr queue skip %{public}s src=%{public}d need=%{public}d',
           superResReasonOf(plan.action), plan.srcEdge, plan.needEdge);
         this.pumpSrQueue();
