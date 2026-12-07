@@ -310,7 +310,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R228';
+const ESC_BUILD_TAG: string = 'R229';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -12841,11 +12841,16 @@ struct Index {
             onRowTap: (u: string): void => {
               this.onRowTap(this.rowIndexOfUri(u));
             },
+            onDbg: (t: string): void => {
+              this.setSrTrace(t);
+            },
             onDblTap: (u: string): void => {
               // 第一百二十二轮：双击与回车同一条路径 —— 目录进入、文本预览、
               // **图片进入全屏显示**（openRowFullAt 内部收口）；右键菜单「打开」仍只预览。
               this.undoLastClickZoom();
-              this.openRowFullAt(this.rowIndexOfUri(u));
+              const ri: number = this.rowIndexOfUri(u);
+              this.setSrTrace('DBLACT idx=' + ri + '/' + this.rows.length);
+              this.openRowFullAt(ri);
             },
             onAction: (act: string): void => {
               this.doAction(act);

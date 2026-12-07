@@ -110,6 +110,9 @@ export struct SidebarView {
 
   /** 第一百二十三轮：上一次点击的行号与时刻 —— 只在这里判单击 / 双击。 */
   private lastClickIdx: number = -1;
+  /** 第二百二十九轮：点击仲裁诊断（临时）。 */
+  onDbg: (t: string) => void = (t: string): void => {
+  };
   private lastClickMs: number = 0;
 
   /** 行的点击仲裁（唯一入口）：
@@ -127,9 +130,11 @@ export struct SidebarView {
     this.lastClickIdx = plan.nextIdx;
     this.lastClickMs = plan.nextMs;
     if (plan.dbl) {
+      this.onDbg('DBL tok=' + token);
       this.onDblTap(uri);
       return;
     }
+    this.onDbg('SGL tok=' + token + ' prev=' + (plan.nextIdx === token ? 'same' : 'diff'));
     this.onRowTap(uri);
   }
 
