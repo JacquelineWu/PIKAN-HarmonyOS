@@ -35,6 +35,11 @@ import { RowClickPlan, rowClickPlanOf } from '../common/RowClick';
 
 /** 第七十七轮：收起态宽度不再是固定 224vp，改由 Index 侧 acLayoutOf 按容器尺寸
  *  动态下传（@Prop collapsedW）；展开宽 / 三列宽同样全部 adaptive，零预设固定宽度。 */
+/** 第二百三十轮：行标识的"空"值。
+ *  rowClickPlanOf 用 >= 0 判有效，所以"空"必须是一个负数 —— 这里统一指定，
+ *  而不是依赖哈希自然产生负数（那正是之前的 bug）。 */
+const ROW_TOKEN_NONE: number = -1;
+
 /** List 行间距（第十三轮：两行缝压到 1vp）；原 Index.ets 同值迁入。 */
 const LIST_ROW_GAP_VP: number = 1;
 
@@ -42,13 +47,20 @@ const LIST_ROW_GAP_VP: number = 1;
  *  纯哈希、零依赖、同 uri 必得同值；不参与任何索引换算。 */
 function uriHashOf(u: string): number {
   if (u.length === 0) {
-    return -1;
+    return ROW_TOKEN_NONE;
   }
+  // ★★★ 第二百三十轮：**必须无符号化**。
+  //  原来 `| 0` 得到的是 32 位**有符号**整数，约 48.3% 的 uri 会算出负数
+  //  （实测：screenshot_xxx.jpg = -1831698345），
+  //  而 rowClickPlanOf 用 `!(idx >= 0)` 判"非法下标"，负哈希于是被当成脏值、
+  //  状态直接丢弃 ⇒ 每次点击都被视为"第一次" ⇒ **永远判不出双击**。
+  //  实机症状正是"有些目录双击进不去"（取决于该 uri 哈希的正负，约一半中招）。
+  //  改成 `>>> 0` 映射到 [0, 2^32)，并再夹到安全整数范围内。
   let h: number = 0;
   for (let i: number = 0; i < u.length; i++) {
     h = ((h * 31) + u.charCodeAt(i)) | 0;
   }
-  return h;
+  return h >>> 0;
 }
 
 @Component
@@ -111,6 +123,8 @@ export struct SidebarView {
   /** 第一百二十三轮：上一次点击的行号与时刻 —— 只在这里判单击 / 双击。 */
   private lastClickIdx: number = -1;
   /** 第二百二十九轮：点击仲裁诊断（临时）。 */
+  /** 第二百三十轮：最近几次点击的序列（诊断用）。 */
+  private clickLog: Array<string> = [];
   onDbg: (t: string) => void = (t: string): void => {
   };
   private lastClickMs: number = 0;
@@ -125,16 +139,26 @@ export struct SidebarView {
     // 本地仍用一个"行身份"整数喂给双击判定：用 uri 的稳定哈希代替下标，
     // 只用于「两次点击是不是同一行」的比较，不参与任何索引换算。
     const token: number = uriHashOf(uri);
-    const plan: RowClickPlan = rowClickPlanOf(this.lastClickIdx, this.lastClickMs,
-      token, Date.now());
+    // 第二百三十轮：**先取旧值再判定**（R229 把 prev 写成了"下次要记的"，恒为 diff，无信息量）。
+    const prevIdx: number = this.lastClickIdx;
+    const prevMs: number = this.lastClickMs;
+    const nowMs: number = Date.now();
+    const plan: RowClickPlan = rowClickPlanOf(prevIdx, prevMs, token, nowMs);
     this.lastClickIdx = plan.nextIdx;
     this.lastClickMs = plan.nextMs;
+    // 累积记录最近几次点击（角标只显示最后一串，需要把序列摊开才看得出"第二击有没有到"）
+    const dt: number = prevMs > 0 ? (nowMs - prevMs) : -1;
+    const tag: string = plan.dbl ? 'DBL'
+      : ('SGL' + (prevIdx === token ? '=same' : '≠') + 'dt' + dt);
+    this.clickLog.push(tag);
+    if (this.clickLog.length > 4) {
+      this.clickLog.shift();
+    }
+    this.onDbg('CLK[' + this.clickLog.join(' ') + ']');
     if (plan.dbl) {
-      this.onDbg('DBL tok=' + token);
       this.onDblTap(uri);
       return;
     }
-    this.onDbg('SGL tok=' + token + ' prev=' + (plan.nextIdx === token ? 'same' : 'diff'));
     this.onRowTap(uri);
   }
 
