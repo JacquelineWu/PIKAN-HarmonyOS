@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R224';
+const ESC_BUILD_TAG: string = 'R225';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2041,6 +2041,11 @@ struct Index {
   private srQueueStarted: boolean = false;
   /** 已判定「不值得超分」的 uri，避免反复判据、反复入队。 */
   private srSkipUris: Set<string> = new Set<string>();
+  /** 第二百二十五轮：预跑统计（诊断用）。
+   *  用来一眼看清「多少张真的跑了 / 多少张被判据跳过 / 分别卡在哪一条」。 */
+  @State srQueueTotal: number = 0;
+  @State srQueueRan: number = 0;
+  @State srQueueSkipped: number = 0;
   private viewSysUri: string = '';
   private viewSysEdge: number = 0;
   private viewSysToken: number = 0;
@@ -11769,6 +11774,9 @@ struct Index {
         this.srQueue.push(u);
       }
     }
+    this.srQueueTotal = this.srQueue.length;
+    this.srQueueRan = 0;
+    this.srQueueSkipped = 0;
     hilog.info(DOMAIN, TAG, 'sr queue start: %{public}d items', this.srQueue.length);
     this.pumpSrQueue();
   }
@@ -11810,6 +11818,9 @@ struct Index {
         need > 0 ? need : this.viewEdge());
       if (plan.action !== SR_RUN) {
         this.srSkipUris.add(uri);
+        this.srQueueSkipped++;
+        hilog.info(DOMAIN, TAG, 'sr queue skip %{public}s src=%{public}d need=%{public}d',
+          superResReasonOf(plan.action), plan.srcEdge, plan.needEdge);
         this.pumpSrQueue();
         return;
       }
@@ -11821,6 +11832,7 @@ struct Index {
         const op: image.PixelMap | undefined = out.pixelMap;
         if (op === undefined) {
           hilog.info(DOMAIN, TAG, 'sr queue skip uri reason=%{public}s', out.reason);
+          this.srQueueSkipped++;
           this.pumpSrQueue();
           return;
         }
@@ -11846,6 +11858,7 @@ struct Index {
           return;
         }
         this.srCachePut(uri, op, ow * oh * 4);
+        this.srQueueRan++;
         hilog.info(DOMAIN, TAG, 'sr queue applied %{public}dx%{public}d uri=%{public}s',
           ow, oh, uri);
         // 若正好是当前显示的那张，刷新一下让缓存产物立刻上屏
@@ -12946,7 +12959,9 @@ struct Index {
                 ' · keys=' + this.keySeen +
                 ' · dsp=' + this.dispatchSeen + ' · hk=' + this.hkDiag +
                 ' · ' + this.winFocusDiag +
-                (this.srTrace.length > 0 ? ' · SR ' + this.srTrace : ''))
+                (this.srTrace.length > 0 ? ' · SR ' + this.srTrace : '') +
+                (this.srQueueTotal > 0 ? ' · Q ' + this.srQueueRan + '/' +
+                  this.srQueueSkipped + '/' + this.srQueueTotal : ''))
                 .fontSize(12)
                 .fontColor('#dfe5ef')
                 .padding({ left: 8, right: 8, top: 4, bottom: 4 })
