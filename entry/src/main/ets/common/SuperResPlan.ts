@@ -160,6 +160,36 @@ export function superResDisplayEdgeOf(srcW: number, srcH: number, fit: number,
  */
 export const SR_CAND_MIN_EDGE: number = 600;
 
+/**
+ * 第二百二十八轮：**超分产物该保留到多大**（用于超大产物降采样）。
+ *
+ * Core Vision Kit 固定按约 1.9× 出图、不提供目标尺寸，所以经常会得到
+ * 远超需要的 PixelMap（如 2535x3790 → 4768x7273 ≈ 132MB）。
+ * 直接收下会吃爆内存（256MB 预算只能存 2 张），所以超过上限时按比例缩到
+ * targetEdge，再释放原产物。
+ *
+ * @param outW/outH  服务返回的产物尺寸
+ * @param targetEdge 期望保留的长边（一般取 plan.targetEdge / SR_MAX_OUT_EDGE）
+ * @returns 需要缩放时返回目标尺寸；不需要缩放返回 undefined（调用方直接用原产物）
+ */
+export function superResDownscaleTargetOf(outW: number, outH: number,
+  targetEdge: number): SuperResSize | undefined {
+  const w: number = Math.floor(Number(outW) || 0);
+  const h: number = Math.floor(Number(outH) || 0);
+  const cap: number = Math.floor(Number(targetEdge) || 0);
+  if (!(w > 0) || !(h > 0) || !(cap > 0)) {
+    return undefined;
+  }
+  const edge: number = Math.max(w, h);
+  if (edge <= cap) {
+    return undefined;                 // 已经够小，不折腾
+  }
+  const k: number = cap / edge;
+  const nw: number = Math.max(1, Math.round(w * k));
+  const nh: number = Math.max(1, Math.round(h * k));
+  return { w: nw, h: nh };
+}
+
 export function superResCandidateOf(srcW: number, srcH: number): boolean {
   const w: number = Number(srcW);
   const h: number = Number(srcH);
@@ -235,17 +265,20 @@ export function superResAcceptOf(outW: number, outH: number, srcEdge: number,
   if (!(outEdge > 0) || !(src > 0)) {
     return false;
   }
-  // ★★★ 第二百二十四轮：**加尺寸上限闸门**。
-  //  实机发现：竖图 1920x3411 的超分产物是 **4036x7172**（RGBA ≈ 110MB），
-  //  远超 SR_MAX_OUT_EDGE = 4096 —— 因为这里原来只检查增益、不检查尺寸。
-  //  系统服务按自己的倍率出图，不管我们要多大；不拦就会：
-  //    · 单张就吃掉 110MB，做成多张缓存立刻 OOM；
-  //    · 比图框实际需要的像素多得多，纯浪费。
-  //  超过上限一律拒收（画面继续用原图 + GPU 放大，观感几乎无差）。
-  const cap: number = (Number(maxOutEdge) > 0) ? Number(maxOutEdge) : SR_MAX_OUT_EDGE;
-  if (outEdge > cap) {
-    return false;
-  }
+  // ★★★ 第二百二十八轮：**不再因尺寸超限而拒收**，改为交由 superResTargetEdgeOf 降采样。
+  //
+  //  R224 曾在这里加"超过 SR_MAX_OUT_EDGE 一律拒收"的闸门，出发点是防 OOM，但
+  //  实机证明它砍掉了**几乎所有正常使用场景**：
+  //    · Core Vision Kit 固定返回约 **1.9×** 的产物，不提供目标尺寸参数；
+  //    · 源图 2535x3790 → 产物 4768x7273（长边 7273），必然超过 4096；
+  //    · 只要原图长边 > 4096/1.9 ≈ 2156，就 100% 被拒 —— 手机照片全中。
+  //    用户实测：「超分产物不合格（4768x7273），已放弃」。
+  //
+  //  正确做法：**接受**这份产物（它确实比原图更清晰），但若超过上限，
+  //  立刻 `createScaledPixelMap` 缩到 targetEdge（见 superResTargetEdgeOf），
+  //  拿到小图后释放大图 —— 内存峰值只多一张临时大图，稳态占用回到 36MB 级。
+  //
+  //  这里的 maxOutEdge 参数保留但**不再用于拒收**，仅供调用方参考。
   const gain: number = (minGain > 0) ? minGain : SR_MIN_GAIN;
   return outEdge >= src * gain;
 }

@@ -165,7 +165,7 @@ import { KeyCode } from '@ohos.multimodalInput.keyCode';
 // 能力调用在 services/SuperResolutionService.ts（唯一 import Kit 的地方），本页只做接线。
 import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
   superResPlanOf, superResNeedEdgeOf, superResDisplayEdgeOf, superResAcceptOf, superResKeyOf,
-  superResCandidateOf,
+  superResCandidateOf, superResDownscaleTargetOf, SuperResSize, SR_MAX_OUT_EDGE,
   superResReasonOf } from '../common/SuperResPlan';
 import { SuperResolutionService, SuperResOutcome } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
@@ -310,7 +310,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R227';
+const ESC_BUILD_TAG: string = 'R228';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8391,42 +8391,52 @@ struct Index {
       }
       const outW: number = oi !== undefined && oi.size !== undefined ? (Number(oi.size.width) || 0) : 0;
       const outH: number = oi !== undefined && oi.size !== undefined ? (Number(oi.size.height) || 0) : 0;
-      if (!superResAcceptOf(outW, outH, plan.srcEdge, SR_MIN_GAIN)) {
-        try {
-          op.release();                        // 没有真实增益：不采用，也不占内存
-        } catch (e) {
-          hilog.warn(DOMAIN, TAG, 'sr weak release skipped');
-        }
+      // 第二百二十八轮：接受 + 必要时降采样（超大产物不再直接丢弃）
+      this.acceptSrProduct(op, plan.srcEdge).then((prod: image.PixelMap | undefined) => {
+      if (prod === undefined) {
         hilog.info(DOMAIN, TAG, 'sr reject out=%{public}dx%{public}d src=%{public}d',
           outW, outH, plan.srcEdge);
         return;
+      }
+      let pw: number = outW;
+      let ph: number = outH;
+      try {
+        const pi: image.ImageInfo | undefined = prod.getImageInfoSync();
+        if (pi !== undefined && pi.size !== undefined) {
+          pw = Number(pi.size.width) || outW;
+          ph = Number(pi.size.height) || outH;
+        }
+      } catch (e) {
+        pw = outW;
+        ph = outH;
       }
       const oldSr: image.PixelMap | undefined = this.viewSrPx;
       // 第一百轮：**先写 uri / 长边，最后写 @State 的 pixelMap**。
       // 标记的显隐读的是「px 存在 且 uri 对得上 且 长边 > 0」，三者在同一次赋值里必须一致；
       // 把 @State 放最后，重建时读到的永远是这套完整值，不会出现「有图但 uri 还是空」→ 标记闪一下才出。
       this.viewSrUri = uri;
-      this.viewSrEdge = Math.max(outW, outH);
+      this.viewSrEdge = Math.max(pw, ph);
       this.viewSrKeyDone = key;
-      this.viewSrPx = op;
+      this.viewSrPx = prod;
       // 第二百二十四轮：**同时写进按 uri 的缓存**，让标记在切走后依然保留、
       //  也让"曾经看过的那张"再切回来时秒出超分效果。
       //  注意：缓存持有的是同一 PixelMap 引用，viewSrPx 与缓存不重复 release
       //  —— clearViewSrPx 只清 viewSrPx 字段，不 release（产物归缓存所有）。
-      this.srCachePut(uri, op, outW * outH * 4);
-      if (oldSr !== undefined && oldSr !== op) {
+      this.srCachePut(uri, prod, pw * ph * 4);
+      if (oldSr !== undefined && oldSr !== prod) {
         try {
           oldSr.release();
         } catch (e) {
           hilog.warn(DOMAIN, TAG, 'sr old release skipped');
         }
       }
-      this.setSrTrace('APPLIED out=' + outW + 'x' + outH + ' cost=' + out.elapsedMs +
+      this.setSrTrace('APPLIED out=' + pw + 'x' + ph + ' cost=' + out.elapsedMs +
         'ms | ' + this.srTrace);
       hilog.info(DOMAIN, TAG,
         'sr applied %{public}dx%{public}d (src %{public}dx%{public}d need=%{public}d) cost=%{public}dms',
-        outW, outH, srcW, srcH, plan.needEdge, out.elapsedMs);
-    });
+        pw, ph, srcW, srcH, plan.needEdge, out.elapsedMs);
+      });          // 收口 acceptSrProduct(...).then(...)
+    });            // 收口 svc.enhance(...).then(...)
   }
 
   private releaseViewSysPx(px: image.PixelMap | undefined): void {
@@ -11886,22 +11896,32 @@ struct Index {
           ow = 0;
           oh = 0;
         }
-        if (!superResAcceptOf(ow, oh, plan.srcEdge, SR_MIN_GAIN)) {
-          try {
-            op.release();
-          } catch (err) {
-            hilog.warn(DOMAIN, TAG, 'sr queue reject release skipped');
-          }
-          this.pumpSrQueue();
-          return;
-        }
-        this.srCachePut(uri, op, ow * oh * 4);
-        this.srQueueRan++;
-        hilog.info(DOMAIN, TAG, 'sr queue applied %{public}dx%{public}d uri=%{public}s',
-          ow, oh, uri);
-        // 若正好是当前显示的那张，刷新一下让缓存产物立刻上屏
-        this.dataSource.reload(this.rows);
-        this.pumpSrQueue();
+        // 第二百二十八轮：接受 + 必要时降采样
+        this.acceptSrProduct(op, plan.srcEdge).then(
+          (prod: image.PixelMap | undefined) => {
+            if (prod === undefined) {
+              this.pumpSrQueue();
+              return;
+            }
+            let pw: number = ow;
+            let ph: number = oh;
+            try {
+              const pi: image.ImageInfo | undefined = prod.getImageInfoSync();
+              if (pi !== undefined && pi.size !== undefined) {
+                pw = Number(pi.size.width) || ow;
+                ph = Number(pi.size.height) || oh;
+              }
+            } catch (err) {
+              pw = ow;
+              ph = oh;
+            }
+            this.srCachePut(uri, prod, pw * ph * 4);
+            this.srQueueRan++;
+            hilog.info(DOMAIN, TAG, 'sr queue applied %{public}dx%{public}d uri=%{public}s',
+              pw, ph, uri);
+            this.dataSource.reload(this.rows);
+            this.pumpSrQueue();
+          });
       }).catch(() => {
         this.pumpSrQueue();
       });
@@ -11920,6 +11940,63 @@ struct Index {
     const boxW: number = this.pageWLeft(this.spreadShown());
     const boxH: number = this.pageH(this.spreadShown());
     return Math.min(boxW / imgW, boxH / imgH);
+  }
+
+  /** ★★★ 第二百二十八轮：**收下产物，必要时先降采样再入缓存**。
+   *
+   *  背景：Core Vision Kit 固定返回约 **1.9×** 的产物、不提供目标尺寸参数，
+   *  实机 2535x3790 的源图直接回了 4768x7273（≈132MB）。
+   *  R224 曾因此"超过 4096 一律拒收" —— 结果砍掉了几乎所有手机照片
+   *  （只要原图长边 > 2156 就必被拒），表现为「超分产物不合格，已放弃」。
+   *
+   *  现在改为：增益合格就接受；若长边超过 SR_MAX_OUT_EDGE，
+   *  用 createScaledPixelMap 缩到上限，拿到小图后**立即释放大图**。
+   *  峰值内存短暂多一张大图，稳态回到 36MB 级，缓存预算才撑得住。
+   *
+   *  @returns 可入缓存的 PixelMap（可能是原始 op，也可能是缩小的新图）
+   */
+  private async acceptSrProduct(op: image.PixelMap, srcEdge: number):
+    Promise<image.PixelMap | undefined> {
+    let ow: number = 0;
+    let oh: number = 0;
+    try {
+      const oi: image.ImageInfo | undefined = op.getImageInfoSync();
+      if (oi !== undefined && oi.size !== undefined) {
+        ow = Number(oi.size.width) || 0;
+        oh = Number(oi.size.height) || 0;
+      }
+    } catch (e) {
+      ow = 0;
+      oh = 0;
+    }
+    if (!superResAcceptOf(ow, oh, srcEdge, SR_MIN_GAIN)) {
+      try {
+        op.release();
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'sr product reject release skipped');
+      }
+      return undefined;
+    }
+    const tgt: SuperResSize | undefined = superResDownscaleTargetOf(ow, oh, SR_MAX_OUT_EDGE);
+    if (tgt === undefined) {
+      return op;                       // 本来就不超上限，直接用
+    }
+    // 超过上限：缩到目标尺寸，然后释放大图
+    try {
+      const small: image.PixelMap = await op.createScaledPixelMap(tgt.w, tgt.h);
+      try {
+        op.release();
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'sr big release skipped');
+      }
+      hilog.info(DOMAIN, TAG, 'sr downscale %{public}dx%{public}d -> %{public}dx%{public}d',
+        ow, oh, tgt.w, tgt.h);
+      return small;
+    } catch (e) {
+      // 缩放失败：退回原产物（宁可多占内存，也别让用户白等一趟超分）
+      hilog.warn(DOMAIN, TAG, 'sr downscale failed, keep original');
+      return op;
+    }
   }
 
   /** ★★★ 第二百二十七轮：**用户点击「可超分」标签 → 只对这一张真跑超分**。
@@ -11982,18 +12059,37 @@ struct Index {
           ow = 0;
           oh = 0;
         }
-        if (!superResAcceptOf(ow, oh, Math.max(e.srcW, e.srcH), SR_MIN_GAIN)) {
-          try {
-            op.release();
-          } catch (err) {
-            hilog.warn(DOMAIN, TAG, 'sr manual reject release skipped');
-          }
-          this.status = '超分产物不合格（' + ow + 'x' + oh + '），已放弃';
-          return;
-        }
-        this.srCachePut(uri, op, ow * oh * 4);
-        this.refreshSrBadges();
-        this.status = '已超分 ' + ow + 'x' + oh + ' · ' + ESC_BUILD_TAG;
+        // 第二百二十八轮：接受 + 必要时降采样（不再因尺寸超限直接放弃）
+        this.acceptSrProduct(op, Math.max(e.srcW, e.srcH)).then(
+          (prod: image.PixelMap | undefined) => {
+            if (prod === undefined) {
+              this.srBusyUri = '';
+              this.status = '超分产物不合格（' + ow + 'x' + oh + '），已放弃';
+              return;
+            }
+            let pw: number = ow;
+            let ph: number = oh;
+            try {
+              const pi: image.ImageInfo | undefined = prod.getImageInfoSync();
+              if (pi !== undefined && pi.size !== undefined) {
+                pw = Number(pi.size.width) || ow;
+                ph = Number(pi.size.height) || oh;
+              }
+            } catch (err) {
+              pw = ow;
+              ph = oh;
+            }
+            this.srCachePut(uri, prod, pw * ph * 4);
+            this.refreshSrBadges();
+            this.status = '已超分 ' + pw + 'x' + ph + ' · ' + ESC_BUILD_TAG;
+            // 若正是当前这张，立刻让缓存产物上屏
+            if (this.cur >= 0 && this.cur < this.items.length &&
+                this.items[this.cur].uri === uri) {
+              this.clearViewSrPx();
+              this.clearViewSysPx();
+            }
+            this.dataSource.reload(this.rows);
+          });
         // 若正是当前这张，立刻让缓存产物上屏
         if (this.cur >= 0 && this.cur < this.items.length &&
             this.items[this.cur].uri === uri) {
