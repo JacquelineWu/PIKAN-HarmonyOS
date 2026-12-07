@@ -165,6 +165,7 @@ import { KeyCode } from '@ohos.multimodalInput.keyCode';
 // 能力调用在 services/SuperResolutionService.ts（唯一 import Kit 的地方），本页只做接线。
 import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
   superResPlanOf, superResNeedEdgeOf, superResDisplayEdgeOf, superResAcceptOf, superResKeyOf,
+  superResCandidateOf,
   superResReasonOf } from '../common/SuperResPlan';
 import { SuperResolutionService, SuperResOutcome } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
@@ -176,7 +177,8 @@ import {
 import { faceDetectService, FaceDetectResult } from '../services/FaceDetectService';
 import { SR_BADGE_TEXT, SR_BADGE_INSET, SR_BADGE_H, SR_BADGE_PAD_X, SR_BADGE_FONT,
   SR_BADGE_RADIUS, SR_BADGE_BORDER_W, SR_BADGE_BG, SR_BADGE_FG, SR_BADGE_BORDER,
-  srBadgeShownOf } from '../common/SrBadge';
+  srBadgeShownOf, SR_CAND_TEXT, SR_CAND_BG, SR_CAND_FG, SR_CAND_BORDER,
+  SR_BADGE_NONE, SR_BADGE_CAND, SR_BADGE_DONE, srBadgeStateOf } from '../common/SrBadge';
 import { CrossFade, SLIDE_FADE_STEPS, crossFadeStepOf, slideFadeReadyOf,
   slideFadeTickMsOf } from '../common/SlideFade';
 // 第二十三轮：多模输入服务按键订阅（系统级通道，不经 ArkUI 焦点 / 组件分发）。
@@ -308,7 +310,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R226';
+const ESC_BUILD_TAG: string = 'R227';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2046,6 +2048,18 @@ struct Index {
   @State srQueueTotal: number = 0;
   @State srQueueRan: number = 0;
   @State srQueueSkipped: number = 0;
+  /** 第二百二十七轮：正在手动超分的那张（防重复点击）。 */
+  private srBusyUri: string = '';
+  /** 第二百二十七轮：uri → 是否值得超分（懒探测结果缓存）。 */
+  private srCandMap: Map<string, boolean> = new Map<string, boolean>();
+  /** 正在探测中的 uri（去重，避免同一张反复开 ImageSource）。 */
+  private srCandPending: Set<string> = new Set<string>();
+  /** 第二百二十七轮：左右两页当前的标签状态缓存（0 无 / 1 可超分 / 2 已超分）。
+   *  在 refreshSrBadges() 里统一算出并写入 @State；
+   *  builder 只读这两个值 —— 避免在 builder 里反复调 srBadgeStateFor
+   *  （那会每次读 Map、还可能触发探测队列，既浪费也难推理）。 */
+  @State srBadgeL: number = SR_BADGE_NONE;
+  @State srBadgeR: number = SR_BADGE_NONE;
   private viewSysUri: string = '';
   private viewSysEdge: number = 0;
   private viewSysToken: number = 0;
@@ -6295,6 +6309,7 @@ struct Index {
     }
     this.loadMeta(idx);
     this.showPreviewOf(idx);
+    this.refreshSrBadges();   // 第二百二十七轮：切图后重算左右两页的标签
     this.refreshSpread();
     this.scrollOnTap(idx);
     this.status = this.pageLabel() +
@@ -11768,6 +11783,16 @@ struct Index {
     }
     this.srQueueStarted = true;
     this.srQueue.length = 0;
+    // ★★★ 第二百二十七轮：**不再自动全量预跑**。
+    //  实机数据表明：图片在屏幕上基本是缩小显示，此时超分物理上无可观测收益，
+    //  而几十张 × 1.1 秒的 NPU 占用 + 每张最多 36MB 缓存，代价明显。
+    //  改为「标签提示 + 用户点击才跑」（见 runSuperResNow）。
+    //  保留本方法与队列代码，便于将来做"前后 N 张"的受控预跑。
+    const autoQueue: boolean = false;
+    if (!autoQueue) {
+      this.srQueueStarted = false;
+      return;
+    }
     for (let i: number = 0; i < this.items.length; i++) {
       const u: string = this.items[i].uri;
       if (u.length > 0 && this.srCache.get(u) === undefined) {
@@ -11897,6 +11922,185 @@ struct Index {
     return Math.min(boxW / imgW, boxH / imgH);
   }
 
+  /** ★★★ 第二百二十七轮：**用户点击「可超分」标签 → 只对这一张真跑超分**。
+   *
+   *  为什么由点击触发、而不是后台偷偷预跑：
+   *   · 图片在 1080p 屏上基本都是**缩小显示**，这时超分在物理上没有可见收益
+   *     （实机数据：3935 长边的图只显示到约 550 物理像素）；
+   *   · 后台把几十张全跑一遍要几十秒 NPU 占用 + 每张最多 36MB 缓存，代价不小；
+   *   · 所以标签承担"提示"，点击承担"决定"，用户自己掌握这次开销。
+   *
+   *  这里**刻意绕过 superResPlanOf 的"够不够清晰"判据**（那张图在屏幕上确实够清晰），
+   *  改用 candidates 语义：只要这张图本身值得超分就真跑，让用户拿到更高质量的图源
+   *  （放大看 / 后续导出都用得上）。
+   */
+  private runSuperResNow(side: number): void {
+    const uri: string = this.pageUriNow(side);
+    if (uri.length <= 0 || !this.srMode) {
+      return;
+    }
+    if (this.srCache.get(uri) !== undefined) {
+      return;                       // 已经有产物，无需重跑
+    }
+    if (this.srBusyUri === uri) {
+      return;                       // 这张正在跑，别重复点
+    }
+    this.srBusyUri = uri;
+    this.status = '正在超分…';
+    const edge: number = this.viewEdge();
+    this.decodeTo(uri, edge).then((e: PreviewEntry | undefined) => {
+      if (e === undefined || e.px === undefined) {
+        this.srBusyUri = '';
+        this.status = '超分失败：无法读取图片';
+        return;
+      }
+      if (!superResCandidateOf(e.srcW, e.srcH)) {
+        this.srBusyUri = '';
+        this.status = '这张图不需要超分';
+        return;
+      }
+      if (this.srService === undefined) {
+        this.srService = new SuperResolutionService();
+      }
+      const svc: SuperResolutionService = this.srService;
+      svc.enhance(e.px, SR_TIMEOUT_MS).then((out: SuperResOutcome) => {
+        this.srBusyUri = '';
+        const op: image.PixelMap | undefined = out.pixelMap;
+        if (op === undefined) {
+          this.status = '超分失败：' + out.reason;
+          return;
+        }
+        let ow: number = 0;
+        let oh: number = 0;
+        try {
+          const oi: image.ImageInfo | undefined = op.getImageInfoSync();
+          if (oi !== undefined && oi.size !== undefined) {
+            ow = Number(oi.size.width) || 0;
+            oh = Number(oi.size.height) || 0;
+          }
+        } catch (err) {
+          ow = 0;
+          oh = 0;
+        }
+        if (!superResAcceptOf(ow, oh, Math.max(e.srcW, e.srcH), SR_MIN_GAIN)) {
+          try {
+            op.release();
+          } catch (err) {
+            hilog.warn(DOMAIN, TAG, 'sr manual reject release skipped');
+          }
+          this.status = '超分产物不合格（' + ow + 'x' + oh + '），已放弃';
+          return;
+        }
+        this.srCachePut(uri, op, ow * oh * 4);
+        this.refreshSrBadges();
+        this.status = '已超分 ' + ow + 'x' + oh + ' · ' + ESC_BUILD_TAG;
+        // 若正是当前这张，立刻让缓存产物上屏
+        if (this.cur >= 0 && this.cur < this.items.length &&
+            this.items[this.cur].uri === uri) {
+          this.clearViewSrPx();
+          this.clearViewSysPx();
+        }
+        this.dataSource.reload(this.rows);
+      }).catch(() => {
+        this.srBusyUri = '';
+        this.status = '超分失败（服务异常）';
+      });
+    }).catch(() => {
+      this.srBusyUri = '';
+      this.status = '超分失败（解码异常）';
+    });
+  }
+
+  /** 第二百二十七轮：这一页该显示哪种标签（0=无 / 1=可超分 / 2=已超分）。
+   *  「可超分」只看图片自身质量（superResCandidateOf），与当前是否放大无关；
+   *  「已超分」看缓存里有没有这张的产物。 */
+  private srBadgeStateFor(uri: string): number {
+    if (uri.length <= 0) {
+      return SR_BADGE_NONE;
+    }
+    const done: boolean = this.srCacheGet(uri) !== undefined;
+    const cand: boolean = done ? false : this.srCandOf(uri);
+    return srBadgeStateOf(cand, done);
+  }
+
+  /** 第二百二十七轮：**这张图是否值得超分**（懒探测 + 结果缓存）。
+   *
+   *  ImageItem 里没有像素尺寸，只能从解码结果拿。为避免为此把每张图都解码一遍，
+   *  策略是：已解码过（previewEntry 命中）→ 立即给答案；
+   *  没解码过 → 记进 srCandProbe 队列，后台**只读文件头**探尺寸（不整图解码），
+   *  探到后写进 Map 并触发一次列表刷新，标签随后出现。
+   */
+  private srCandOf(uri: string): boolean {
+    const known: boolean | undefined = this.srCandMap.get(uri);
+    if (known !== undefined) {
+      return known;
+    }
+    const e: PreviewEntry | undefined = this.previewEntry(uri);
+    if (e !== undefined && e.srcW > 0 && e.srcH > 0) {
+      const r: boolean = superResCandidateOf(e.srcW, e.srcH);
+      this.srCandMap.set(uri, r);
+      return r;
+    }
+    // 未知：入队探测（去重），本次先按"不是候选"处理，探到后会刷新
+    if (!this.srCandPending.has(uri)) {
+      this.srCandPending.add(uri);
+      this.probeSrCandidate(uri);
+    }
+    return false;
+  }
+
+  /** 第二百二十七轮：后台探一张图的原始像素尺寸（只读图片信息，不解整图）。 */
+  private probeSrCandidate(uri: string): void {
+    if (!bulkIoAllowed(this.restoreMode) || uri.length <= 0) {
+      return;
+    }
+    let created: image.ImageSource | undefined = undefined;
+    try {
+      created = image.createImageSource(uri);
+    } catch (e) {
+      this.srCandMap.set(uri, false);
+      return;
+    }
+    if (created === undefined) {
+      this.srCandMap.set(uri, false);
+      return;
+    }
+    // 用 const 收窄类型（ArkTS 的闭包捕获对 let + 可能 undefined 不收窄）
+    const src: image.ImageSource = created;
+    src.getImageInfo().then((info: image.ImageInfo) => {
+        const w: number = info.size !== undefined ? (Number(info.size.width) || 0) : 0;
+        const h: number = info.size !== undefined ? (Number(info.size.height) || 0) : 0;
+        this.srCandMap.set(uri, superResCandidateOf(w, h));
+        this.refreshSrBadges();
+        // 释放 ImageSource（探测完就关，避免占 fd）
+        try {
+          src.release();
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'sr cand release skipped');
+        }
+        this.dataSource.reload(this.rows);
+    }).catch(() => {
+      this.srCandMap.set(uri, false);
+      try {
+        src.release();
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'sr cand release skipped');
+      }
+    });
+  }
+
+  /** 第二百二十七轮：重算左右两页的标签状态（唯一写入点）。 */
+  private refreshSrBadges(): void {
+    const l: number = this.srBadgeStateFor(this.pageUriNow(0));
+    const r: number = this.srBadgeStateFor(this.pageUriNow(1));
+    if (this.srBadgeL !== l) {
+      this.srBadgeL = l;
+    }
+    if (this.srBadgeR !== r) {
+      this.srBadgeR = r;
+    }
+  }
+
   private srBadgeShownFor(uri: string): boolean {
     // 第二百二十四轮：**标记判定改为查按 uri 的缓存**。
     //  旧实现只看单例 viewSrPx（仅当前张），切走后立刻没有标记，
@@ -11935,25 +12139,37 @@ struct Index {
     //  （这些一变会触发重建），但 uri 本身不保证随之刷新 ⇒
     //  判据 `srUri === uri` 可能拿旧 uri 比 ⇒ 超分已生效却不出标记（或反之）。
     //  改为静态 side 标志，uri 在内部用 pageUriNow(side) 现读，来源与图片层完全一致。
-    if (this.srBadgeShownFor(this.pageUriNow(side))) {
-      // 第二百二十四轮：**标签由左上角移到右上角**（用户要求）。
-      //  贴右不能再用固定 `x = SR_BADGE_INSET` —— 那得先知道标签自身宽度。
-      //  做法：外层 Row 撑满页框宽度、内容右对齐、只定 top；
-      //  底色 / 圆角 / 描边 / 内边距全部移到 Text 上，
-      //  这样 Row 只是定位容器（自身透明），撑满 100% 也不会画出一条横带。
+    // 第二百二十七轮：**两态标签**。
+    //   · 可超分（候选）：淡底淡描边，文字「可超分」，**可点击** → 点了才对这张跑超分；
+    //   · 已超分：原深底白字「AI超分辨率」。
+    //  这样全列表都能看到"这张能超分"，但不偷偷在后台耗电；
+    //  真跑与否由用户点击决定（也更符合"缩小时超分无可见收益"这个物理事实）。
+    if ((side === 1 ? this.srBadgeR : this.srBadgeL) !== SR_BADGE_NONE) {
+      // 第二百二十四轮：标签在**右上角**。外层 Row 撑满页宽 + 右对齐 + 只定 top；
+      //  底色 / 圆角 / 描边 / 内边距都在 Text 上（Row 只是透明定位容器，
+      //  否则撑满 100% 会画出一条横带）。
       Row() {
-        Text(SR_BADGE_TEXT)
+        Text((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
+          ? SR_BADGE_TEXT : SR_CAND_TEXT)
           .fontSize(SR_BADGE_FONT)
-          .fontColor(SR_BADGE_FG)
+          .fontColor((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
+            ? SR_BADGE_FG : SR_CAND_FG)
           .fontWeight(FontWeight.Medium)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .height(SR_BADGE_H)
           .padding({ left: SR_BADGE_PAD_X, right: SR_BADGE_PAD_X })
-          .backgroundColor(SR_BADGE_BG)
+          .backgroundColor((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
+            ? SR_BADGE_BG : SR_CAND_BG)
           .borderRadius(SR_BADGE_RADIUS)
-          .border({ width: SR_BADGE_BORDER_W, color: SR_BADGE_BORDER })
+          .border({ width: SR_BADGE_BORDER_W,
+            color: (side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
+              ? SR_BADGE_BORDER : SR_CAND_BORDER })
           .margin({ right: SR_BADGE_INSET })
+          .onClick(() => {
+            // 已完成态点击无动作；候选态点击才真跑
+            this.runSuperResNow(side);
+          })
       }
       .width('100%')
       .height(SR_BADGE_H)

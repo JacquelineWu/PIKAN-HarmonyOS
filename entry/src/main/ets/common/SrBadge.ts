@@ -49,6 +49,39 @@ export const SR_BADGE_FG: string = '#FFFFFFFF';
 /** 描边 `#59FFFFFF`（alpha 0x59 ≈ 0.35）：只在深色图上看得出，浅色图上几乎不可见，不会形成硬边。 */
 export const SR_BADGE_BORDER: string = '#59FFFFFF';
 
+// ------------------------------------------------------------------
+// 第二百二十七轮：**两态标签**
+//   · 可超分（候选）：浅色描边 + 半透明底，文字「可超分」，提示点一下就跑；
+//   · 已超分（完成）：原来的深底白字「AI超分辨率」。
+// ------------------------------------------------------------------
+
+/** 候选态文案（点了才真跑）。 */
+export const SR_CAND_TEXT: string = '可超分';
+/** 候选态底色：比完成态更淡，明显是"待办"而不是"已完成"。 */
+export const SR_CAND_BG: string = '#8C1A1F28';
+/** 候选态字色：浅灰白，不抢眼。 */
+export const SR_CAND_FG: string = '#E6FFFFFF';
+/** 候选态描边：淡青，与完成态的白描边区分（也避免用红/绿这类有语义的颜色）。 */
+export const SR_CAND_BORDER: string = '#6675E0D0';
+
+/** 标签状态：0 = 不显示，1 = 可超分（候选），2 = 已超分。 */
+export const SR_BADGE_NONE: number = 0;
+export const SR_BADGE_CAND: number = 1;
+export const SR_BADGE_DONE: number = 2;
+
+/**
+ * 第二百二十七轮：**这一页该显示哪一种标签**。
+ *
+ * @param candidate 这张图本身是否值得超分（superResCandidateOf）
+ * @param done      这张图是否已经有超分产物在缓存里
+ */
+export function srBadgeStateOf(candidate: boolean, done: boolean): number {
+  if (done) {
+    return SR_BADGE_DONE;
+  }
+  return candidate ? SR_BADGE_CAND : SR_BADGE_NONE;
+}
+
 /**
  * 这张图此刻**是否应该显示「AI超分辨率」标记**。
  *

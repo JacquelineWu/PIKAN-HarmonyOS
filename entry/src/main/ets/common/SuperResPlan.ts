@@ -142,6 +142,35 @@ export function superResDisplayEdgeOf(srcW: number, srcH: number, fit: number,
 }
 
 /**
+ * ★★★ 第二百二十七轮：**「这张图本身是否值得超分」**（与当前显示方式无关）。
+ *
+ * 为什么需要第二个判据：
+ *   `superResPlanOf(src, need)` 问的是「屏幕上的这张够不够清晰」——
+ *   图片缩小显示时（1080p 屏看 3000+ 长边的照片），它恒定回答"够清晰、不用超分"。
+ *   这在物理上没错，但导致：默认视图下几乎没有任何图会被标记或超分。
+ *
+ *   用户要的语义是「**这张图有超分价值吗**」，用来在列表里提示"可超分"，
+ *   由用户点击后再真跑。判断依据只看图片自身：
+ *     · 太小（长边 < SR_CAND_MIN_EDGE）→ 放大也是糊的，不值得；
+ *     · 已经够大（长边 >= SR_MAX_SRC_EDGE）→ 像素量已不是瓶颈；
+ *     · 中间区间 → 可超分。
+ *
+ * @param srcW/srcH 源图像素尺寸
+ * @returns true = 这张图值得超分（可以在列表里打"可超分"标记）
+ */
+export const SR_CAND_MIN_EDGE: number = 600;
+
+export function superResCandidateOf(srcW: number, srcH: number): boolean {
+  const w: number = Number(srcW);
+  const h: number = Number(srcH);
+  if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) {
+    return false;
+  }
+  const edge: number = Math.max(w, h);
+  return edge >= SR_CAND_MIN_EDGE && edge <= SR_MAX_SRC_EDGE;
+}
+
+/**
  * 核心判据：这张图要不要超分、超分到多大。
  *
  * 判断顺序（任一不满足即返回，`action` 说明原因，调用方据此决定「跑 / 不跑」）：
