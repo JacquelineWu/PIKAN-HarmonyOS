@@ -308,7 +308,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R223';
+const ESC_BUILD_TAG: string = 'R224';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -539,7 +539,15 @@ const SR_TIMEOUT_MS: number = 2500;
  *  置 true 时**忽略判据**，任何图都送进推理 —— 用来单独验证
  *  「Core Vision Kit 在本机能不能出图」，排除判据干扰。
  *  ⚠️ 验证完必须改回 false，否则每张图都会跑一次重推理（费电、切图变慢）。 */
-const FORCE_SR: boolean = true;
+const FORCE_SR: boolean = false;
+/** 第二百二十四轮：**超分产物缓存预算**。
+ *  单张竖图产物可达 4096x2304 RGBA ≈ 36MB（R224 加了 SR_MAX_OUT_EDGE 闸门后封顶 4096），
+ *  这里留 256MB ≈ 7 张，超出按 LRU 淘汰最旧的。
+ *  与预载预算（PRELOAD_MAX_BYTES = 1GB）分开计，互不挤占。 */
+const SR_CACHE_MAX_BYTES: number = 256 * 1024 * 1024;
+/** 后台预跑：每张之间的让出间隔（ms）。给主线程留出响应时间，
+ *  避免连续推理把切图 / 滚动拖卡。 */
+const SR_QUEUE_YIELD_MS: number = 120;
 /** 第九十六轮：幻灯片交叉淡化的总时长与每步间隔（步数真值源在 common/SlideFade.ts）。
  *  420ms：短于 3s 间隔的 1/6，用户读完一张的时间不受影响；又足够长到「看得出是淡入淡出」
  *  而不是「跳一下」。 */
@@ -2012,6 +2020,27 @@ struct Index {
   private viewSrKeyDone: string = '';
   /** 能力封装（懒初始化，页面销毁时 destroy）。 */
   private srService: SuperResolutionService | undefined = undefined;
+  /** ★★★ 第二百二十四轮：**超分产物缓存**（uri → 产物），供全列表标记与再次查看复用。
+   *
+   *  需求：「启动时全列表预先跑，所有符合条件的图都显示标记」。
+   *  原来只有单例 viewSrPx（仅当前张），切图即释放 ⇒ 别的图永远没标记。
+   *  现在改成按 uri 缓存，并用 SR_CACHE_MAX_BYTES 控总量：
+   *  单张 4096 长边 RGBA ≈ 36MB，256MB 预算约存 7 张，超出 LRU 淘汰最旧的。
+   *  ⚠️ 产物一律**先过 SR_MAX_OUT_EDGE 闸门**（R224 在 superResAcceptOf 里加），
+   *     否则竖图能出 110MB/张，几百万张就 OOM。
+   */
+  private srCache: Map<string, image.PixelMap> = new Map<string, image.PixelMap>();
+  /** 各 uri 的产物占用（字节），用于预算核算与 LRU 淘汰。 */
+  private srCacheBytes: Map<string, number> = new Map<string, number>();
+  /** LRU 顺序：越靠后越新（Map 保插入序，命中时先删后插即实现 LRU）。 */
+  private srCacheTotal: number = 0;
+  /** 待预跑的 uri 队列（后台逐张处理，不阻塞 UI）。 */
+  private srQueue: Array<string> = [];
+  private srQueueTimer: number = -1;
+  /** 后台预跑是否已启动（避免重复灌队列）。 */
+  private srQueueStarted: boolean = false;
+  /** 已判定「不值得超分」的 uri，避免反复判据、反复入队。 */
+  private srSkipUris: Set<string> = new Set<string>();
   private viewSysUri: string = '';
   private viewSysEdge: number = 0;
   private viewSysToken: number = 0;
@@ -2468,7 +2497,8 @@ struct Index {
     this.clearLoupeHiRes(); // 第十六轮：页面销毁时释放放大镜专用高清 PixelMap
     this.clearViewSysPx();  // 第六十八轮：页面销毁时释放主预览系统级 AA 精炼产物
     this.endSlideFade(true); // 第九十六轮：页面销毁时清掉淡化计时器并释放叠显层那张图
-    this.clearViewSrPx();    // 第九十九轮：释放超分产物
+    this.clearViewSrPx();    // 第九十九轮：释放超分产物（R224 起只解引用）
+    this.clearSrCache();     // 第二百二十四轮：连同按 uri 的缓存一起释放
     if (this.srService !== undefined) {
       this.srService.destroy();  // 内部 catch，绝不因清理失败影响退出
       this.srService = undefined;
@@ -5255,6 +5285,10 @@ struct Index {
     if (ioOk) {
       this.refreshSpread();
       this.schedulePreload();
+      // 第二百二十四轮：列表就位后启动**全列表超分预跑**（后台逐张，不阻塞）。
+      //  放在这里而不是 aboutToAppear：此时 items / 画布尺寸都已就绪，
+      //  判据才能算准（fitFactorOf 依赖页面框）。
+      this.startSrQueue();
     } else {
       // 第七十七轮：只读名单态不再清空主视图（用户反馈「重启后预览图丢失」）。
       // 只放行「当前这一张」的异步解码，让重进 / 重启后立刻能看到图；
@@ -7577,6 +7611,12 @@ struct Index {
   /** 主预览统一图源出口：系统级 AA 精炼产物优先（uri 对账），否则 R62 自解码图源。
    *  ⚠️ @Builder 内只做只读选择，不触发任何解码 / 缩放 / 状态写入。 */
   private viewDisplayPx(uri: string): image.PixelMap {
+    // 第二百二十四轮：优先查 **按 uri 缓存** 的超分产物（全列表预跑的结果都在这里）。
+    //  命中即当场上屏，不必等重新推理 —— 这正是"切到哪张都有超分效果"的关键。
+    const cached: image.PixelMap | undefined = this.srCacheGet(uri);
+    if (cached !== undefined) {
+      return cached;
+    }
     // 第九十九轮：超分产物优先级最高 —— 它是唯一「按图框需求补出真实像素」的图源；
     // 系统 AA 精炼产物只是重采样，像素量并没有增加。两者都用 uri 对账，防止串图。
     if (this.viewSrPx !== undefined && this.viewSrUri === uri) {
@@ -7606,13 +7646,11 @@ struct Index {
     this.viewSrEdge = 0;
     const oldSr: image.PixelMap | undefined = this.viewSrPx;
     this.viewSrPx = undefined;
-    if (oldSr !== undefined) {
-      try {
-        oldSr.release();
-      } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'sr release skipped');
-      }
-    }
+    // ★★★ 第二百二十四轮：**不再在此 release**。
+    //  R224 起超分产物由 srCache 按 uri 持有（切图不清，供全列表标记复用）。
+    //  这里若继续 release，缓存里就留下一个已释放的 PixelMap ⇒ 上屏崩溃 / 花屏。
+    //  真正的释放点：srCachePut 的 LRU 淘汰、clearSrCache、页面销毁。
+    //  （oldSr 只是解引用，不 release —— 所有权已经交给 srCache。）
   }
 
   /** 第九十九轮：按需超分 —— **先比较「图 vs 图框」，再决定是否调用 Core Vision Kit**。
@@ -8351,6 +8389,11 @@ struct Index {
       this.viewSrEdge = Math.max(outW, outH);
       this.viewSrKeyDone = key;
       this.viewSrPx = op;
+      // 第二百二十四轮：**同时写进按 uri 的缓存**，让标记在切走后依然保留、
+      //  也让"曾经看过的那张"再切回来时秒出超分效果。
+      //  注意：缓存持有的是同一 PixelMap 引用，viewSrPx 与缓存不重复 release
+      //  —— clearViewSrPx 只清 viewSrPx 字段，不 release（产物归缓存所有）。
+      this.srCachePut(uri, op, outW * outH * 4);
       if (oldSr !== undefined && oldSr !== op) {
         try {
           oldSr.release();
@@ -11621,7 +11664,222 @@ struct Index {
   /** 第一百轮：这张图此刻是否吃到超分（真值源在 common/SrBadge.ts）。
    *  只用「屏幕上真正在画的那张超分产物」做判据 —— 产物被释放后画面回到原图，
    *  标记必须同时消失，绝不留下「标了却没超分」的假标签。 */
+  /** 第二百二十四轮：取缓存里的超分产物（命中时刷新 LRU 顺序）。 */
+  private srCacheGet(uri: string): image.PixelMap | undefined {
+    const px: image.PixelMap | undefined = this.srCache.get(uri);
+    if (px === undefined) {
+      return undefined;
+    }
+    // LRU：命中即移到队尾（Map 保插入序：先删后插）
+    this.srCache.delete(uri);
+    this.srCache.set(uri, px);
+    return px;
+  }
+
+  /** 第二百二十四轮：把产物放进缓存，超预算时按 LRU 淘汰最旧的。
+   *  @param bytes 该产物的估算占用（w*h*4） */
+  private srCachePut(uri: string, px: image.PixelMap, bytes: number): void {
+    if (uri.length <= 0 || bytes <= 0) {
+      return;
+    }
+    // 先移除同 uri 的旧产物（重建 / 升级档位）
+    const old: image.PixelMap | undefined = this.srCache.get(uri);
+    if (old !== undefined && old !== px) {
+      const ob: number = this.srCacheBytes.get(uri) ?? 0;
+      this.srCacheTotal -= ob;
+      this.srCache.delete(uri);
+      this.srCacheBytes.delete(uri);
+      try {
+        old.release();
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'sr cache replace release skipped');
+      }
+    }
+    // 单张就超预算：不缓存（宁可下次重算，也不把预算撑爆）
+    if (bytes > SR_CACHE_MAX_BYTES) {
+      return;
+    }
+    // LRU 淘汰
+    while (this.srCacheTotal + bytes > SR_CACHE_MAX_BYTES && this.srCache.size > 0) {
+      const firstKey: string = this.srCache.keys().next().value as string;
+      const victim: image.PixelMap | undefined = this.srCache.get(firstKey);
+      const vb: number = this.srCacheBytes.get(firstKey) ?? 0;
+      this.srCache.delete(firstKey);
+      this.srCacheBytes.delete(firstKey);
+      this.srCacheTotal -= vb;
+      if (victim !== undefined) {
+        try {
+          victim.release();
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'sr cache evict release skipped');
+        }
+      }
+    }
+    this.srCache.set(uri, px);
+    this.srCacheBytes.set(uri, bytes);
+    this.srCacheTotal += bytes;
+  }
+
+  /** 第二百二十四轮：清空超分缓存（页面销毁 / 关闭超分模式）。 */
+  private clearSrCache(): void {
+    this.srCache.forEach((px: image.PixelMap) => {
+      try {
+        px.release();
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'sr cache clear release skipped');
+      }
+    });
+    this.srCache.clear();
+    this.srCacheBytes.clear();
+    this.srCacheTotal = 0;
+    this.srQueue.length = 0;
+    this.srSkipUris.clear();
+    this.srQueueStarted = false;
+    if (this.srQueueTimer !== -1) {
+      clearTimeout(this.srQueueTimer);
+      this.srQueueTimer = -1;
+    }
+  }
+
+  /** ★★★ 第二百二十四轮：**启动全列表超分预跑**。
+   *
+   *  需求：「打开 App 时，所有符合条件的图都要显示标记」。
+   *  做法：把 items 里每张图按 uri 灌进队列，后台逐张处理；
+   *  每张算完写进 srCache，标记随即出现（srBadgeShownFor 查缓存）。
+   *
+   *  几个刻意的约束：
+   *   · **只跑判据认为值得超分的图**：判据先过滤，不像 FORCE_SR 那样硬跑，
+   *     否则几十张 × 1 秒的 NPU 占用没有意义；
+   *   · 每张之间让出 SR_QUEUE_YIELD_MS，避免连续推理把切图 / 滚动拖卡；
+   *   · 判据跳过的 uri 记进 srSkipUris，不重复判；
+   *   · 只读名单态 / 关闭超分模式时不启动。
+   */
+  private startSrQueue(): void {
+    if (this.srQueueStarted || !this.srMode) {
+      return;
+    }
+    if (!bulkIoAllowed(this.restoreMode)) {
+      return;                      // 只读名单态：连原图都打不开，不做额外推理
+    }
+    this.srQueueStarted = true;
+    this.srQueue.length = 0;
+    for (let i: number = 0; i < this.items.length; i++) {
+      const u: string = this.items[i].uri;
+      if (u.length > 0 && this.srCache.get(u) === undefined) {
+        this.srQueue.push(u);
+      }
+    }
+    hilog.info(DOMAIN, TAG, 'sr queue start: %{public}d items', this.srQueue.length);
+    this.pumpSrQueue();
+  }
+
+  /** 第二百二十四轮：后台队列逐张推进（每张之间让出主线程）。 */
+  private pumpSrQueue(): void {
+    if (this.srQueueTimer !== -1) {
+      return;                      // 已有排队的下一拍，不重复
+    }
+    this.srQueueTimer = setTimeout(() => {
+      this.srQueueTimer = -1;
+      this.stepSrQueue();
+    }, SR_QUEUE_YIELD_MS);
+  }
+
+  private stepSrQueue(): void {
+    if (this.srQueue.length === 0 || !this.srMode) {
+      this.srQueueStarted = false;
+      return;
+    }
+    const uri: string = this.srQueue.shift() as string;
+    if (uri.length === 0 || this.srCache.get(uri) !== undefined ||
+        this.srSkipUris.has(uri)) {
+      this.pumpSrQueue();
+      return;
+    }
+    // 用该图自己的解码产物做输入（先解码到显示档位，避免超分吃原图爆内存）
+    const edge: number = this.viewEdge();
+    this.decodeTo(uri, edge).then((e: PreviewEntry | undefined) => {
+      if (e === undefined || e.px === undefined) {
+        this.srSkipUris.add(uri);
+        this.pumpSrQueue();
+        return;
+      }
+      // 判据：用原图尺寸（srcW/srcH）算，值得跑才跑
+      const need: number = superResDisplayEdgeOf(e.srcW, e.srcH, this.fitFactorOf(e.w, e.h),
+        this.zoom, this.loupeDensityOf(), DISPLAY_HEADROOM);
+      const plan: SuperResPlan = superResPlanOf(e.srcW, e.srcH,
+        need > 0 ? need : this.viewEdge());
+      if (plan.action !== SR_RUN) {
+        this.srSkipUris.add(uri);
+        this.pumpSrQueue();
+        return;
+      }
+      if (this.srService === undefined) {
+        this.srService = new SuperResolutionService();
+      }
+      const svc: SuperResolutionService = this.srService;
+      svc.enhance(e.px, SR_TIMEOUT_MS).then((out: SuperResOutcome) => {
+        const op: image.PixelMap | undefined = out.pixelMap;
+        if (op === undefined) {
+          hilog.info(DOMAIN, TAG, 'sr queue skip uri reason=%{public}s', out.reason);
+          this.pumpSrQueue();
+          return;
+        }
+        let ow: number = 0;
+        let oh: number = 0;
+        try {
+          const oi: image.ImageInfo | undefined = op.getImageInfoSync();
+          if (oi !== undefined && oi.size !== undefined) {
+            ow = Number(oi.size.width) || 0;
+            oh = Number(oi.size.height) || 0;
+          }
+        } catch (err) {
+          ow = 0;
+          oh = 0;
+        }
+        if (!superResAcceptOf(ow, oh, plan.srcEdge, SR_MIN_GAIN)) {
+          try {
+            op.release();
+          } catch (err) {
+            hilog.warn(DOMAIN, TAG, 'sr queue reject release skipped');
+          }
+          this.pumpSrQueue();
+          return;
+        }
+        this.srCachePut(uri, op, ow * oh * 4);
+        hilog.info(DOMAIN, TAG, 'sr queue applied %{public}dx%{public}d uri=%{public}s',
+          ow, oh, uri);
+        // 若正好是当前显示的那张，刷新一下让缓存产物立刻上屏
+        this.dataSource.reload(this.rows);
+        this.pumpSrQueue();
+      }).catch(() => {
+        this.pumpSrQueue();
+      });
+    }).catch(() => {
+      this.srSkipUris.add(uri);
+      this.pumpSrQueue();
+    });
+  }
+
+  /** 第二百二十四轮：给定一张图的像素尺寸，估算它在当前框里的 fit 比例
+   *  （与 fitFactor() 同口径，但用于"非当前显示"的那张）。 */
+  private fitFactorOf(imgW: number, imgH: number): number {
+    if (!(imgW > 0) || !(imgH > 0)) {
+      return 0;
+    }
+    const boxW: number = this.pageWLeft(this.spreadShown());
+    const boxH: number = this.pageH(this.spreadShown());
+    return Math.min(boxW / imgW, boxH / imgH);
+  }
+
   private srBadgeShownFor(uri: string): boolean {
+    // 第二百二十四轮：**标记判定改为查按 uri 的缓存**。
+    //  旧实现只看单例 viewSrPx（仅当前张），切走后立刻没有标记，
+    //  别的图更是永远不出现 —— 这就是"只有第一张有标签"的直接原因。
+    //  现在只要这一张的超分产物在缓存里（预跑或曾经跑过），标记就显示。
+    //  产物被 LRU 淘汰出缓存时标记随之消失，不会出现"标了却没有超分图"的假标签。
+    if (uri.length > 0 && this.srCacheGet(uri) !== undefined) {
+      return true;
+    }
     return srBadgeShownOf(this.viewSrPx !== undefined, this.viewSrUri, uri, this.viewSrEdge);
   }
 
@@ -11652,6 +11910,11 @@ struct Index {
     //  判据 `srUri === uri` 可能拿旧 uri 比 ⇒ 超分已生效却不出标记（或反之）。
     //  改为静态 side 标志，uri 在内部用 pageUriNow(side) 现读，来源与图片层完全一致。
     if (this.srBadgeShownFor(this.pageUriNow(side))) {
+      // 第二百二十四轮：**标签由左上角移到右上角**（用户要求）。
+      //  贴右不能再用固定 `x = SR_BADGE_INSET` —— 那得先知道标签自身宽度。
+      //  做法：外层 Row 撑满页框宽度、内容右对齐、只定 top；
+      //  底色 / 圆角 / 描边 / 内边距全部移到 Text 上，
+      //  这样 Row 只是定位容器（自身透明），撑满 100% 也不会画出一条横带。
       Row() {
         Text(SR_BADGE_TEXT)
           .fontSize(SR_BADGE_FONT)
@@ -11659,13 +11922,17 @@ struct Index {
           .fontWeight(FontWeight.Medium)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .height(SR_BADGE_H)
+          .padding({ left: SR_BADGE_PAD_X, right: SR_BADGE_PAD_X })
+          .backgroundColor(SR_BADGE_BG)
+          .borderRadius(SR_BADGE_RADIUS)
+          .border({ width: SR_BADGE_BORDER_W, color: SR_BADGE_BORDER })
+          .margin({ right: SR_BADGE_INSET })
       }
+      .width('100%')
       .height(SR_BADGE_H)
-      .padding({ left: SR_BADGE_PAD_X, right: SR_BADGE_PAD_X })
-      .backgroundColor(SR_BADGE_BG)
-      .borderRadius(SR_BADGE_RADIUS)
-      .border({ width: SR_BADGE_BORDER_W, color: SR_BADGE_BORDER })
-      .position({ x: SR_BADGE_INSET, y: SR_BADGE_INSET })
+      .justifyContent(FlexAlign.End)
+      .position({ x: 0, y: SR_BADGE_INSET })
       .hitTestBehavior(HitTestMode.Transparent)
       .accessibilityText(SR_BADGE_TEXT)
     }
@@ -14726,6 +14993,7 @@ struct Index {
     this.srMode = on;
     if (!on) {
       this.clearViewSrPx();
+      this.clearSrCache();   // 第二百二十四轮：关掉模式时清空全部产物与队列
       this.status = pmSwitchStatusOf(PM_ACT_SR, false, ESC_BUILD_TAG);
       return;
     }

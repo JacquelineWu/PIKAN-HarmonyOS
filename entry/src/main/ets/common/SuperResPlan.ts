@@ -200,10 +200,21 @@ export function superResPlanOf(srcW: number, srcH: number, needEdge: number): Su
  * 没有真实增益就直接丢掉、继续用原图 —— 「渲染放大」交给 GPU，至少不会更差。
  */
 export function superResAcceptOf(outW: number, outH: number, srcEdge: number,
-  minGain: number = SR_MIN_GAIN): boolean {
+  minGain: number = SR_MIN_GAIN, maxOutEdge: number = SR_MAX_OUT_EDGE): boolean {
   const outEdge: number = Math.max(Number(outW) || 0, Number(outH) || 0);
   const src: number = Number(srcEdge) || 0;
   if (!(outEdge > 0) || !(src > 0)) {
+    return false;
+  }
+  // ★★★ 第二百二十四轮：**加尺寸上限闸门**。
+  //  实机发现：竖图 1920x3411 的超分产物是 **4036x7172**（RGBA ≈ 110MB），
+  //  远超 SR_MAX_OUT_EDGE = 4096 —— 因为这里原来只检查增益、不检查尺寸。
+  //  系统服务按自己的倍率出图，不管我们要多大；不拦就会：
+  //    · 单张就吃掉 110MB，做成多张缓存立刻 OOM；
+  //    · 比图框实际需要的像素多得多，纯浪费。
+  //  超过上限一律拒收（画面继续用原图 + GPU 放大，观感几乎无差）。
+  const cap: number = (Number(maxOutEdge) > 0) ? Number(maxOutEdge) : SR_MAX_OUT_EDGE;
+  if (outEdge > cap) {
     return false;
   }
   const gain: number = (minGain > 0) ? minGain : SR_MIN_GAIN;
