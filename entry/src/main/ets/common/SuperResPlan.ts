@@ -190,6 +190,38 @@ export function superResDownscaleTargetOf(outW: number, outH: number,
   return { w: nw, h: nh };
 }
 
+/**
+ * 第二百三十八轮：**超分完成后「要不要自动 refresh 预览」的判定**（纯函数）。
+ *
+ * 需求：超分成功生成新结果时，预览档案自动更新为最新内容，无需用户手动操作。
+ *
+ * 但"每次完成都刷一遍"是错的，会踩三种坑，这里一次收干净：
+ *   ① **失败 / 结果未就绪**：px 为空、或长边 <= 0（服务返回了空图 / 被降采样失败）→ 不刷；
+ *   ② **重复完成**：同一张图连跑两次（用户连点、冷却后重试）→ 第二次产物若与当前
+ *      上屏的**是同一个引用**，说明根本没换图，刷了也是白刷（还会闪一下）；
+ *   ③ **不是当前显示的那张**：产物已进缓存，切回去自然会用上，此刻不必动预览
+ *      （但标签仍要刷，那是列表层的事，由调用方另行处理）。
+ *
+ * @param prodUri   刚完成的那张图的 uri
+ * @param pxEdge    产物长边（<=0 表示未就绪）
+ * @param curUri    当前正在显示的那张图的 uri（空串 = 没有当前图）
+ * @param sameObject 产物与当前上屏的产物是**同一个 PixelMap 引用**
+ * @returns true = 需要立即刷新预览层
+ */
+export function srPreviewRefreshOf(prodUri: string, pxEdge: number,
+  curUri: string, sameObject: boolean): boolean {
+  if (prodUri.length === 0 || !(pxEdge > 0)) {
+    return false;                       // ① 未就绪 / 无 uri
+  }
+  if (prodUri !== curUri) {
+    return false;                       // ③ 不是当前张：缓存里等着，别动预览
+  }
+  if (sameObject) {
+    return false;                       // ② 同一份产物：重复完成，无需重画
+  }
+  return true;
+}
+
 export function superResCandidateOf(srcW: number, srcH: number): boolean {
   const w: number = Number(srcW);
   const h: number = Number(srcH);

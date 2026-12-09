@@ -166,6 +166,7 @@ import { KeyCode } from '@ohos.multimodalInput.keyCode';
 import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
   superResPlanOf, superResNeedEdgeOf, superResDisplayEdgeOf, superResAcceptOf, superResKeyOf,
   superResCandidateOf, superResDownscaleTargetOf, SuperResSize, SR_MAX_OUT_EDGE,
+  srPreviewRefreshOf,
   superResReasonOf } from '../common/SuperResPlan';
 import { SuperResolutionService, SuperResOutcome, superResErrorHintOf } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
@@ -311,7 +312,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R237';
+const ESC_BUILD_TAG: string = 'R238';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8511,31 +8512,25 @@ struct Index {
         pw = outW;
         ph = outH;
       }
-      const oldSr: image.PixelMap | undefined = this.viewSrPx;
-      // 第一百轮：**先写 uri / 长边，最后写 @State 的 pixelMap**。
-      // 标记的显隐读的是「px 存在 且 uri 对得上 且 长边 > 0」，三者在同一次赋值里必须一致；
-      // 把 @State 放最后，重建时读到的永远是这套完整值，不会出现「有图但 uri 还是空」→ 标记闪一下才出。
-      this.viewSrUri = uri;
-      this.viewSrEdge = Math.max(pw, ph);
+      // ★★★ 第二百三十八轮：**视图字段不再在这里直接写**，统一交给 autoRefreshAfterSuperRes。
+      //
+      //  原实现这里就赋了 viewSrUri / viewSrEdge / viewSrPx，于是收口里判"是否同一份产物"
+      //  时恒为 true ⇒ 永远不刷新（自动路径等于失效）。而且"先写再刷"的思路
+      //  本身就是把「数据落地」和「视图刷新」混在一处，重复完成时没法区分。
+      //  现在这里只做两件事：产物入缓存 + 记下"这张已算过"（防止同一 key 反复重算）。
       this.viewSrKeyDone = key;
-      this.viewSrPx = prod;
-      // 第二百二十四轮：**同时写进按 uri 的缓存**，让标记在切走后依然保留、
+      // 第二百二十四轮：**写进按 uri 的缓存**，让标记在切走后依然保留、
       //  也让"曾经看过的那张"再切回来时秒出超分效果。
       //  注意：缓存持有的是同一 PixelMap 引用，viewSrPx 与缓存不重复 release
       //  —— clearViewSrPx 只清 viewSrPx 字段，不 release（产物归缓存所有）。
       this.srCachePut(uri, prod, pw * ph * 4);
-      if (oldSr !== undefined && oldSr !== prod) {
-        try {
-          oldSr.release();
-        } catch (e) {
-          hilog.warn(DOMAIN, TAG, 'sr old release skipped');
-        }
-      }
       this.setSrTrace('APPLIED out=' + pw + 'x' + ph + ' cost=' + out.elapsedMs +
         'ms | ' + this.srTrace);
       hilog.info(DOMAIN, TAG,
         'sr applied %{public}dx%{public}d (src %{public}dx%{public}d need=%{public}d) cost=%{public}dms',
         pw, ph, srcW, srcH, plan.needEdge, out.elapsedMs);
+      // 第二百三十八轮：**统一自动 refresh 收口**（后台自动路径原来完全不刷预览）。
+      this.autoRefreshAfterSuperRes(uri, prod, Math.max(pw, ph));
       });          // 收口 acceptSrProduct(...).then(...)
     });            // 收口 svc.enhance(...).then(...)
   }
@@ -12223,14 +12218,12 @@ struct Index {
               ph = oh;
             }
             this.srCachePut(uri, prod, pw * ph * 4);
-            this.refreshSrBadges();
             this.status = '已超分 ' + pw + 'x' + ph + ' · ' + ESC_BUILD_TAG;
-            // 若正是当前这张，立刻让缓存产物上屏
-            if (this.cur >= 0 && this.cur < this.items.length &&
-                this.items[this.cur].uri === uri) {
-              this.clearViewSrPx();
-              this.clearViewSysPx();
-            }
+            // 第二百三十八轮：改为走**统一收口**（含标签刷新 + 幂等判定 + 预览重画）。
+            //  原写法 clearViewSrPx() + clearViewSysPx() + reload 属于"先拆再建"：
+            //  clearViewSrPx 会把产物从视图上摘掉，中间一帧是没有超分图的（闪一下），
+            //  而且它对"重复完成 / 不是当前张"这两种情况毫无判断。
+            this.autoRefreshAfterSuperRes(uri, prod, Math.max(pw, ph));
             this.dataSource.reload(this.rows);
           }).catch(() => {
             // 第二百三十一轮：内层降采样失败也要收口 srBusyUri，否则这张会被永久挡住
@@ -12330,6 +12323,49 @@ struct Index {
   }
 
   /** 第二百二十七轮：重算左右两页的标签状态（唯一写入点）。 */
+  /** ★★★ 第二百三十八轮：**超分成功后的统一自动 refresh 收口**。
+   *
+   *  需求：「超分任务成功生成新结果时，预览应自动更新为最新内容，无需手动操作。」
+   *
+   *  两条超分路径（后台自动 maybeSuperResolve / 用户点击 runSuperResNow）
+   *  原来各自写自己的刷新逻辑，行为还不一样：
+   *    · 自动路径只写 viewSrPx / srCache，**不 reload 列表**；
+   *    · 手动路径用 clearViewSrPx() + clearViewSysPx() + reload 硬刷，
+   *      而 clearViewSrPx 会把刚赋上的 viewSrPx 清掉 —— 等于"先拆再建"，
+   *      中间一帧是没超分图的（闪一下）。
+   *  现在统一收口到这里，两条路径在产物入缓存后都只调它一次。
+   *
+   *  触发时机：**产物已写入 srCache 之后**（此时 srCacheGet 必然命中，
+   *  viewDisplayPx 能取到新图），且只在成功分支调用 —— 失败分支不必进来。
+   *
+   *  三种不该刷的情况由纯函数 srPreviewRefreshOf 判掉（见其注释）：
+   *  未就绪 / 重复完成 / 不是当前张。
+   *
+   *  @param uri 刚完成超分的那张
+   *  @param px  产物（已入缓存）
+   *  @param edge 产物长边
+   */
+  private autoRefreshAfterSuperRes(uri: string, px: image.PixelMap | undefined,
+    edge: number): void {
+    // 标签（列表层）与预览无关，无论是不是当前张都要刷 —— 用户要看到"已超分"。
+    this.refreshSrBadges();
+    const curUri: string = this.pageUriNow(0);
+    const sameObject: boolean = this.viewSrPx !== undefined && this.viewSrPx === px;
+    if (!srPreviewRefreshOf(uri, edge, curUri, sameObject)) {
+      return;
+    }
+    // 到这里：确实是当前这张、拿到了新产物、且不是同一份重复结果 → 刷新预览。
+    //  只"补齐"视图侧字段，**不清空**（清了会闪一帧无超分图）；
+    //  写 viewSrPx 这一步本身就会触发 @State 重建，图片层随即用新产物重画。
+    this.viewSrUri = uri;
+    this.viewSrEdge = edge;
+    this.viewSrPx = px;
+    // 系统 AA 精炼产物是针对原图算的，产物换了就该作废（它只是重采样，不影响像素量）。
+    this.clearViewSysPx();
+    this.setSrTrace('AUTO-REFRESH out=' + edge + ' | ' + this.srTrace);
+    hilog.info(DOMAIN, TAG, 'sr auto-refresh preview for %{public}s edge=%{public}d', uri, edge);
+  }
+
   private refreshSrBadges(): void {
     const l: number = this.srBadgeStateFor(this.pageUriNow(0));
     const r: number = this.srBadgeStateFor(this.pageUriNow(1));
