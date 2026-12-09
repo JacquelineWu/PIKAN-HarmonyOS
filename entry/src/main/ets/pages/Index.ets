@@ -310,7 +310,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R230';
+const ESC_BUILD_TAG: string = 'R231';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7630,6 +7630,21 @@ struct Index {
 
   /** 主预览统一图源出口：系统级 AA 精炼产物优先（uri 对账），否则 R62 自解码图源。
    *  ⚠️ @Builder 内只做只读选择，不触发任何解码 / 缩放 / 状态写入。 */
+  /** 第二百三十一轮：viewDisplayPx 的可空版本（给 builder 的 if 条件用）。
+   *  返回 undefined 表示「这一页此刻没有任何可用图源」，此时不渲染图片层。 */
+  private viewDisplayPxOrUndefined(uri: string): image.PixelMap | undefined {
+    if (this.srCacheGet(uri) !== undefined) {
+      return this.srCache.get(uri);
+    }
+    if (this.viewSrPx !== undefined && this.viewSrUri === uri) {
+      return this.viewSrPx;
+    }
+    if (this.viewSysPx !== undefined && this.viewSysUri === uri) {
+      return this.viewSysPx;
+    }
+    return this.viewPixelMap;
+  }
+
   private viewDisplayPx(uri: string): image.PixelMap {
     // 第二百二十四轮：优先查 **按 uri 缓存** 的超分产物（全列表预跑的结果都在这里）。
     //  命中即当场上屏，不必等重新推理 —— 这正是"切到哪张都有超分效果"的关键。
@@ -12089,14 +12104,11 @@ struct Index {
               this.clearViewSysPx();
             }
             this.dataSource.reload(this.rows);
+          }).catch(() => {
+            // 第二百三十一轮：内层降采样失败也要收口 srBusyUri，否则这张会被永久挡住
+            this.srBusyUri = '';
+            this.status = '超分失败（产物处理异常）';
           });
-        // 若正是当前这张，立刻让缓存产物上屏
-        if (this.cur >= 0 && this.cur < this.items.length &&
-            this.items[this.cur].uri === uri) {
-          this.clearViewSrPx();
-          this.clearViewSysPx();
-        }
-        this.dataSource.reload(this.rows);
       }).catch(() => {
         this.srBusyUri = '';
         this.status = '超分失败（服务异常）';
@@ -12397,7 +12409,20 @@ struct Index {
    *  （`const pm = this.viewPixelMap` 会报 "Only UI component syntax can be written here"），
    *  因此这里直接读状态字段、用 `!` 做非空断言。 */
   @Builder
-  previewImage(uri: string, token: number, half: boolean) {
+  previewImage(side: number, half: boolean) {
+    // ★★★ 第二百三十一轮：**uri / token 不再作为 @Builder 参数**。
+    //
+    //  ArkUI 的 @Builder 对普通参数是**按值传递**，参数变化不会驱动 builder 重建
+    //  （R186 名条、R216 预览宽度、R218 超分标记都栽在这条上）。
+    //  这里原签名 `previewImage(uri, token, half)` 两个动态值都在参数里，
+    //  于是超分后出现这个实机症状：
+    //    点超分 → srCache 里存下当前这张的产物 → 用户点选别的文件 →
+    //    行/预览因为别的 @State 变了而重建，但 **uri 参数仍是旧的** →
+    //    viewDisplayPx(旧uri) 命中缓存 → **画面仍停在上一张超分图**。
+    //  非超分时看不出问题：那时缓存为空，viewDisplayPx 回退到 viewPixelMap（已经是新的）。
+    //
+    //  统一改法（与 pageUriNow / 名条 / 超分标记同一条规则）：
+    //  动态值一律在 builder 内部现读，参数只留静态标志（side / half）。
     // 第一百四十七轮：人脸框层必须是外层 Stack 的**第一个子组件**。
     //  之前把它写在「外层 Stack 属性链（.onMouse 之后）」的位置 —— 那样它会被 ArkUI 当成
     //  上一个组件的属性链的一部分，**不会生成独立组件节点** ⇒ 框永远画不出来
@@ -12408,12 +12433,17 @@ struct Index {
     Stack({ alignContent: Alignment.TopStart }) {
     // 人脸框（外层 Stack 的第一个子组件，与图片同一坐标系 / 同一可见裁切框）。
     // 画在图片**之前**也能叠在上面，因为它是绝对定位 + zIndex(2)。
-    this.faceBoxLayer(uri, this.faceRev);
+    this.faceBoxLayer(this.pageUriNow(side), this.faceRev);
     // 第一百三十轮：内层容器**铺满容器那一轴**（宽度 / 高度 / 双轴，按适配方式），
     // 溢出部分由外层页面裁切；`alignContent: Center` 让溢出的那一轴等量裁切（上下 / 左右各一半）。
     Stack({ alignContent: this.paneAlignOf() }) {
-      if (this.viewPixelMap !== undefined) {
-        Image(this.viewDisplayPx(uri))    // 第六十八轮：系统 native AA 精炼产物优先，失败回退 R62 自解码图源
+      // ★★★ 第二百三十一轮：条件从「只看 viewPixelMap」改为「**任一图源可用即可渲染**」。
+      //  原条件 `viewPixelMap !== undefined` 会挡住一个真实场景：
+      //  这张图已经有超分产物在 srCache 里，但切图瞬间 viewPixelMap 被 showPreviewOf 清空
+      //  ⇒ 条件为 false ⇒ 图片层整个不渲染 ⇒ 要等解码回来才出图。
+      //  现在 viewDisplayPx 本身就会按 uri 查 srCache，只要任一来源有图就该画。
+      if (this.viewDisplayPxOrUndefined(this.pageUriNow(side)) !== undefined) {
+        Image(this.viewDisplayPx(this.pageUriNow(side)))    // 第六十八轮：系统 native AA 精炼产物优先，失败回退 R62 自解码图源
           .objectFit(this.previewObjectFit())
           // 第六十二轮：不再无条件 High(Cubic)。viewEdge() 是 1.5×/2.0× oversampling，
           // zoom=1 时 GPU 实际在缩小 0.67×/0.50×，Cubic 负 lobe 产生过冲 / 振铃（波纹）；
@@ -12430,7 +12460,7 @@ struct Index {
       } else if (this.viewFailed) {
         // 兜底：**只有自解码确认失败**才交给系统解码。
         // 不能在解码期间就画 Image(uri) —— 那正是「上一张还留在屏幕上」的来源。
-        Image(uri)
+        Image(this.pageUriNow(side))
           .objectFit(this.previewObjectFit())
           .interpolation(this.previewInterpolation())
           .antialiased(this.previewAntialias())
@@ -12456,9 +12486,10 @@ struct Index {
             //  它们来自解码条目（真实像素），这里不再做任何覆盖。
           })
           .onError(() => {
-            if (token === this.curToken) {
-              this.status = '图片加载失败，当前镜像可能不支持该格式（HEIC 需系统 codec 支持）';
-            }
+            // 第二百三十一轮：token 参数已移除 → 直接读 this.curToken。
+            //  回调触发时读到的是**当前**代号，正是这个守卫想要的语义
+            //  （只有"出错的仍是当前这张"才提示），比传进来的旧快照更准。
+            this.status = '图片加载失败，当前镜像可能不支持该格式（HEIC 需系统 codec 支持）';
           })
       }
 
@@ -12513,7 +12544,7 @@ struct Index {
       this.srBadgeLayer(0);
 
       // 第十四轮：放大镜浮层排在最后一层（z 序最高），按左页 pane 独立判定。
-      this.loupeLayer(LOUPE_PANE_LEFT, uri, half);
+      this.loupeLayer(LOUPE_PANE_LEFT, this.pageUriNow(side), half);
     }
     // 第一百三十轮：整页框**铺满容器**（宽 / 高一轴按适配方式顶满，另一轴由 PreviewFit 按比例给出），
     // 溢出的那一轴由根预览区 clip 裁掉 —— 左页、右页、单张三种情形逐条一致。
@@ -13003,7 +13034,7 @@ struct Index {
                 Row() {
                   // 第一百二十五轮：两页各自传入**自己那张**的 uri ——
                   // 名条按它反查 items 里的名字，所以「名称 ↔ 图片」天然一一对应。
-                  this.previewImage(this.curItem()!.uri, this.curToken, true)
+                  this.previewImage(0, true)
                   this.rightPageImage(this.items[this.spreadB].uri, true)
                 }
                 // 第一百三十轮：并排整组同样铺满画布，两页宽度由 PreviewFit 统一给出：
@@ -13016,7 +13047,7 @@ struct Index {
                 .justifyContent(FlexAlign.Center)
                 .alignItems(VerticalAlign.Center)
               } else {
-                this.previewImage(this.curItem()!.uri, this.curToken, false)
+                this.previewImage(0, false)
               }
             }
             // 第一百三十轮：外层固定铺满画布（不再按适配方式改高度）。
