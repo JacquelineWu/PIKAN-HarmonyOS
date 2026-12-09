@@ -312,7 +312,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R239';
+const ESC_BUILD_TAG: string = 'R240';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -12127,9 +12127,38 @@ struct Index {
         ow, oh, tgt.w, tgt.h);
       return small;
     } catch (e) {
-      // 缩放失败：退回原产物（宁可多占内存，也别让用户白等一趟超分）
-      hilog.warn(DOMAIN, TAG, 'sr downscale failed, keep original');
-      return op;
+      // ★★★ 第二百四十轮：**降采样失败必须查清楚，不能静默吞掉**。
+      //
+      //  上一轮（R239）把 level 从默认 NONE 改成 MEDIUM，但实机诊断串仍是
+      //  `AUTO-REFRESH out=7148` —— 7148 > SR_MAX_OUT_EDGE(4096)，说明**降采样根本没生效**，
+      //  走了这里的 catch 直接返回原图。原图 7148 交给 Image 组件自己缩小，
+      //  GPU 默认插值 + 非整数倍率 ⇒ **方块伪影照样出现**。
+      //  原来这里只有一句 'downscale failed'，把真正的错误码吞了，所以查不到。
+      const err: BusinessError = e as BusinessError;
+      const code: number = err !== undefined ? (err.code | 0) : -1;
+      const msg: string = err !== undefined && err.message !== undefined ? err.message : '';
+      this.setSrTrace('downscale FAIL code=' + code + ' (' + ow + 'x' + oh + '>' +
+        SR_MAX_OUT_EDGE + ') | ' + this.srTrace);
+      hilog.warn(DOMAIN, TAG, 'sr downscale failed code=%{public}d msg=%{public}s', code, msg);
+      // 降级重试：MEDIUM 不被支持（新枚举在旧实现上可能抛 401/801）时，
+      // 退回不带 level 的调用 —— 虽然仍是最近邻，但至少尺寸合规，
+      // 而且这条日志能证明"MEDIUM 在本机不可用"，便于后续选对档位。
+      try {
+        const fallback: image.PixelMap = await op.createScaledPixelMap(tgt.w, tgt.h);
+        hilog.warn(DOMAIN, TAG, 'sr downscale fallback ok (level 不支持，降级为默认)');
+        try {
+          op.release();
+        } catch (e2) {
+          hilog.warn(DOMAIN, TAG, 'sr big release skipped');
+        }
+        return fallback;
+      } catch (e2) {
+        const e2c: number = (e2 as BusinessError) !== undefined
+          ? ((e2 as BusinessError).code | 0) : -1;
+        this.setSrTrace('downscale RETRY-FAIL code=' + e2c + ' → 用原图 | ' + this.srTrace);
+        hilog.warn(DOMAIN, TAG, 'sr downscale retry failed code=%{public}d, keep original', e2c);
+        return op;
+      }
     }
   }
 
