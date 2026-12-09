@@ -319,7 +319,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R245';
+const ESC_BUILD_TAG: string = 'R246';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -7758,9 +7758,8 @@ struct Index {
   /** 第二百三十一轮：viewDisplayPx 的可空版本（给 builder 的 if 条件用）。
    *  返回 undefined 表示「这一页此刻没有任何可用图源」，此时不渲染图片层。 */
   private viewDisplayPxOrUndefined(uri: string): image.PixelMap | undefined {
-    if (this.srCacheGet(uri) !== undefined) {
-      return this.srCache.get(uri);
-    }
+    // 第二百四十六轮：**不再查超分缓存**（改为"只服务当前张、不读不写缓存"）。
+    //  回到单一真值源 viewSrPx（它的 uri 与当前页严格对账，切图即失效）。
     if (this.viewSrPx !== undefined && this.viewSrUri === uri) {
       return this.viewSrPx;
     }
@@ -7771,14 +7770,9 @@ struct Index {
   }
 
   private viewDisplayPx(uri: string): image.PixelMap {
-    // 第二百二十四轮：优先查 **按 uri 缓存** 的超分产物（全列表预跑的结果都在这里）。
-    //  命中即当场上屏，不必等重新推理 —— 这正是"切到哪张都有超分效果"的关键。
-    const cached: image.PixelMap | undefined = this.srCacheGet(uri);
-    if (cached !== undefined) {
-      return cached;
-    }
-    // 第九十九轮：超分产物优先级最高 —— 它是唯一「按图框需求补出真实像素」的图源；
-    // 系统 AA 精炼产物只是重采样，像素量并没有增加。两者都用 uri 对账，防止串图。
+    // 第二百四十六轮：**超分只服务"当前显示的这一张"，且不经过任何缓存**。
+    //  viewSrPx 就是那张的唯一产物槽位：它的 uri 与当前页严格对账，
+    //  切图时被 clearViewSrPx 作废 —— 天然满足"切走即失效、不复用历史结果"。
     if (this.viewSrPx !== undefined && this.viewSrUri === uri) {
       return this.viewSrPx!;
     }
@@ -7804,13 +7798,29 @@ struct Index {
     this.viewSrToken++;
     this.viewSrUri = '';
     this.viewSrEdge = 0;
+    // ★★★ 第二百四十六轮：**必须同时清掉"这张已算过"的标记**。
+    //
+    //  没有缓存之后，viewSrKeyDone 是"当前张是否已算过"的唯一真值源。
+    //  原实现切图时不重置它 —— 于是：
+    //    图 A 算完（keyDone = A@档位）→ 切到 B → 切回 A，
+    //    keyDone 仍是 A 的 key ⇒ maybeSuperResolve 直接 return，
+    //    而 viewSrPx 已被本方法释放 ⇒ **A 回到未超分原图且永不重算**。
+    //  这正好违反"切换图片后应自动处理新显示的图片"。
+    //  清空后：任何一次切图都会让新显示的图重新走一次推理（旧产物已释放，本就要重算）。
+    this.viewSrKeyDone = '';
     const oldSr: image.PixelMap | undefined = this.viewSrPx;
     this.viewSrPx = undefined;
-    // ★★★ 第二百二十四轮：**不再在此 release**。
-    //  R224 起超分产物由 srCache 按 uri 持有（切图不清，供全列表标记复用）。
-    //  这里若继续 release，缓存里就留下一个已释放的 PixelMap ⇒ 上屏崩溃 / 花屏。
-    //  真正的释放点：srCachePut 的 LRU 淘汰、clearSrCache、页面销毁。
-    //  （oldSr 只是解引用，不 release —— 所有权已经交给 srCache。）
+    // ★★★ 第二百四十六轮：**恢复在此 release**。
+    //  R224~R245 期间产物由 srCache 按 uri 持有（切图不清、供全列表复用），
+    //  所以这里只解引用不释放。现在改为"只服务当前张、不写缓存"，
+    //  产物所有权完全归 viewSrPx —— 切图若不 release，每切一次就漏一张大图。
+    if (oldSr !== undefined) {
+      try {
+        oldSr.release();
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'sr view release skipped');
+      }
+    }
   }
 
   /** 第九十九轮：按需超分 —— **先比较「图 vs 图框」，再决定是否调用 Core Vision Kit**。
@@ -8428,21 +8438,15 @@ struct Index {
       this.setSrTrace('skip srMode=off');
       return;
     }
-    // ★★★ 第二百四十五轮：**命中缓存就直接用，别重跑推理**。
+    // ★★★ 第二百四十六轮：**去掉缓存短路，改为"只服务当前张、不读不写缓存"**。
     //
-    //  切回"已经超分过"的图时，原实现一路走到 enhance() 重跑一遍 ——
-    //  白烧一次 NPU（1~3 秒），用户还会看到画面从原图跳到超分图。
-    //  需求明确要求"再次进入或重复显示时优先使用缓存"，这里补上短路。
-    //  产物已在缓存里（含 viewSrPx 同一引用）时，autoRefreshAfterSuperRes 的
-    //  sameObject 判定也会让它不重复刷新，两边口径一致。
-    const cachedSr: image.PixelMap | undefined = this.srCacheGet(uri);
-    if (cachedSr !== undefined) {
-      this.autoRefreshAfterSuperRes(uri, cachedSr, Math.max(
-        Number(cachedSr.getImageInfoSync().size.width) || 0,
-        Number(cachedSr.getImageInfoSync().size.height) || 0));
-      this.setSrTrace('cache HIT | ' + this.srTrace);
-      return;
-    }
+    //  需求变更：界面显示哪张就自动超分哪张，**不读缓存、不写缓存、不复用历史结果**。
+    //  所以这里不再查 srCache（R245 加的那段已删除）。
+    //  "不重复处理"改由两个纯状态判据保证，不再依赖缓存：
+    //    · viewSrKeyDone === key  → 这张在同一档位已经算过（见下方既有逻辑）；
+    //    · 切图时 clearViewSrPx() 会把 viewSrKeyDone 清空 → 新图必然重算。
+    //  "只处理当前张"由调用方保证：只有 loadViewNow 成功上屏的那一张才会走到这里；
+    //  后台队列已在 startSrQueue 里整体关闭（见该方法的 early return）。
     // ★★★ 第二百一十七轮：**比较必须用「原图尺寸」，不能用「解码后的显示尺寸」**。
     //
     //  审计结论（本项目超分长期"看着有、其实不跑"的根因）：
@@ -8576,7 +8580,9 @@ struct Index {
       //  也让"曾经看过的那张"再切回来时秒出超分效果。
       //  注意：缓存持有的是同一 PixelMap 引用，viewSrPx 与缓存不重复 release
       //  —— clearViewSrPx 只清 viewSrPx 字段，不 release（产物归缓存所有）。
-      this.srCachePut(uri, prod, pw * ph * 4);
+      // 第二百四十六轮：**不写缓存**（需求明确"不写入缓存"）。
+      //  产物所有权直接交给 viewSrPx，由 autoRefreshAfterSuperRes 上屏、由
+      //  clearViewSrPx 在切图时 release。
       this.setSrTrace('APPLIED out=' + pw + 'x' + ph + ' cost=' + out.elapsedMs +
         'ms | ' + this.srTrace);
       hilog.info(DOMAIN, TAG,
@@ -12089,6 +12095,28 @@ struct Index {
    *   · 只读名单态 / 关闭超分模式时不启动。
    */
   private startSrQueue(): void {
+    // ★★★ 第二百四十六轮：**后台队列整体停用**。
+    //
+    //  需求变更：超分只处理"当前显示的这一张"，不处理其他图片、不读写缓存。
+    //  R242/R243 的整目录预跑与此直接冲突，这里一刀关掉（保留方法体便于回溯，
+    //  也避免删干净后有人以为是漏写）。
+    const SR_BACKGROUND_QUEUE: boolean = false;
+    if (!SR_BACKGROUND_QUEUE) {
+      // 用户要求：清空此前跑出来的旧缓存（新语义下不再复用任何历史结果）。
+      //  只在确有残留时清一次，避免每次进目录都做无用遍历。
+      if (this.srCacheTotal > 0 || this.srCache.size > 0) {
+        this.clearSrCache();
+      }
+      this.srQueue.length = 0;
+      this.srQueueStarted = false;
+      if (this.srQueueTimer !== -1) {
+        clearTimeout(this.srQueueTimer);
+        this.srQueueTimer = -1;
+      }
+      this.srQueueTotal = 0;
+      this.srQueueRan = 0;
+      return;
+    }
     // 第二百四十二轮：前置条件抽成纯函数（模式开 / IO 允许 / 未启动 / 有活干）。
     //  原来只判 srQueueStarted + srMode，漏了 IO 闸门的分支重复写。
     const ioOk: boolean = bulkIoAllowed(this.restoreMode);
@@ -12285,7 +12313,9 @@ struct Index {
               pw = ow;
               ph = oh;
             }
-            this.srCachePut(uri, prod, pw * ph * 4);
+            // 第二百四十六轮：**不写缓存**（需求明确"不写入缓存"）。
+      //  产物所有权直接交给 viewSrPx，由 autoRefreshAfterSuperRes 上屏、由
+      //  clearViewSrPx 在切图时 release。
             this.srQueueRan++;
             hilog.info(DOMAIN, TAG, 'sr queue applied %{public}dx%{public}d uri=%{public}s',
               pw, ph, uri);
@@ -12522,7 +12552,9 @@ struct Index {
               pw = ow;
               ph = oh;
             }
-            this.srCachePut(uri, prod, pw * ph * 4);
+            // 第二百四十六轮：**不写缓存**（需求明确"不写入缓存"）。
+      //  产物所有权直接交给 viewSrPx，由 autoRefreshAfterSuperRes 上屏、由
+      //  clearViewSrPx 在切图时 release。
             this.status = '已超分 ' + pw + 'x' + ph + ' · ' + ESC_BUILD_TAG;
             // 第二百三十八轮：改为走**统一收口**（含标签刷新 + 幂等判定 + 预览重画）。
             //  原写法 clearViewSrPx() + clearViewSysPx() + reload 属于"先拆再建"：
@@ -12556,7 +12588,10 @@ struct Index {
     if (this.srUnavailable) {
       return SR_BADGE_UNAVAIL;
     }
-    const done: boolean = this.srCacheGet(uri) !== undefined;
+    // 第二百四十六轮：**"已超分"只认当前张的 viewSrPx**（不再查缓存）。
+    //  切走后 viewSrPx 被 clearViewSrPx 作废，所以别的图不会残留"已超分"标记 ——
+    //  这与"不复用历史结果"的新语义一致。
+    const done: boolean = this.viewSrPx !== undefined && this.viewSrUri === uri;
     const cand: boolean = done ? false : this.srCandOf(uri);
     return srBadgeStateOf(cand, done);
   }
@@ -12688,9 +12723,7 @@ struct Index {
     //  别的图更是永远不出现 —— 这就是"只有第一张有标签"的直接原因。
     //  现在只要这一张的超分产物在缓存里（预跑或曾经跑过），标记就显示。
     //  产物被 LRU 淘汰出缓存时标记随之消失，不会出现"标了却没有超分图"的假标签。
-    if (uri.length > 0 && this.srCacheGet(uri) !== undefined) {
-      return true;
-    }
+    // 第二百四十六轮：不再查缓存 —— 只有当前这张可能"已超分"。
     return srBadgeShownOf(this.viewSrPx !== undefined, this.viewSrUri, uri, this.viewSrEdge);
   }
 
