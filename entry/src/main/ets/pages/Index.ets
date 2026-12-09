@@ -319,7 +319,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R246';
+const ESC_BUILD_TAG: string = 'R247';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1134,6 +1134,15 @@ const POS_KEY_UI_SORT_ASC: string = 'uiSortAsc';
  *  · **无历史记录时**（首次安装 / 老版本升级上来没有这个 key）落回 false。
  *  实现上靠 getSync 的默认值参数区分：默认值给 false 即"无记录 = 关闭"。 */
 const POS_KEY_UI_SR: string = 'uiSrMode';
+/** 第二百四十七轮：**超分开关的新 key（v2）**。
+ *
+ *  为什么换 key 而不是只改默认值：R234 期间默认是"关"，大量用户退出时
+ *  putUiStateSync 把 false 存进了 uiSrMode —— 那个 false 是**默认值写下去的**，
+ *  不是用户主动关闭。继续读旧 key，升级后就会一直不自动超分，
+ *  用户会觉得"改了没用"。
+ *  换 key 后：旧记录一律忽略，升级后从"开启"开始；
+ *  此后用户手动关闭才会写进新 key，被如实尊重。 */
+const POS_KEY_UI_SR2: string = 'uiSrMode2';
 /** 上次用 picker 选过的**原始目录 URI**（持久授权的根）。
  *  重开时先 fileShare.activatePermission(它)，再恢复快照 → 直接出图。
  *  老版本没有这个 key → 没有持久授权，退回「探测 + 只读名单态」。 */
@@ -1579,9 +1588,13 @@ struct Index {
   @State pmTargetIdx: number = -1;
   /** 第一百零六轮：「超分辨模式」总开关。默认开（= R99 起的按需自动超分）；
    *  关掉即刻释放超分产物回原图，且后续不再触发。 */
-  /** 第二百三十四轮：**预设关闭**（原默认 true）。
-   *  真实值由 restoreUiState 从 Preferences 取回（有记录则用记录，无则用这里的 false）。 */
-  @State srMode: boolean = false;
+  /** 第二百四十七轮：**默认开启**。
+   *
+   *  历史：R234 曾按要求设为默认关闭；R246 把超分改成"显示哪张就自动超分哪张"，
+   *  而自动触发被这个开关挡住 ⇒ 用户看到标签写着「可超分」，图却永远不跑。
+   *  本轮按新需求改回默认开启（自动超分是主行为，不该被默认关掉）。
+   *  仍然尊重用户最后一次选择：restoreUiState 会从 Preferences 读回，有记录用记录。 */
+  @State srMode: boolean = true;
   /** 第二百一十九轮：超分诊断串（临时）。记录最近一次决策 / 结果，
    *  用来区分「没进 maybeSuperResolve」「进了但判据跳过」「跑了但失败」「跑了并上屏」。 */
   @State srTrace: string = '';
@@ -4356,7 +4369,7 @@ struct Index {
         (this.sortDateAsc ? 2 : 0) | (this.sortSizeAsc ? 4 : 0);
       store.putSync(POS_KEY_UI_SORT_ASC, bits);
       // 第二百三十四轮：超分辨开关也落盘（用户最后一次选择优先）。
-      store.putSync(POS_KEY_UI_SR, this.srMode);
+      store.putSync(POS_KEY_UI_SR2, this.srMode);
       store.flushSync();
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'putUiStateSync failed: %{public}s', JSON.stringify(e));
@@ -4386,13 +4399,14 @@ struct Index {
     } catch (e) {
       this.sortField = SF_NAME;
     }
-    // 第二百三十四轮：恢复「超分辨模式」。**默认值给 false** ——
-    //  getSync 的第二参就是"无记录时的返回值"，正好实现"无历史记录 = 关闭"。
+    // 第二百四十七轮：恢复「超分辨模式」。改用 **v2 key、默认 true**。
+    //  getSync 第二参 = "无记录时的返回值" ⇒ 首次安装 / 从旧版本升级上来都是开启。
+    //  只有用户在**新版**里主动关过，才会有记录并被如实恢复。
     try {
-      const sr: boolean = store.getSync(POS_KEY_UI_SR, false) as boolean;
+      const sr: boolean = store.getSync(POS_KEY_UI_SR2, true) as boolean;
       this.srMode = sr === true;
     } catch (e) {
-      this.srMode = false;
+      this.srMode = true;
     }
     try {
       const bits: number = store.getSync(POS_KEY_UI_SORT_ASC, 3) as number;
@@ -12592,7 +12606,13 @@ struct Index {
     //  切走后 viewSrPx 被 clearViewSrPx 作废，所以别的图不会残留"已超分"标记 ——
     //  这与"不复用历史结果"的新语义一致。
     const done: boolean = this.viewSrPx !== undefined && this.viewSrUri === uri;
-    const cand: boolean = done ? false : this.srCandOf(uri);
+    // ★★★ 第二百四十七轮：**标签必须与"会不会真跑"一致**。
+    //
+    //  实机：标签写着「可超分」但点了/切过去都不跑 —— 因为 srMode 关着，
+    //  maybeSuperResolve 直接 skip，而标签判定**不看** srMode。两处口径分裂，
+    //  用户看到的就是"说能超分，实际什么都不发生"。
+    //  现在总开关关闭时不给候选态（cand=false），标签不再误导。
+    const cand: boolean = done || !this.srMode ? false : this.srCandOf(uri);
     return srBadgeStateOf(cand, done);
   }
 

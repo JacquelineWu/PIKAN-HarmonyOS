@@ -63,6 +63,12 @@ function uriHashOf(u: string): number {
   return h >>> 0;
 }
 
+
+/** 第二百四十七轮：点击序列调试（**默认关**）。
+ *  它每次点击都会把状态栏覆盖成 `CLK[...]`，把真正有用的超分诊断串顶掉 ——
+ *  用户截图左下角只剩 CLK，完全看不出超分走到哪一步。查双击判定时改 true 即可。 */
+const ROW_CLICK_DEBUG: boolean = false;
+
 @Component
 export struct SidebarView {
   // ---- Index 下传的状态快照（@Prop：父侧 @State 变化即同步重渲染）----
@@ -154,7 +160,13 @@ export struct SidebarView {
     if (this.clickLog.length > 4) {
       this.clickLog.shift();
     }
-    this.onDbg('CLK[' + this.clickLog.join(' ') + ']');
+    // 第二百四十七轮：**点击调试默认关闭**。
+    //  它每次点击都把状态栏覆盖成 `CLK[...]`，把真正有用的超分诊断串
+    //  （`SR plan=... / AUTO-REFRESH ...`）顶掉了 —— 用户截图左下角只能看到 CLK，
+    //  完全判断不了超分走到哪一步。保留开关便于将来查双击判定，但默认不打扰。
+    if (ROW_CLICK_DEBUG) {
+      this.onDbg('CLK[' + this.clickLog.join(' ') + ']');
+    }
     if (plan.dbl) {
       this.onDblTap(uri);
       return;
