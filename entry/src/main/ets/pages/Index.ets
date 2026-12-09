@@ -319,7 +319,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R247';
+const ESC_BUILD_TAG: string = 'R248';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -12415,17 +12415,24 @@ struct Index {
       //    "Bilinear interpolation with mipmap enabled.
       //     **You are advised to use this value when zooming out an image.**"
       //  所以缩小一律用 MEDIUM（双线性 + mipmap）。
-      const small: image.PixelMap =
-        await op.createScaledPixelMap(tgt.w, tgt.h, image.AntiAliasingLevel.MEDIUM);
-      dumpProductPngForDiag(small, 'down_' + tgt.w + 'x' + tgt.h);
-      try {
-        op.release();
-      } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'sr big release skipped');
-      }
-      hilog.info(DOMAIN, TAG, 'sr downscale %{public}dx%{public}d -> %{public}dx%{public}d',
+      // ★★★ 第二百四十八轮：**改用 applyScale 原地缩放（主路径）**。
+      //
+      //  实机证据：产物 4320x5760（超上限 4096），诊断串却显示 out=5762 ——
+      //  说明 createScaledPixelMap **既没缩成也没报出来**（异常被 catch 吞了，
+      //  R240 的降级重试同样失败），最终把 5760 的大图直接交给了 Image 组件。
+      //  SDK 在该 API 上明确写着：
+      //    "Starting from API 26.0.0, it is recommended to use {@link applyScale}
+      //     instead for better exception handling capabilities."
+      //  本机正是 SDK 26，所以主路径改成 applyScale（原地缩放，成功即改本对象尺寸，
+      //  不必再 release 大图、也不多占一份内存）。
+      const kx: number = tgt.w / ow;
+      const ky: number = tgt.h / oh;
+      await op.applyScale(kx, ky, image.AntiAliasingLevel.MEDIUM);
+      dumpProductPngForDiag(op, 'down_' + tgt.w + 'x' + tgt.h);
+      // applyScale 是原地修改，op 自身已是目标尺寸，无需替换 / 释放旧对象。
+      hilog.info(DOMAIN, TAG, 'sr downscale(applied) %{public}dx%{public}d -> %{public}dx%{public}d',
         ow, oh, tgt.w, tgt.h);
-      return small;
+      return op;
     } catch (e) {
       // ★★★ 第二百四十轮：**降采样失败必须查清楚，不能静默吞掉**。
       //
@@ -12722,6 +12729,14 @@ struct Index {
     this.viewSrPx = px;
     // 系统 AA 精炼产物是针对原图算的，产物换了就该作废（它只是重采样，不影响像素量）。
     this.clearViewSysPx();
+    // ★★★ 第二百四十八轮：**赋值之后必须再刷一次标签**。
+    //
+    //  实机症状：「标签一直显示可超分，切哪张都不变」。
+    //  根因：本方法开头那次 refreshSrBadges() 发生在 **viewSrPx = px 之前**，
+    //  那时 srBadgeStateFor 读到的还是旧的 viewSrPx（或无），当然算不出「已超分」；
+    //  而赋值之后**再没有任何地方重算标签** ⇒ 标记永远停在「可超分」。
+    //  这里在视图字段全部落地之后补刷一次，标签才与真实产物同步。
+    this.refreshSrBadges();
     this.setSrTrace('AUTO-REFRESH out=' + edge + ' | ' + this.srTrace);
     hilog.info(DOMAIN, TAG, 'sr auto-refresh preview for %{public}s edge=%{public}d', uri, edge);
   }
