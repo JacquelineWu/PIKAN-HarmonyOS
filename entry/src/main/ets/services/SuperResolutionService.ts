@@ -33,6 +33,7 @@ import { image } from '@kit.ImageKit';
 import { imageSuperResolution, visionBase } from '@kit.CoreVisionKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
 
 const DOMAIN: number = 0x1E01;
 const TAG: string = 'PikanSR';
@@ -46,6 +47,39 @@ const SR_INIT_COOLDOWN_MS: number = 60000;
  *  用户体感就是"点了卡两秒然后告诉你失败"。
  *  这里给 10 分钟冷却：第一次如实报错，之后直接快速失败并复用同一句说明。 */
 const SR_SERVICE_FAULT_COOLDOWN_MS: number = 600000;
+
+/** ★★★ 第二百三十九轮：**产物落盘诊断开关**（默认关）。
+ *
+ *  排查「超分后随机出现正方形黑块」用：打开后每次成功产出一张 PNG 存到应用沙箱，
+ *  直接看黑块**在不在产物像素里**：在 → 问题在超分服务（或我们的降采样）；
+ *  不在 → 问题在显示层（Image 组件 / 缩放 / 解码）。
+ *  取值：'' = 关闭；其它任意串 = 打开（值用作文件名前缀）。
+ *  ⚠️ 只用于排查，长期开启会持续占盘（每张 ~10MB PNG）。 */
+const SR_DUMP_PRODUCT: string = '';
+
+/** 把 PixelMap 打包成 PNG 写到沙箱（失败只记日志，绝不影响主流程）。 */
+export async function dumpProductPngForDiag(px: image.PixelMap, tag: string): Promise<void> {
+  if (SR_DUMP_PRODUCT.length === 0 || px === undefined) {
+    return;
+  }
+  try {
+    const packer: image.ImagePacker = image.createImagePacker();
+    const buf: ArrayBuffer = await packer.packing(px, { format: 'image/png', quality: 100 });
+    const dir: string = getContext().filesDir;
+    const path: string = dir + '/' + SR_DUMP_PRODUCT + '_' + tag + '_' + Date.now() + '.png';
+    const f = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+    fs.writeSync(f.fd, buf);
+    fs.closeSync(f.fd);
+    try {
+      packer.release();
+    } catch (e) {
+      // ignore
+    }
+    hilog.info(DOMAIN, TAG, 'sr product dumped: %{public}s', path);
+  } catch (e) {
+    hilog.warn(DOMAIN, TAG, 'sr product dump failed');
+  }
+}
 
 /** 一次超分调用的结果（把「有没有拿到 / 为什么没拿到」都带出来，便于调用方记日志）。 */
 export interface SuperResOutcome {

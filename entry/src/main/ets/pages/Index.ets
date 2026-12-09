@@ -168,7 +168,7 @@ import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
   superResCandidateOf, superResDownscaleTargetOf, SuperResSize, SR_MAX_OUT_EDGE,
   srPreviewRefreshOf,
   superResReasonOf } from '../common/SuperResPlan';
-import { SuperResolutionService, SuperResOutcome, superResErrorHintOf } from '../services/SuperResolutionService';
+import { SuperResolutionService, SuperResOutcome, superResErrorHintOf, dumpProductPngForDiag } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
 // 本页只负责把它摆到预览框左上角，数值一个都不在此处硬编码。
 import {
@@ -312,7 +312,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R238';
+const ESC_BUILD_TAG: string = 'R239';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -12093,11 +12093,31 @@ struct Index {
     }
     const tgt: SuperResSize | undefined = superResDownscaleTargetOf(ow, oh, SR_MAX_OUT_EDGE);
     if (tgt === undefined) {
+      // 第二百三十九轮：诊断 —— 未降采样时也存一份，便于和"降采样后"对比
+      dumpProductPngForDiag(op, 'raw_' + ow + 'x' + oh);
       return op;                       // 本来就不超上限，直接用
     }
     // 超过上限：缩到目标尺寸，然后释放大图
     try {
-      const small: image.PixelMap = await op.createScaledPixelMap(tgt.w, tgt.h);
+      // 第二百三十九轮：**降采样前后各存一份**（SR_DUMP_PRODUCT 打开时）。
+      //  黑方块若只出现在 down_ 那张 → 锁定 createScaledPixelMap；
+      //  两张都有 → 服务返回的产物本身就有问题。
+      dumpProductPngForDiag(op, 'raw_' + ow + 'x' + oh);
+      // ★★★ 第二百三十九轮：**必须显式指定抗锯齿等级 —— 这是黑方块的根因**。
+      //
+      //  SDK `@ohos.multimedia.image.d.ts` 原文：
+      //    `level` — The default value is **AntiAliasingLevel.NONE**
+      //  NONE = **最近邻插值**。我们原来的调用没传 level，于是 7273→4096（0.56×）
+      //  走的是最近邻采样 —— 缩小倍率不是整数时，最近邻会成片跳过源像素，
+      //  表现为**整块的方块状伪影**（实机：人脸下方出现纯黑正方形块，边缘锐利、
+      //  大小约等于一个采样窗口）。
+      //  SDK 对 MEDIUM 的说明正好对症：
+      //    "Bilinear interpolation with mipmap enabled.
+      //     **You are advised to use this value when zooming out an image.**"
+      //  所以缩小一律用 MEDIUM（双线性 + mipmap）。
+      const small: image.PixelMap =
+        await op.createScaledPixelMap(tgt.w, tgt.h, image.AntiAliasingLevel.MEDIUM);
+      dumpProductPngForDiag(small, 'down_' + tgt.w + 'x' + tgt.h);
       try {
         op.release();
       } catch (e) {
