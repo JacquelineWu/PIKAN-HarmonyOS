@@ -68,6 +68,15 @@ export const SR_CAND_BORDER: string = '#6675E0D0';
 export const SR_BADGE_NONE: number = 0;
 export const SR_BADGE_CAND: number = 1;
 export const SR_BADGE_DONE: number = 2;
+/** 第二百三十五轮：服务不可用（本机无超分模型）—— 灰色只读提示，点了只给说明。 */
+export const SR_BADGE_UNAVAIL: number = 3;
+
+/** 不可用态文案。 */
+export const SR_UNAVAIL_TEXT: string = '超分不可用';
+/** 不可用态：灰底灰字，明确"这功能现在用不了"，不给可点的暗示。 */
+export const SR_UNAVAIL_BG: string = '#8C2A2E36';
+export const SR_UNAVAIL_FG: string = '#99FFFFFF';
+export const SR_UNAVAIL_BORDER: string = '#4DFFFFFF';
 
 /**
  * 第二百二十七轮：**这一页该显示哪一种标签**。

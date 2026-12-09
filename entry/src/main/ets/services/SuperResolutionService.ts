@@ -39,6 +39,13 @@ const TAG: string = 'PikanSR';
 
 /** 初始化失败后的冷却时间：这段时间内不再尝试（服务可能临时不可用，但不必每张图都试）。 */
 const SR_INIT_COOLDOWN_MS: number = 60000;
+/** 第二百三十五轮：**推理阶段**服务异常的冷却时间（比初始化失败更长）。
+ *
+ *  实机 1018700001 = 本机没有超分模型（库在、模型不在）。这种缺失是**持久**的，
+ *  不是"服务临时被回收"，重试一万次也不会好。原来每次点都要白等 SR_TIMEOUT_MS，
+ *  用户体感就是"点了卡两秒然后告诉你失败"。
+ *  这里给 10 分钟冷却：第一次如实报错，之后直接快速失败并复用同一句说明。 */
+const SR_SERVICE_FAULT_COOLDOWN_MS: number = 600000;
 
 /** 一次超分调用的结果（把「有没有拿到 / 为什么没拿到」都带出来，便于调用方记日志）。 */
 export interface SuperResOutcome {
@@ -48,6 +55,46 @@ export interface SuperResOutcome {
   reason: string;
   /** 调用耗时（ms，含排队与初始化）。 */
   elapsedMs: number;
+}
+
+/**
+ * 第二百三十五轮：**把 Core Vision Kit 的错误码翻译成用户能看懂的中文**。
+ *
+ * 实机现象：点「可超分」后状态栏只有一句 `超分失败：error:1018700001` ——
+ * 对用户来说这等于什么都没说。
+ *
+ * 该错误码在 SDK 里的定义只有一句 `1018700001 - Service exception`，没有细分原因。
+ * 结合本机实际排查（2026-12-09）：
+ *   · `/system/lib64/libai_image_super_resolution_innerapi.z.so` **存在**（库有）；
+ *   · `/system/etc/ai/ai_engine/` 下**只有 engine.json（4 个云端 URL），没有任何超分模型文件**；
+ *   · 于是 create() 能过、process() 推理时找不到模型 ⇒ 抛 1018700001。
+ * 也就是说：**通用 OpenHarmony 镜像不带这个模型**，属环境限制而非代码缺陷。
+ *
+ * 这里按"用户能采取什么行动"分类给文案，而不是复述错误码。
+ */
+export function superResErrorHintOf(reason: string): string {
+  if (reason === 'timeout') {
+    return '超分超时（服务无响应），已用原图显示';
+  }
+  if (reason === 'unavailable') {
+    return '超分服务不可用（本机可能未内置超分模型）';
+  }
+  if (reason === 'empty-result') {
+    return '超分服务没有返回图像';
+  }
+  if (reason === 'no-src') {
+    return '没有可处理的图像';
+  }
+  if (reason === 'bad-request') {
+    return '超分请求构造失败';
+  }
+  if (reason.indexOf('error:1018700001') >= 0) {
+    return '超分服务异常（1018700001）· 本机未内置超分模型，该功能在此设备不可用';
+  }
+  if (reason.indexOf('error:') === 0) {
+    return '超分推理失败（' + reason.slice(6) + '）';
+  }
+  return '超分失败（' + reason + '）';
 }
 
 export class SuperResolutionService {
@@ -179,8 +226,14 @@ export class SuperResolutionService {
         finish(px, px === undefined ? 'empty-result' : '');
       }).catch((e: BusinessError): void => {
         const code: number = e !== undefined ? (e.code | 0) : -1;
-        // 服务异常多数是临时的（模型被回收 / 并发受限），不在这里永久禁用，交给上层按次降级
         hilog.warn(DOMAIN, TAG, 'sr process failed code=%{public}d', code);
+        // 第二百三十五轮：**服务异常也进冷却**。
+        //  原注释认为"服务异常多数是临时的（模型被回收 / 并发受限）"，但实机证明
+        //  1018700001 在本机是**模型缺失**这种持久故障：每次点都白等一轮推理再失败。
+        //  给一段长冷却，让后续点击快速失败并复用同一句说明，不反复消耗用户等待。
+        //  （冷却结束仍会再试一次 —— 万一系统后续补装了模型 / 服务恢复了，功能自动活过来。）
+        this.unavailableUntil = Date.now() + SR_SERVICE_FAULT_COOLDOWN_MS;
+        this.lastInitError = 'process:' + code;
         finish(undefined, 'error:' + code);
       });
     });

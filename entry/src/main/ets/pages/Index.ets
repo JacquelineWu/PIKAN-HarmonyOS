@@ -167,7 +167,7 @@ import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
   superResPlanOf, superResNeedEdgeOf, superResDisplayEdgeOf, superResAcceptOf, superResKeyOf,
   superResCandidateOf, superResDownscaleTargetOf, SuperResSize, SR_MAX_OUT_EDGE,
   superResReasonOf } from '../common/SuperResPlan';
-import { SuperResolutionService, SuperResOutcome } from '../services/SuperResolutionService';
+import { SuperResolutionService, SuperResOutcome, superResErrorHintOf } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
 // 本页只负责把它摆到预览框左上角，数值一个都不在此处硬编码。
 import {
@@ -178,7 +178,8 @@ import { faceDetectService, FaceDetectResult } from '../services/FaceDetectServi
 import { SR_BADGE_TEXT, SR_BADGE_INSET, SR_BADGE_H, SR_BADGE_PAD_X, SR_BADGE_FONT,
   SR_BADGE_RADIUS, SR_BADGE_BORDER_W, SR_BADGE_BG, SR_BADGE_FG, SR_BADGE_BORDER,
   srBadgeShownOf, SR_CAND_TEXT, SR_CAND_BG, SR_CAND_FG, SR_CAND_BORDER,
-  SR_BADGE_NONE, SR_BADGE_CAND, SR_BADGE_DONE, srBadgeStateOf } from '../common/SrBadge';
+  SR_BADGE_NONE, SR_BADGE_CAND, SR_BADGE_DONE, SR_BADGE_UNAVAIL, srBadgeStateOf,
+  SR_UNAVAIL_TEXT, SR_UNAVAIL_BG, SR_UNAVAIL_FG, SR_UNAVAIL_BORDER } from '../common/SrBadge';
 import { CrossFade, SLIDE_FADE_STEPS, crossFadeStepOf, slideFadeReadyOf,
   slideFadeTickMsOf } from '../common/SlideFade';
 // 第二十三轮：多模输入服务按键订阅（系统级通道，不经 ArkUI 焦点 / 组件分发）。
@@ -310,7 +311,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R234';
+const ESC_BUILD_TAG: string = 'R235';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2066,6 +2067,10 @@ struct Index {
    *  在 refreshSrBadges() 里统一算出并写入 @State；
    *  builder 只读这两个值 —— 避免在 builder 里反复调 srBadgeStateFor
    *  （那会每次读 Map、还可能触发探测队列，既浪费也难推理）。 */
+  /** 第二百三十五轮：**超分服务在本机是否已确认不可用**（模型缺失这类持久故障）。
+   *  一旦为 true：标签改成灰色的「超分不可用」，点击只给说明、不再发起推理，
+   *  避免让用户对着一个永远不会成功的按钮反复点。 */
+  @State srUnavailable: boolean = false;
   @State srBadgeL: number = SR_BADGE_NONE;
   @State srBadgeR: number = SR_BADGE_NONE;
   private viewSysUri: string = '';
@@ -12084,6 +12089,11 @@ struct Index {
     if (!this.srMode) {
       this.setSuperResMode(true, this.cur);
     }
+    // 第二百三十五轮：服务已确认不可用 → 不再发起推理（避免每次白等一轮超时）。
+    if (this.srUnavailable) {
+      this.status = '超分不可用：本机未内置超分模型 · ' + ESC_BUILD_TAG;
+      return;
+    }
     if (this.srCache.get(uri) !== undefined) {
       return;                       // 已经有产物，无需重跑
     }
@@ -12112,7 +12122,14 @@ struct Index {
         this.srBusyUri = '';
         const op: image.PixelMap | undefined = out.pixelMap;
         if (op === undefined) {
-          this.status = '超分失败：' + out.reason;
+          // 第二百三十五轮：把错误码翻译成人话（原来只显示 error:1018700001，用户看不懂）。
+          this.status = superResErrorHintOf(out.reason) + ' · ' + ESC_BUILD_TAG;
+          // 服务异常（模型缺失类持久故障）→ 标记不可用，标签随之变灰。
+          // 超时 / 无图这类偶发情况不算，保持可重试。
+          if (out.reason.indexOf('error:') === 0 || out.reason === 'unavailable') {
+            this.srUnavailable = true;
+            this.refreshSrBadges();
+          }
           return;
         }
         let ow: number = 0;
@@ -12178,6 +12195,10 @@ struct Index {
   private srBadgeStateFor(uri: string): number {
     if (uri.length <= 0) {
       return SR_BADGE_NONE;
+    }
+    // 第二百三十五轮：已确认服务不可用 → 只给灰色只读提示（不再显示"可超分"误导用户）。
+    if (this.srUnavailable) {
+      return SR_BADGE_UNAVAIL;
     }
     const done: boolean = this.srCacheGet(uri) !== undefined;
     const cand: boolean = done ? false : this.srCandOf(uri);
@@ -12310,22 +12331,30 @@ struct Index {
       //  底色 / 圆角 / 描边 / 内边距都在 Text 上（Row 只是透明定位容器，
       //  否则撑满 100% 会画出一条横带）。
       Row() {
-        Text((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
-          ? SR_BADGE_TEXT : SR_CAND_TEXT)
+        Text((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_UNAVAIL
+          ? SR_UNAVAIL_TEXT
+          : ((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
+            ? SR_BADGE_TEXT : SR_CAND_TEXT))
           .fontSize(SR_BADGE_FONT)
-          .fontColor((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
-            ? SR_BADGE_FG : SR_CAND_FG)
+          .fontColor((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_UNAVAIL
+            ? SR_UNAVAIL_FG
+            : ((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
+              ? SR_BADGE_FG : SR_CAND_FG))
           .fontWeight(FontWeight.Medium)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .height(SR_BADGE_H)
           .padding({ left: SR_BADGE_PAD_X, right: SR_BADGE_PAD_X })
-          .backgroundColor((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
-            ? SR_BADGE_BG : SR_CAND_BG)
+          .backgroundColor((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_UNAVAIL
+            ? SR_UNAVAIL_BG
+            : ((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
+              ? SR_BADGE_BG : SR_CAND_BG))
           .borderRadius(SR_BADGE_RADIUS)
           .border({ width: SR_BADGE_BORDER_W,
-            color: (side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
-              ? SR_BADGE_BORDER : SR_CAND_BORDER })
+            color: (side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_UNAVAIL
+              ? SR_UNAVAIL_BORDER
+              : ((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
+                ? SR_BADGE_BORDER : SR_CAND_BORDER) })
           .margin({ right: SR_BADGE_INSET })
           .onClick(() => {
             // 已完成态点击无动作；候选态点击才真跑
