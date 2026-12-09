@@ -171,6 +171,10 @@ import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
 // 第二百四十二轮：目录级超分缓存的判定规则（命中 / 失效 / 清理 / 去重 / 并发）
 import { SR_DIR_NONE, SR_DIR_AUTORUN_MAX, srAutoRunLimitOf, srDirEvictOf, srCacheBelongsTo,
   srQueueWantedOf, srQueueStartableOf, srShouldSkipAfterFail } from '../common/SrDirCache';
+// 第二百四十四轮：鼠标拇指侧键（Back）的返回分级规则（纯函数真值源）
+import { BK_NONE, BK_CLOSE_EXIF, BK_CLOSE_MENU, BK_EXIT_FULL, BK_UP_DIR,
+  BackKeyState, backKeyActionOf, backKeyShouldRunOf, isThumbBackButton,
+  BK_MIN_INTERVAL_MS } from '../common/BackKeyPlan';
 import { SuperResolutionService, SuperResOutcome, superResErrorHintOf, dumpProductPngForDiag } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
 // 本页只负责把它摆到预览框左上角，数值一个都不在此处硬编码。
@@ -315,7 +319,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R243';
+const ESC_BUILD_TAG: string = 'R244';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2060,6 +2064,10 @@ struct Index {
   /** 第二百四十二轮：预跑队列的**代际**。切目录时自增，
    *  在途的解码 / 推理回调看到代际变化就直接丢弃（并发访问的作废手段）。 */
   private srDirEpoch: number = 0;
+  /** 第二百四十四轮：上次"拇指侧键成功执行返回"的时刻（毫秒，0 = 从未）。
+   *  用于连按 / 长按闸门：同一颗键的 Press 与 Release 都到达，且系统对长按
+   *  可能重复派发 Press —— 不设间隔会一次退好几层。 */
+  private lastBackKeyAt: number = 0;
   /** 待预跑的 uri 队列（后台逐张处理，不阻塞 UI）。 */
   private srQueue: Array<string> = [];
   private srQueueTimer: number = -1;
@@ -11036,6 +11044,71 @@ struct Index {
     // 第一百一十四轮：分隔条拖动已改由 PanGesture **捕获指针**（指针离开 14vp 窄条后
     // 仍连续回调 onActionUpdate），根容器不再需要接力 Move / Release ——
     // 原先那套「绝对 X 基准 + 根容器兜底」整条移除，少一条会与手势抢状态的通路。
+    // ★★★ 第二百四十四轮：**鼠标左侧拇指键 = 返回上一级**。
+    this.onThumbBackMouse(event);
+  }
+
+  /** ★★★ 第二百四十四轮：**鼠标左侧拇指键（MouseButton.Back）的返回处理**。
+   *
+   *  分级（见 common/BackKeyPlan 的 backKeyActionOf，一次只退一层）：
+   *    EXIF 面板 → 相片菜单 → 全屏 → 上一级目录 → 无操作（顶层保持不变）。
+   *
+   *  安全性（需求逐条对应）：
+   *   · **只认 Back**：Left / Right / Middle 一律不理，点击 / 拖拽 / 右键菜单 /
+   *     文本选择 / 打开 全部不受影响 —— 本方法不做任何 stopPropagation，
+   *     也不改 Left 分支的任何状态；
+   *   · **只认 Press**：Release 不重复执行（否则一次按键退两层）；
+   *   · **连按 / 长按闸门**：距上次成功返回不足 BK_MIN_INTERVAL_MS 时忽略，
+   *     系统长按重复派发 Press 也不会连退；
+   *   · **焦点在可编辑区不抢键**：复用既有 editableAreaOf()（文本预览 / 拖选文字），
+   *     交给原来的输入语义。
+   */
+  private onThumbBackMouse(event: MouseEvent): void {
+    if (!isThumbBackButton(event.button, MouseButton.Back)) {
+      return;                        // 不是拇指侧键：什么都不做，绝不干扰左键
+    }
+    const isPress: boolean = event.action === MouseAction.Press;
+    const since: number = this.lastBackKeyAt === 0
+      ? BK_MIN_INTERVAL_MS          // 首次必然放行
+      : Date.now() - this.lastBackKeyAt;
+    if (!backKeyShouldRunOf(isPress, since, this.editableAreaOf())) {
+      return;
+    }
+    const st: BackKeyState = {
+      exifOn: this.exifPanelOn,
+      menuOn: this.pmMenuOn,
+      fullscreen: this.fullscreen,
+      canUpDir: this.browseBase.length > 0 && this.canGoUp
+    };
+    const act: number = backKeyActionOf(st);
+    if (act === BK_NONE) {
+      // 已在顶层 / 无上级：**保持现状不变**（需求明确要求），
+      // 只给一句状态提示，让用户知道按键被识别但无可返回。
+      this.status = '已在最上层，没有可返回的上级';
+      this.lastBackKeyAt = Date.now();
+      return;
+    }
+    this.lastBackKeyAt = Date.now();
+    if (act === BK_CLOSE_EXIF) {
+      // EXIF 面板只有这一个开关位，没有连带状态（换图时也是直接置 false）。
+      this.exifPanelOn = false;
+      this.status = '已关闭 EXIF 资料框';
+      return;
+    }
+    if (act === BK_CLOSE_MENU) {
+      this.pmMenuOn = false;
+      this.pmMenuHover = '';
+      this.status = '已关闭相片菜单';
+      return;
+    }
+    if (act === BK_EXIT_FULL) {
+      this.setFull(false);
+      return;
+    }
+    if (act === BK_UP_DIR) {
+      this.browseUp();
+      return;
+    }
   }
 
   /** 窗口级真全屏（2026-11-11）：隐藏系统标题栏与 dock（PC 任务栏）、状态栏、导航栏。
