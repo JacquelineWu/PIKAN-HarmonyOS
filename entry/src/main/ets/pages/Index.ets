@@ -310,7 +310,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R233';
+const ESC_BUILD_TAG: string = 'R234';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1116,6 +1116,12 @@ const POS_KEY_OK: string = 'lastOkUri';
 const POS_KEY_UI_MODE: string = 'uiMode';
 const POS_KEY_UI_SORT: string = 'uiSort';
 const POS_KEY_UI_SORT_ASC: string = 'uiSortAsc';
+/** 第二百三十四轮：「超分辨模式」总开关的持久化 key。
+ *  · 默认**关闭**（用户要求：预设关闭）；
+ *  · 用户每次拨动都写盘，重开时优先恢复上次的选择；
+ *  · **无历史记录时**（首次安装 / 老版本升级上来没有这个 key）落回 false。
+ *  实现上靠 getSync 的默认值参数区分：默认值给 false 即"无记录 = 关闭"。 */
+const POS_KEY_UI_SR: string = 'uiSrMode';
 /** 上次用 picker 选过的**原始目录 URI**（持久授权的根）。
  *  重开时先 fileShare.activatePermission(它)，再恢复快照 → 直接出图。
  *  老版本没有这个 key → 没有持久授权，退回「探测 + 只读名单态」。 */
@@ -1561,7 +1567,9 @@ struct Index {
   @State pmTargetIdx: number = -1;
   /** 第一百零六轮：「超分辨模式」总开关。默认开（= R99 起的按需自动超分）；
    *  关掉即刻释放超分产物回原图，且后续不再触发。 */
-  @State srMode: boolean = true;
+  /** 第二百三十四轮：**预设关闭**（原默认 true）。
+   *  真实值由 restoreUiState 从 Preferences 取回（有记录则用记录，无则用这里的 false）。 */
+  @State srMode: boolean = false;
   /** 第二百一十九轮：超分诊断串（临时）。记录最近一次决策 / 结果，
    *  用来区分「没进 maybeSuperResolve」「进了但判据跳过」「跑了但失败」「跑了并上屏」。 */
   @State srTrace: string = '';
@@ -4319,6 +4327,8 @@ struct Index {
       const bits: number = (this.sortNameAsc ? 1 : 0) |
         (this.sortDateAsc ? 2 : 0) | (this.sortSizeAsc ? 4 : 0);
       store.putSync(POS_KEY_UI_SORT_ASC, bits);
+      // 第二百三十四轮：超分辨开关也落盘（用户最后一次选择优先）。
+      store.putSync(POS_KEY_UI_SR, this.srMode);
       store.flushSync();
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'putUiStateSync failed: %{public}s', JSON.stringify(e));
@@ -4348,6 +4358,14 @@ struct Index {
     } catch (e) {
       this.sortField = SF_NAME;
     }
+    // 第二百三十四轮：恢复「超分辨模式」。**默认值给 false** ——
+    //  getSync 的第二参就是"无记录时的返回值"，正好实现"无历史记录 = 关闭"。
+    try {
+      const sr: boolean = store.getSync(POS_KEY_UI_SR, false) as boolean;
+      this.srMode = sr === true;
+    } catch (e) {
+      this.srMode = false;
+    }
     try {
       const bits: number = store.getSync(POS_KEY_UI_SORT_ASC, 3) as number;
       this.sortNameAsc = (bits & 1) !== 0;
@@ -4361,6 +4379,9 @@ struct Index {
     //  按 size 排序会退化成"原始顺序"，看起来像排序失效。
     //  这里标记一次待补探测，由恢复链在内容就位后触发 fillSizes 重新排。
     this.sortSizePendingFill = (this.sortField === SF_SIZE);
+    // 第二百三十四轮：srMode 可能刚从磁盘恢复过来，标签状态跟着重算一次
+    //  （幂等；此时 items 可能还空，pageUriNow 返回空串 → 直接落 SR_BADGE_NONE）。
+    this.refreshSrBadges();
   }
 
 
@@ -15412,6 +15433,8 @@ struct Index {
       return;
     }
     this.srMode = on;
+    // 第二百三十四轮：**每次拨动都立即落盘**（用户最后一次选择必须被记住）。
+    this.saveUiStateNow();
     if (!on) {
       this.clearViewSrPx();
       this.clearSrCache();   // 第二百二十四轮：关掉模式时清空全部产物与队列
