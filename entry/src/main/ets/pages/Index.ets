@@ -169,7 +169,7 @@ import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
   srPreviewRefreshOf,
   superResReasonOf } from '../common/SuperResPlan';
 // 第二百四十二轮：目录级超分缓存的判定规则（命中 / 失效 / 清理 / 去重 / 并发）
-import { SR_DIR_NONE, SR_DIR_AUTORUN_MAX, srDirEvictOf, srCacheBelongsTo,
+import { SR_DIR_NONE, SR_DIR_AUTORUN_MAX, srAutoRunLimitOf, srDirEvictOf, srCacheBelongsTo,
   srQueueWantedOf, srQueueStartableOf, srShouldSkipAfterFail } from '../common/SrDirCache';
 import { SuperResolutionService, SuperResOutcome, superResErrorHintOf, dumpProductPngForDiag } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
@@ -315,7 +315,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R242';
+const ESC_BUILD_TAG: string = 'R243';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -555,6 +555,9 @@ const SR_CACHE_MAX_BYTES: number = 256 * 1024 * 1024;
 /** 后台预跑：每张之间的让出间隔（ms）。给主线程留出响应时间，
  *  避免连续推理把切图 / 滚动拖卡。 */
 const SR_QUEUE_YIELD_MS: number = 120;
+/** 第二百四十三轮：用户操作后多久内**不推进后台超分队列**（让路给预览）。
+ *  只延后不取消：用户停手后队列自动续上，进度不丢。 */
+const SR_QUEUE_USER_IDLE_MS: number = 600;
 /** 第九十六轮：幻灯片交叉淡化的总时长与每步间隔（步数真值源在 common/SlideFade.ts）。
  *  420ms：短于 3s 间隔的 1/6，用户读完一张的时间不受影响；又足够长到「看得出是淡入淡出」
  *  而不是「跳一下」。 */
@@ -12003,7 +12006,8 @@ struct Index {
     const ioOk: boolean = bulkIoAllowed(this.restoreMode);
     // 先算"还有多少张没缓存"，交给 srQueueStartableOf 判是否值得起
     let pending: number = 0;
-    for (let i: number = 0; i < this.items.length && pending <= SR_DIR_AUTORUN_MAX; i++) {
+    const cap: number = srAutoRunLimitOf();
+    for (let i: number = 0; i < this.items.length && pending < cap; i++) {
       const u: string = this.items[i].uri;
       if (u.length > 0 && this.srCache.get(u) === undefined && !this.srSkipUris.has(u)) {
         pending++;
@@ -12016,18 +12020,19 @@ struct Index {
     //
     //  需求变更：进入 / 浏览目录时自动识别所有可超分图片并逐张生成缓存。
     //  R227 关闭的理由（缩小显示时无收益 + NPU 与内存代价）仍然成立，
-    //  所以这里**不是无条件全量跑**，而是加了四道闸门：
-    //    ① 每目录最多 SR_DIR_AUTORUN_MAX(24) 张 —— 超出的仍显示「可超分」标签，
-    //       用户点击即按需生成（runSuperResNow 不走这道闸门）；
-    //    ② 逐张让出主线程（pumpSrQueue 的 SR_QUEUE_YIELD_MS）；
-    //    ③ 跳过已缓存 / 已判否（srQueueWantedOf，见 stepSrQueue）；
-    //    ④ 总字节数仍受 SR_CACHE_MAX_BYTES(256MB) 的 LRU 约束（srCachePut 内）；
-    //       另有 LRU 之外、目录级的硬清理（switchSrCacheDir）。
+    //  所以这里**不是"无脑灌进去"，而是靠机制而不是靠限量来控制代价**：
+    //    ① 数量：**整目录全部跑**（R243 用户明确要求，SR_DIR_AUTORUN_MAX=0 表示不限）；
+    //    ② 节奏：逐张让出主线程（pumpSrQueue 的 SR_QUEUE_YIELD_MS），
+    //       跑 100 张也只会在后台慢慢推进，绝不阻塞切图 / 滚动；
+    //    ③ 去重：跳过已缓存 / 已判否 / 在飞（srQueueWantedOf）；
+    //    ④ 内存：总字节受 SR_CACHE_MAX_BYTES(256MB) 的 LRU 约束（srCachePut 内），
+    //       超预算的旧产物被淘汰 —— 不限量跑也不会无限吃内存；
+    //    ⑤ 目录级硬清理：离开目录整批释放（switchSrCacheDir）。
     this.srQueueStarted = true;
     this.srQueue.length = 0;
     for (let i: number = 0; i < this.items.length; i++) {
-      if (this.srQueue.length >= SR_DIR_AUTORUN_MAX) {
-        break;
+      if (this.srQueue.length >= cap) {
+        break;                       // cap = Infinity（不限）时这里永不触发
       }
       const u: string = this.items[i].uri;
       if (srQueueWantedOf(u, this.srCache.get(u) !== undefined,
@@ -12048,10 +12053,19 @@ struct Index {
     if (this.srQueueTimer !== -1) {
       return;                      // 已有排队的下一拍，不重复
     }
+    // ★★★ 第二百四十三轮：**全部自动跑**之后必须加"给用户让路"的规则。
+    //
+    //  不限量时目录里可能有一百多张，逐张跑要好几分钟。若用户这时正在翻页 / 拖窗口，
+    //  后台仍按 120ms 一拍往前推，NPU 与主线程都会跟用户抢资源（体感是"翻页变卡"）。
+    //  规则：距上次用户操作不足 SR_QUEUE_USER_IDLE_MS 时**只延后、不取消**——
+    //  用户停手后自动继续，队列进度一点不丢。
+    const sinceInput: number = Date.now() - this.lastInputAt;
+    const delay: number = sinceInput < SR_QUEUE_USER_IDLE_MS
+      ? (SR_QUEUE_USER_IDLE_MS - sinceInput) : SR_QUEUE_YIELD_MS;
     this.srQueueTimer = setTimeout(() => {
       this.srQueueTimer = -1;
       this.stepSrQueue();
-    }, SR_QUEUE_YIELD_MS);
+    }, delay);
   }
 
   private stepSrQueue(): void {

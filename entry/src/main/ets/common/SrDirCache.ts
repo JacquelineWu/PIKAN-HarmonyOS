@@ -99,9 +99,23 @@ export function srQueueStartableOf(srMode: boolean, ioAllowed: boolean,
   return pendingCount > 0;
 }
 
-/** 当前目录里自动预跑的上限：不追求"一张不落"，避免几十张 × 每张数秒的 NPU 占用。
- *  超出上限的图仍然显示「可超分」标签，用户点击即可按需生成。 */
-export const SR_DIR_AUTORUN_MAX: number = 24;
+/** 当前目录里自动预跑的**上限**。
+ *
+ *  第二百四十三轮：用户明确要求「全部自动跑」⇒ 改为 **0 = 不限制**（整目录都跑）。
+ *  保留这个常量而不是删掉，有两个原因：
+ *    · 想恢复"只跑前 N 张"时，把数字改回去即可，不用再改三处调用点；
+ *    · 调用点统一用 srAutoRunLimitOf() 取值，0 与正数的语义集中在一处，不各写各的。
+ *
+ *  ⚠️ 不限量时的成本是真金白银的：每张 1~3 秒 NPU + 最多 36MB 缓存。
+ *     所以 pumpSrQueue 的「逐张让出主线程」和 srCachePut 的 LRU(256MB) 必须保留 ——
+ *     前者保证不卡 UI，后者保证内存不会无限涨（超预算的旧产物按 LRU 淘汰）。
+ */
+export const SR_DIR_AUTORUN_MAX: number = 0;
+
+/** 把「0 = 不限」翻译成可比较的计数上限（Infinity）。 */
+export function srAutoRunLimitOf(): number {
+  return SR_DIR_AUTORUN_MAX > 0 ? SR_DIR_AUTORUN_MAX : Number.POSITIVE_INFINITY;
+}
 
 /**
  * 生成失败的处理：**记入 skip 集合，不重试**。
