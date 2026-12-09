@@ -310,7 +310,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R232';
+const ESC_BUILD_TAG: string = 'R233';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -6328,7 +6328,11 @@ struct Index {
     this.refreshSrBadges();   // 第二百二十七轮：切图后重算左右两页的标签
     this.refreshSpread();
     this.scrollOnTap(idx);
+    // 第二百三十三轮：状态栏显式标出「超分辨模式已关」。
+    //  之前开关只藏在右键菜单里，关掉后界面毫无提示，而「可超分」标签照样显示，
+    //  用户点下去没反应也不知道为什么 —— 这个标记就是为了让这种状态可见。
     this.status = this.pageLabel() +
+      (this.srMode ? '' : '  · SR 模式已关') +
       (this.srTrace.length > 0 ? '  ⟨SR ' + this.srTrace + '⟩' : '');
     // LazyForEach 不会自动感知 selected 变化，通知数据源重取 @Prop（只重建可见的几行）
     this.dataSource.reload(this.rows);
@@ -12044,8 +12048,20 @@ struct Index {
    */
   private runSuperResNow(side: number): void {
     const uri: string = this.pageUriNow(side);
-    if (uri.length <= 0 || !this.srMode) {
+    if (uri.length <= 0) {
       return;
+    }
+    // ★★★ 第二百三十三轮：**「超分辨模式」总开关关着时，点击标签要自动开启并继续**。
+    //
+    //  实机症状「图标显示可超分，点了没任何响应」的真因就在这里：
+    //  原来这一行是 `if (uri.length <= 0 || !this.srMode) { return; }` ——
+    //     · 标签的显隐（srBadgeStateFor）**完全不看 srMode**，照样显示「可超分」；
+    //     · 点击却要求 srMode === true，否则**静默 return，一句话都不给**。
+    //  两者判定不一致，于是用户看到"能点但不理人"。
+    //  语义上：用户主动点「可超分」= 明确表达要超分，不该被一个藏在菜单里的
+    //  总开关拦住。这里自动把它拨到开（并给出可见的状态反馈）。
+    if (!this.srMode) {
+      this.setSuperResMode(true, this.cur);
     }
     if (this.srCache.get(uri) !== undefined) {
       return;                       // 已经有产物，无需重跑
@@ -15399,7 +15415,9 @@ struct Index {
     if (!on) {
       this.clearViewSrPx();
       this.clearSrCache();   // 第二百二十四轮：关掉模式时清空全部产物与队列
-      this.status = pmSwitchStatusOf(PM_ACT_SR, false, ESC_BUILD_TAG);
+      this.status = pmSwitchStatusOf(PM_ACT_SR, false, ESC_BUILD_TAG) +
+        '  · 点「可超分」标签会自动重新开启';
+      this.refreshSrBadges();
       return;
     }
     this.status = pmSwitchStatusOf(PM_ACT_SR, true, ESC_BUILD_TAG);
