@@ -288,7 +288,7 @@ import { PM_ACT_EXIF, PM_ACT_PROBE, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_A
   pmExifBadgeVisibleOf, pmPhotoReadyOf, pmExifPanelTitleOf, pmExifEmptyOf,
   pmRightHitOf, pmMenuHeightOf, pmMenuPosOf, pmMenuVisibleOf,
   pmMenuTitleOf, pmStatusOf,
-  PM_ACT_NAME, PM_ACT_FIT, PM_FIT_CONTAIN, PM_FIT_HEIGHT, PM_FIT_WIDTH,
+  PM_ACT_NAME, PM_ACT_FIT, PM_ACT_LOUPE, PM_FIT_CONTAIN, PM_FIT_HEIGHT, PM_FIT_WIDTH,
   pmFitOf, pmFitImageFitNameOf, pmFitLabelOf
 } from '../common/PictureMenu';
 // 第一百三十轮：适配方式的几何真值源（单页 / 并排同一套判据）。
@@ -310,7 +310,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R231';
+const ESC_BUILD_TAG: string = 'R232';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -5590,10 +5590,10 @@ struct Index {
       if (btn !== MouseButton.Left) {
         return;
       }
-      // 第七十六轮：仅预览区相片上左键 = toggle 放大镜（空态 / 文本预览 / 左栏一律不触发）。
-      if (pmPhotoReadyOf(this.viewPixelMap !== undefined, this.textMode)) {
-        this.applyLoupeToggle(true);
-      }
+      // ★★★ 第二百三十二轮：**左键不再切换放大镜**（用户要求）。
+      //  原来这里调 applyLoupeToggle(true)，点相片想拖动 / 双击切全屏时会顺手把放大镜打开，
+      //  与"预设关闭"的预期冲突。现在放大镜只由右键菜单的「放大镜」开关控制。
+      //  （pmPhotoReadyOf 的守卫意义随之消失；空态 / 文本态下菜单项同样可拨，行为一致。）
       // 左键单击仍不缩放：双击的 TapGesture 随后收口切全屏，
       // 双击第一下不会改变视图，onDoubleTapCanvas / undoLastClickZoom 也无需回退任何缩放。
       this.clickSnapZoom = -1;
@@ -5603,6 +5603,22 @@ struct Index {
 
   /** 第七十六轮：预览区相片上左键 toggle 放大镜总开关（纯函数驱动，预设关闭）。
    *  非左键事件一律保持原状；只在真正翻转时写 @State，避免每次 Move 触发无效刷新。 */
+  /** 第二百三十二轮：**显式设值**版放大镜开关（供右键菜单使用）。
+   *  applyLoupeToggle 是「翻转」语义（左键用），菜单需要「设成指定值」，
+   *  否则连点两次会与实际状态错位。两者共用同一段收口副作用。
+   */
+  private setLoupeEnabled(on: boolean): void {
+    if (this.loupeEnabled === on) {
+      return;
+    }
+    this.loupeEnabled = on;
+    if (!on) {
+      this.clearLoupeHiRes();
+    } else if (this.loupePane !== LOUPE_PANE_NONE && this.loupeHover) {
+      this.ensureLoupeHiRes(this.loupePane);
+    }
+  }
+
   private applyLoupeToggle(leftClick: boolean): void {
     const next: boolean = loupeEnabledAfterLeftClick(this.loupeEnabled, leftClick);
     if (next !== this.loupeEnabled) {
@@ -13079,7 +13095,7 @@ struct Index {
                 .fontSize(13)
                 .fontColor('#5a6272')
                 .margin({ top: 12 })
-              Text('双击或 F 进入全屏 · 左键放大镜 · 右键相片菜单 · 拖拽平移')
+              Text('双击或 F 进入全屏 · 右键相片菜单（含放大镜） · 拖拽平移')
                 .fontSize(11)
                 .fontColor('#454c5a')
                 .margin({ top: 6 })
@@ -15205,7 +15221,7 @@ struct Index {
     // AUTO 下竖图自动对开时开关同样显示「开」，用户看到的就是实际形态。
     const items: Array<PmMenuItem> = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
-      this.showImageName, this.fitMode);
+      this.showImageName, this.fitMode, true, this.loupeEnabled);
     const w: number = pmMenuWidthOf(this.lastRootW);
     // 选择器每次打开都是收起态 ⇒ 高度按 7 项算。
     const h: number = pmMenuHeightOf(items.length);
@@ -15238,6 +15254,10 @@ struct Index {
     }
     if (act === PM_ACT_NAME) {
       return this.showImageName;
+    }
+    // 第二百三十二轮：放大镜开关读实时状态（左键切换已移除，这是唯一的开关入口）。
+    if (act === PM_ACT_LOUPE) {
+      return this.loupeEnabled;
     }
     return false;
   }
@@ -15274,6 +15294,14 @@ struct Index {
       // 第一百二十九轮：显隐立刻生效（标签读的是这个 @State，下一帧就重绘）。
       this.showImageName = on;
       this.status = (on ? '已显示档案名' : '已隐藏档案名') + ' · ' + ESC_BUILD_TAG;
+    } else if (act === PM_ACT_LOUPE) {
+      // 第二百三十二轮：放大镜开关（预设关闭，只从菜单开）。
+      //  复用原有收口 applyLoupeToggle：它在真正翻转时才写 @State，
+      //  关闭时释放专用高清图源、开启时若鼠标已在页上则立即补解一档。
+      //  ⚠️ 这里必须传「目标值」而不是简单 toggle —— 否则连点两次菜单会和实际状态错位。
+      this.setLoupeEnabled(on);
+      this.status = (on ? '放大镜已开启（移入相片显示）' : '放大镜已关闭') +
+        ' · ' + ESC_BUILD_TAG;
     }
     this.clampPmMenu();
   }
@@ -15282,7 +15310,7 @@ struct Index {
   private refreshPmItems(): void {
     this.pmMenuItems = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
-      this.showImageName, this.fitMode);
+      this.showImageName, this.fitMode, true, this.loupeEnabled);
   }
 
   /** 第一百零七轮：点「功能名称」文字 = 拨同一个开关（第二处大热区）。 */

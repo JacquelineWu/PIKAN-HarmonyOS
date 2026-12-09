@@ -56,6 +56,11 @@ export const PM_ACT_NAME: string = 'pmName';
 /** 选择器：预览适配方式（等比 / 适高 / 适宽）。 */
 export const PM_ACT_FIT: string = 'pmFit';
 export const PM_LABEL_NAME: string = '显示档案名';
+/** 第二百三十二轮：放大镜开关。
+ *  背景：左键单击原本 toggle 放大镜，容易误触（点相片想拖动 / 双击切全屏时顺手就开了），
+ *  用户要求「预设关闭，且改由功能菜单显式开关」。左键切换已同步移除。 */
+export const PM_ACT_LOUPE: string = 'pmLoupe';
+export const PM_LABEL_LOUPE: string = '放大镜';
 export const PM_LABEL_FIT: string = '预览适配方式';
 
 /** 适配方式（选择器三选一，顺序即展示顺序）。 */
@@ -153,7 +158,8 @@ export interface PmMenuItem {
 export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
   fullscreen: boolean = false, srMode: boolean = true,
   srEnabled: boolean = true, nameOn: boolean = true,
-  fit: number = PM_FIT_CONTAIN, probeReady: boolean = true): Array<PmMenuItem> {
+  fit: number = PM_FIT_CONTAIN, probeReady: boolean = true,
+  loupeOn: boolean = false): Array<PmMenuItem> {
   return [
     { act: PM_ACT_EXIF, label: PM_LABEL_EXIF,
       checked: false, enabled: true, sw: false, kind: 'action' },
@@ -170,6 +176,10 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
     // 第一百二十九轮：新增控制项「显示档案名」固定排在最后，前面五项顺序 / 语义一字未改。
     // 第一百三十四轮：菜单里**不再出现「预览适配方式」文字**（下拉菜单已移除），
     // 适配方式改由用户手动选择 / 内部状态决定，菜单只保留 6 项。
+    // 第二百三十二轮：放大镜开关（预设关闭）。排在「显示档案名」之前：
+    // 它影响预览交互，比纯显示项更"主动"，放前面更符合从上到下的操作习惯。
+    { act: PM_ACT_LOUPE, label: PM_LABEL_LOUPE,
+      checked: loupeOn === true, enabled: true, sw: true, kind: 'toggle' },
     { act: PM_ACT_NAME, label: PM_LABEL_NAME,
       checked: nameOn !== false, enabled: true, sw: true, kind: 'toggle' }
   ];
@@ -183,25 +193,33 @@ export function pmItemCountOf(): number {
 /** 开关项的动作码（顺序即展示顺序）—— 「三个新功能 + 并排」共四项，全是开关。 */
 export function pmSwitchActsOf(): Array<string> {
   // 第一百二十九轮：新增「显示档案名」开关（选择器不是开关，不进这里）。
-  return [PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_NAME];
+  return [PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_LOUPE, PM_ACT_NAME];
 }
 
 /** 菜单顺序是否严格符合要求 —— 静态契约与 UI 共用的唯一判据。 */
 export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
-  // 第一百六十一轮：菜单 7 项（2 动作 + 5 开关），动作项排在开关前面。
-  return items.length === 7 &&
+  // 第二百三十二轮：菜单 8 项（2 动作 + 6 开关），动作项排在开关前面。
+  //  「放大镜」插在「全屏模式」与「显示档案名」之间（影响预览交互，排在纯显示项之前）。
+  return items.length === 8 &&
     items[0].act === PM_ACT_EXIF && items[0].sw === false &&
     items[1].act === PM_ACT_PROBE && items[1].sw === false &&
     items[2].act === PM_ACT_SPREAD && items[2].sw === true &&
     items[3].act === PM_ACT_SR && items[3].sw === true &&
     items[4].act === PM_ACT_SLIDE && items[4].sw === true &&
     items[5].act === PM_ACT_FULL && items[5].sw === true &&
-    items[6].act === PM_ACT_NAME && items[6].sw === true && items[6].kind === 'toggle';
+    items[6].act === PM_ACT_LOUPE && items[6].sw === true && items[6].kind === 'toggle' &&
+    items[7].act === PM_ACT_NAME && items[7].sw === true && items[7].kind === 'toggle';
 }
 
 /** 每个开关的默认状态（进入应用、未被用户拨动时的初始值）。
  *  这也是「实现说明」里那份默认态清单的唯一真值源，测试直接断言它。 */
 export function pmSwitchDefaultOf(act: string): boolean {
+  // 第二百三十二轮：放大镜**默认关**（用户要求"预设关闭，从菜单显式打开"）。
+  if (act === PM_ACT_LOUPE) {
+    // 与 InteractionPlan.LOUPE_DEFAULT_ENABLED 保持同值（这里不 import，
+    // 避免两个纯常量模块互相依赖；静态契约测试会断言两者一致）。
+    return false;
+  }
   // 显示档案名：默认开（R128 起标签本来就在显示；开关只是给它一个总闸）。
   if (act === PM_ACT_NAME) {
     return true;
