@@ -312,7 +312,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R240';
+const ESC_BUILD_TAG: string = 'R241';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -5290,6 +5290,18 @@ struct Index {
         this.scroller.scrollToIndex(this.rowOfItem(this.cur), false);
       }
     }
+    // ★★★ 第二百四十一轮：**这里必须重算超分标签**。
+    //
+    //  实机症状：「重新进入应用后，打开预览图时『可超分』按钮不显示」。
+    //  srBadgeL / srBadgeR 是 @State，初值 SR_BADGE_NONE，**唯一写入点是 refreshSrBadges()**。
+    //  而 refreshSrBadges 原来只在 select() / 切图 / 探测回调里调用 ——
+    //  **重启恢复走的是 applyItems → restoreIndex 这条链，一次都没经过 select()**
+    //  ⇒ 标签状态从头到尾停在 NONE ⇒ 按钮永远不出现。
+    //  （首次进入能显示，是因为用户点列表行会走 select()。）
+    //
+    //  放在 cur 定稿之后：此时 pageUriNow(0) 才返回真正要显示的那张，
+    //  否则会按上一张（或空串）算出错误的标签态。
+    this.refreshSrBadges();
     if (start >= 0) {
       this.resumeHint = ''; // 已经回到上次位置，空态提示不再需要
     }
