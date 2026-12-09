@@ -82,6 +82,36 @@ export function upReturnInvertOf(rowName: string, mark: string, rowKind: number,
 }
 
 /** 反色背景：非命中行逐字返回原色，保证其他列表项默认样式零改动。 */
+/**
+ * 第二百三十七轮：**按「返回前所在子目录名」反查它在 rows 里的行下标**。
+ *
+ * 用途：退出一层目录后，除了反色（纯视觉标记），还要把这个目录**设为选中**
+ *  （selRow），让反白高亮和"当前选中"落在同一行 —— 用户要求
+ * 「返回上级后立即高亮显示刚退出的那个目录，并保持选中」。
+ *
+ * 判据与 upReturnInvertOf 完全同源（名字严格相等 + 该行是目录类行），
+ * 保证"反色的那一行"和"被选中的那一行"永远不会是两行。
+ *
+ * @param names  各行显示名（rows[i].name）
+ * @param kinds  各行种类（rows[i].kind ?? 默认），长度与 names 对齐
+ * @param mark   返回前所在子目录名（upReturnMarkOf 的结果）
+ * @param folderKind/otherKind 由调用方传入 ROW_FOLDER / ROW_OTHER
+ * @returns 命中的行下标；无命中（mark 为空 / 名字不存在 / 只有非目录行）返回 -1
+ */
+export function upReturnRowIndexOf(names: Array<string>, kinds: Array<number>,
+  mark: string, folderKind: number, otherKind: number): number {
+  if (mark.length === 0 || names.length === 0) {
+    return -1;
+  }
+  const n: number = Math.min(names.length, kinds.length);
+  for (let i: number = 0; i < n; i++) {
+    if (upReturnInvertOf(names[i], mark, kinds[i], folderKind, otherKind)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export function upReturnBgOf(inverted: boolean, normalBg: string): string {
   return inverted ? UPRET_INVERT_BG : normalBg;
 }

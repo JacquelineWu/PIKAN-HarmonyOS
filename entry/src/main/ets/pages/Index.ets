@@ -84,7 +84,7 @@ import { rootReenterWantedOf, rootReenterFormsOf } from '../common/DirName';
 // 第五十九轮：往上层后「返回前所在子目录」反色标记的真值源。
 // 纯视觉标记，与 cur / select() / 目录链完全隔离；只在 browseUp 落地时设置。
 import { UPRET_NONE, upReturnMarkOf, upReturnRefreshOf,
-  upReturnClearOf, upReturnInvertOf } from '../common/UpReturn';
+  upReturnClearOf, upReturnInvertOf, upReturnRowIndexOf } from '../common/UpReturn';
 // 第六十轮：左栏「高亮项恒定完整可见」的纯函数真值源（零 SDK / 零 IO / 纯数值判定）。
 import { HV_NONE, HV_REVEAL, HV_KEY_INVALID, HV_ALIGN_AUTO,
   highlightRowOf, highlightSafeOf, highlightGuardKeyOf,
@@ -311,7 +311,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R236';
+const ESC_BUILD_TAG: string = 'R237';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -5729,6 +5729,37 @@ struct Index {
     return idx;
   }
 
+  /** ★★★ 第二百三十七轮：**落地父层后，把「刚退出的那个目录」设为选中**。
+   *
+   *  需求：退出一层目录返回上级后，反白高亮要立即落在"刚退出的那个目录"上，
+   *  并且它要**保持选中**（键盘继续按 ↑↓ 从它开始移动、回车打开的就是它）。
+   *
+   *  为什么必须单独做一步：`upReturnName` 只驱动**反色外观**（ArchiveRow.inverted），
+   *  与 `selRow` 完全独立 —— 于是会出现"反色在第 5 行、选中还在第 0 行"的错位。
+   *  这里按名字反查行下标并写成 selRow，两者从此同源（判据都走 upReturnInvertOf）。
+   *
+   *  找不到（名字不存在 / 目录已被改名 / rows 还是空）时 selRow 保持原值不误动，
+   *  绝不能因为反查失败就把选中重置到 0 行 —— 那比不对齐更让人困惑。
+   */
+  private selectUpReturnRow(): void {
+    const mark: string = this.upReturnName;
+    if (mark.length === 0 || this.rows.length === 0) {
+      return;
+    }
+    const names: Array<string> = [];
+    const kinds: Array<number> = [];
+    for (let i: number = 0; i < this.rows.length; i++) {
+      names.push(this.rows[i].name);
+      kinds.push(this.rows[i].kind ?? ROW_IMAGE);
+    }
+    const row: number = upReturnRowIndexOf(names, kinds, mark, ROW_FOLDER, ROW_OTHER);
+    if (row >= 0 && row < this.rows.length) {
+      this.selRow = row;
+      // 让它滚进可见区（复用 R60 的「高亮项恒定完整可见」收口，不另写一套滚动）。
+      this.armHighlightReveal('upReturn');
+    }
+  }
+
   /** 第十三轮：鼠标点选档案的滚动收口。
    *  一般点选零自动滚动（保持当前滚动位置与可见范围）；仅当所选档案是
    *  列表最顶端 / 最底端（或可见范围最顶 / 最底行）时才允许列表上下移动。
@@ -9649,6 +9680,12 @@ struct Index {
       // 自动高亮第一个档案；第一行可预览时 previewHighlightedRow 会立即显示预览。
       if (isRescan !== true && base !== prevBase) {
         this.autoSelectFirstRowOfDir();
+      } else if (this.upReturnName.length > 0) {
+        // 第二百三十七轮：**自动重扫 / 同层重排**（rows 可能整体换了顺序或增删了目录）
+        //  之后，按标记重新对齐选中行 —— 否则 selRow 还停在旧下标上，
+        //  反白（按名字算）与选中（按下标算）又会分家。
+        //  标记为空时什么都不做：普通重扫不该抢用户当前的选中位置。
+        this.selectUpReturnRow();
       }
       hilog.info(DOMAIN, TAG, 'openFolder done: %{public}d imgs, %{public}d rows, base=%{public}s',
         imgs.length, rows.length, base);
@@ -10447,6 +10484,8 @@ struct Index {
           // 默认样式不变。R28 越级护栏与 R38 重列举行为逐字不改。
           this.upReturnName = upReturnRefreshOf(this.upReturnName,
             upReturnMarkOf(fromName, true, false));
+          // 第二百三十七轮：反色之后把这一行设为选中（反白与选中同源，绝不落在两行）。
+          this.selectUpReturnRow();
           this.dataSource.reload(this.rows);
           this.status = '已进入「' + baseName(this.browseBase) + '」· 真实列举 ' +
             this.lastUpExploreNames + ' 项 · 点目录名进入';
@@ -10534,6 +10573,8 @@ struct Index {
       // 重建 —— 不依赖 @Prop 对虚拟化节点的刷新时机，确定性更强。
       this.upReturnName = upReturnRefreshOf(this.upReturnName,
         upReturnMarkOf(fromName, true, canUp));
+      // 第二百三十七轮：反色之后把这一行设为选中（反白与选中同源，绝不落在两行）。
+      this.selectUpReturnRow();
       this.dataSource.reload(this.rows);
       // 旧「最初选择」锚点作废：它指向好几层之前，留着会让下一次往上层越级。
       this.pickRootUri = '';
@@ -10640,6 +10681,8 @@ struct Index {
     // 其余行（'..' / 兄弟目录）逐字保持默认样式。
     this.upReturnName = upReturnRefreshOf(this.upReturnName,
       upReturnMarkOf(curName, true, true));
+    // 第二百三十七轮：反色之后把这一行设为选中（反白与选中同源，绝不落在两行）。
+    this.selectUpReturnRow();
     this.dataSource.reload(this.rows);
     this.browseBase = target;
     this.browseDir = parents.length > 0 ? parents[0] : target;
