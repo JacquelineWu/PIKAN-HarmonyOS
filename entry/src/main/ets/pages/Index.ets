@@ -166,7 +166,7 @@ import { KeyCode } from '@ohos.multimodalInput.keyCode';
 import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
   superResPlanOf, superResNeedEdgeOf, superResDisplayEdgeOf, superResAcceptOf, superResKeyOf,
   superResCandidateOf, superResDownscaleTargetOf, SuperResSize, SR_MAX_OUT_EDGE,
-  srPreviewRefreshOf,
+  srPreviewRefreshOf, srDirTargetEdgeOf,
   superResReasonOf } from '../common/SuperResPlan';
 // 第二百四十二轮：目录级超分缓存的判定规则（命中 / 失效 / 清理 / 去重 / 并发）
 import { SR_DIR_NONE, SR_DIR_AUTORUN_MAX, srAutoRunLimitOf, srDirEvictOf, srCacheBelongsTo,
@@ -319,7 +319,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R244';
+const ESC_BUILD_TAG: string = 'R245';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8428,6 +8428,21 @@ struct Index {
       this.setSrTrace('skip srMode=off');
       return;
     }
+    // ★★★ 第二百四十五轮：**命中缓存就直接用，别重跑推理**。
+    //
+    //  切回"已经超分过"的图时，原实现一路走到 enhance() 重跑一遍 ——
+    //  白烧一次 NPU（1~3 秒），用户还会看到画面从原图跳到超分图。
+    //  需求明确要求"再次进入或重复显示时优先使用缓存"，这里补上短路。
+    //  产物已在缓存里（含 viewSrPx 同一引用）时，autoRefreshAfterSuperRes 的
+    //  sameObject 判定也会让它不重复刷新，两边口径一致。
+    const cachedSr: image.PixelMap | undefined = this.srCacheGet(uri);
+    if (cachedSr !== undefined) {
+      this.autoRefreshAfterSuperRes(uri, cachedSr, Math.max(
+        Number(cachedSr.getImageInfoSync().size.width) || 0,
+        Number(cachedSr.getImageInfoSync().size.height) || 0));
+      this.setSrTrace('cache HIT | ' + this.srTrace);
+      return;
+    }
     // ★★★ 第二百一十七轮：**比较必须用「原图尺寸」，不能用「解码后的显示尺寸」**。
     //
     //  审计结论（本项目超分长期"看着有、其实不跑"的根因）：
@@ -12103,11 +12118,23 @@ struct Index {
     //    ⑤ 目录级硬清理：离开目录整批释放（switchSrCacheDir）。
     this.srQueueStarted = true;
     this.srQueue.length = 0;
+    // ★★★ 第二百四十五轮：**当前正在看的那张优先入队**。
+    //  原来严格按 items 顺序，用户点开第 50 张时它要排完前 49 张才轮到 —
+    //  体感就是"点了半天没反应，别的图倒先变了"。先把自己这张排到队首，
+    //  剩下的仍按列表顺序，既不丢任何一张也不会让用户干等。
+    const curUri: string = this.pageUriNow(0);
+    if (srQueueWantedOf(curUri, this.srCache.get(curUri) !== undefined,
+        this.srSkipUris.has(curUri), false)) {
+      this.srQueue.push(curUri);
+    }
     for (let i: number = 0; i < this.items.length; i++) {
       if (this.srQueue.length >= cap) {
         break;                       // cap = Infinity（不限）时这里永不触发
       }
       const u: string = this.items[i].uri;
+      if (u === curUri) {
+        continue;                    // 已在队首，别重复排
+      }
       if (srQueueWantedOf(u, this.srCache.get(u) !== undefined,
           this.srSkipUris.has(u), false)) {
         this.srQueue.push(u);
@@ -12168,9 +12195,14 @@ struct Index {
         this.pumpSrQueue();
         return;
       }
-      // 判据：用原图尺寸（srcW/srcH）算，值得跑才跑
-      const need: number = superResDisplayEdgeOf(e.srcW, e.srcH, this.fitFactorOf(e.w, e.h),
-        this.zoom, this.loupeDensityOf(), DISPLAY_HEADROOM);
+      // ★★★ 第二百四十五轮：**目录预跑改用固定目标档，不再看当前缩放**。
+      //
+      //  原口径 superResDisplayEdgeOf(...) 依赖 zoom / fit / 画布，等于问
+      //  "这张此刻需不需要更多像素"。用户不动缩放时，绝大多数图都会被判
+      //  `skip:enough` 直接跳过 —— 这正是"只有第一张自动超分、其它要手点"的根因。
+      //  需求要的是"为将来准备一份"，所以目标固定为 min(4096, 自身×2)：
+      //  只要图上屏能受益（倍率判据 SR_MIN_RATIO / SR_MAX_SRC_EDGE 仍生效）就跑。
+      const need: number = srDirTargetEdgeOf(e.srcW, e.srcH);
       const plan: SuperResPlan = superResPlanOf(e.srcW, e.srcH,
         need > 0 ? need : this.viewEdge());
       if (plan.action !== SR_RUN) {

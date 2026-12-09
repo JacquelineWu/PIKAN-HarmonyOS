@@ -290,6 +290,40 @@ export function superResPlanOf(srcW: number, srcH: number, needEdge: number): Su
  * 服务端理论上给出 2× 左右的真实像素，但也可能（能力不足 / 降级实现）返回原尺寸甚至更小。
  * 没有真实增益就直接丢掉、继续用原图 —— 「渲染放大」交给 GPU，至少不会更差。
  */
+/**
+ * ★★★ 第二百四十五轮：**目录预跑用的"固定目标长边"**（与当前缩放无关）。
+ *
+ * 需求：「进入目录后，目录内所有预览图都应自动触发超分，无需手动点按钮。」
+ *
+ * 原实现（R24x）里，后台队列用的是 `superResDisplayEdgeOf(...)` —— 它按**当前
+ * zoom / fit / 画布尺寸**算"这张此刻需要多少像素"。于是：
+ *   · 原图 3935、当前视野只用到 1952 → `plan=skip:enough` → **直接跳过不跑**；
+ *   · 用户不动缩放，整目录几乎全被判"够用"，
+ *     表现就是"只有第一张（或少数几张）自动超分了"。
+ *
+ * 目录预跑的正确口径不是"此刻需不需要"，而是"**这张图值不值得为将来准备一份**"：
+ * 用固定目标 = min(SR_MAX_OUT_EDGE, ceil(srcEdge × SR_DIR_TARGET_GAIN))，
+ * 即"按它自身的 2 倍准备，但不超过产物上限"。
+ *   · 源 1000 → 目标 2000（有真实增益，值得跑）；
+ *   · 源 2000 → 目标 4000（值得跑）；
+ *   · 源 3000 → 目标 4096（被上限截断，仍跑，因为 1:1 看时确实要更多像素）；
+ *   · 源 4000+ → 判据自身会因 SR_MIN_RATIO / SR_MAX_SRC_EDGE 挡掉，属预期。
+ *
+ * @returns 目标长边（>0）；源尺寸非法时返回 0
+ */
+export const SR_DIR_TARGET_GAIN: number = 2;
+
+export function srDirTargetEdgeOf(srcW: number, srcH: number): number {
+  const w: number = Number(srcW);
+  const h: number = Number(srcH);
+  if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) {
+    return 0;
+  }
+  const srcEdge: number = Math.max(w, h);
+  const want: number = Math.ceil(srcEdge * SR_DIR_TARGET_GAIN);
+  return want > SR_MAX_OUT_EDGE ? SR_MAX_OUT_EDGE : want;
+}
+
 export function superResAcceptOf(outW: number, outH: number, srcEdge: number,
   minGain: number = SR_MIN_GAIN, maxOutEdge: number = SR_MAX_OUT_EDGE): boolean {
   const outEdge: number = Math.max(Number(outW) || 0, Number(outH) || 0);
