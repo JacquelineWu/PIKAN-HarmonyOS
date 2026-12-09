@@ -168,6 +168,9 @@ import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
   superResCandidateOf, superResDownscaleTargetOf, SuperResSize, SR_MAX_OUT_EDGE,
   srPreviewRefreshOf,
   superResReasonOf } from '../common/SuperResPlan';
+// 第二百四十二轮：目录级超分缓存的判定规则（命中 / 失效 / 清理 / 去重 / 并发）
+import { SR_DIR_NONE, SR_DIR_AUTORUN_MAX, srDirEvictOf, srCacheBelongsTo,
+  srQueueWantedOf, srQueueStartableOf, srShouldSkipAfterFail } from '../common/SrDirCache';
 import { SuperResolutionService, SuperResOutcome, superResErrorHintOf, dumpProductPngForDiag } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
 // 本页只负责把它摆到预览框左上角，数值一个都不在此处硬编码。
@@ -312,7 +315,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R241';
+const ESC_BUILD_TAG: string = 'R242';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2046,6 +2049,14 @@ struct Index {
   private srCacheBytes: Map<string, number> = new Map<string, number>();
   /** LRU 顺序：越靠后越新（Map 保插入序，命中时先删后插即实现 LRU）。 */
   private srCacheTotal: number = 0;
+  /** 第二百四十二轮：**每条缓存归属的目录**（uri → dirKey）。
+   *  离开目录时按它筛选，只清该目录的产物 —— 避免"换个目录就把所有缓存都扔掉"。 */
+  private srCacheDir: Map<string, string> = new Map<string, string>();
+  /** 当前超分缓存所属的目录上下文（空串 = 图片列表态 / 无目录）。 */
+  private srCacheDirKey: string = SR_DIR_NONE;
+  /** 第二百四十二轮：预跑队列的**代际**。切目录时自增，
+   *  在途的解码 / 推理回调看到代际变化就直接丢弃（并发访问的作废手段）。 */
+  private srDirEpoch: number = 0;
   /** 待预跑的 uri 队列（后台逐张处理，不阻塞 UI）。 */
   private srQueue: Array<string> = [];
   private srQueueTimer: number = -1;
@@ -5266,6 +5277,10 @@ struct Index {
     // ⚠️ 2026-11-11 用户要求「不要 grey out、不能禁用」：本字段**不驱动按钮外观**，
     // 「往上层」恒为可点；非目录浏览态点击只会得到「请用选择文件夹」提示。
     this.canGoUp = canGoUpFrom(this.browseBase);
+    // ★★★ 第二百四十二轮：**目录上下文切换收口**（必须在 items / rows 就位之后、
+    //  解码落点之前调用）：这里 browseBase 已经是最新值，能准确判断"从哪个目录来到哪个目录"。
+    //  换目录 → 清旧目录产物 + 作废在途队列；同目录重扫 → 什么都不做，缓存继续有效。
+    this.switchSrCacheDir(this.browseBase);
     // 先算出落点再解码：否则会先按第 1 张解一遍、恢复时又解一遍，白白多一次大图解码
     const start: number = keepView ? -1 : this.restoreIndex(list);
     if (keepView) {
@@ -11873,7 +11888,78 @@ struct Index {
     }
     this.srCache.set(uri, px);
     this.srCacheBytes.set(uri, bytes);
+    // 第二百四十二轮：记下这条产物**属于哪个目录**，离开目录时才能精确清理。
+    this.srCacheDir.set(uri, this.srCacheDirKey);
     this.srCacheTotal += bytes;
+  }
+
+  /** ★★★ 第二百四十二轮：**清除某个目录名下的全部超分产物**。
+   *
+   *  需求「离开该目录或切换目录上下文时，清除该目录对应的超分缓存」。
+   *
+   *  只清归属匹配的条目（srCacheBelongsTo 全等比较），其它目录的产物原样保留 ——
+   *  否则"看一眼别的目录就回来"会把刚算好的几十张全扔掉，白跑几十秒 NPU。
+   *
+   *  同时清掉该目录的 skip 记录与队列残留，避免下次回来还被"上次失败"挡住。
+   */
+  private clearSrCacheForDir(dir: string): void {
+    if (dir.length === 0) {
+      return;
+    }
+    const victims: Array<string> = [];
+    this.srCacheDir.forEach((d: string, uri: string) => {
+      if (srCacheBelongsTo(d, dir)) {
+        victims.push(uri);
+      }
+    });
+    for (let i: number = 0; i < victims.length; i++) {
+      const uri: string = victims[i];
+      const px: image.PixelMap | undefined = this.srCache.get(uri);
+      const b: number = this.srCacheBytes.get(uri) ?? 0;
+      this.srCache.delete(uri);
+      this.srCacheBytes.delete(uri);
+      this.srCacheDir.delete(uri);
+      this.srCacheTotal -= b;
+      this.srSkipUris.delete(uri);
+      if (px !== undefined) {
+        try {
+          px.release();
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'sr dir evict release skipped');
+        }
+      }
+    }
+    hilog.info(DOMAIN, TAG, 'sr cache evicted %{public}d entries for dir=%{public}s',
+      victims.length, dir);
+  }
+
+  /** 第二百四十二轮：**目录上下文切换的唯一收口**（进入 / 返回 / 换目录都走它）。
+   *
+   *  做三件事：
+   *   ① 按 srDirEvictOf 判断要不要清旧目录的产物；
+   *   ② 代际自增 —— 在途的队列解码 / 推理回调看到代际变了就丢弃结果
+   *      （这是"并发访问"的处理手段：切目录后旧任务的结果一律作废）；
+   *   ③ 停掉旧队列，等新目录的 items 就位后由 startSrQueue 重新起。
+   *
+   *  @param newDir 新的目录键；空串 = 退回图片列表态
+   */
+  private switchSrCacheDir(newDir: string): void {
+    const oldDir: string = this.srCacheDirKey;
+    if (srDirEvictOf(oldDir, newDir)) {
+      this.clearSrCacheForDir(oldDir);
+    }
+    if (oldDir !== newDir) {
+      this.srDirEpoch++;             // 作废在途任务
+      this.srQueue.length = 0;
+      this.srQueueStarted = false;
+      if (this.srQueueTimer !== -1) {
+        clearTimeout(this.srQueueTimer);
+        this.srQueueTimer = -1;
+      }
+      this.srQueueTotal = 0;
+      this.srQueueRan = 0;
+    }
+    this.srCacheDirKey = newDir;
   }
 
   /** 第二百二十四轮：清空超分缓存（页面销毁 / 关闭超分模式）。 */
@@ -11887,6 +11973,7 @@ struct Index {
     });
     this.srCache.clear();
     this.srCacheBytes.clear();
+    this.srCacheDir.clear();       // 第二百四十二轮：目录归属一并清掉，否则残留脏映射
     this.srCacheTotal = 0;
     this.srQueue.length = 0;
     this.srSkipUris.clear();
@@ -11911,34 +11998,48 @@ struct Index {
    *   · 只读名单态 / 关闭超分模式时不启动。
    */
   private startSrQueue(): void {
-    if (this.srQueueStarted || !this.srMode) {
+    // 第二百四十二轮：前置条件抽成纯函数（模式开 / IO 允许 / 未启动 / 有活干）。
+    //  原来只判 srQueueStarted + srMode，漏了 IO 闸门的分支重复写。
+    const ioOk: boolean = bulkIoAllowed(this.restoreMode);
+    // 先算"还有多少张没缓存"，交给 srQueueStartableOf 判是否值得起
+    let pending: number = 0;
+    for (let i: number = 0; i < this.items.length && pending <= SR_DIR_AUTORUN_MAX; i++) {
+      const u: string = this.items[i].uri;
+      if (u.length > 0 && this.srCache.get(u) === undefined && !this.srSkipUris.has(u)) {
+        pending++;
+      }
+    }
+    if (!srQueueStartableOf(this.srMode, ioOk, this.srQueueStarted, pending)) {
       return;
     }
-    if (!bulkIoAllowed(this.restoreMode)) {
-      return;                      // 只读名单态：连原图都打不开，不做额外推理
-    }
+    // ★★★ 第二百四十二轮：**恢复"进入目录自动生成"**（R227 曾整体关闭）。
+    //
+    //  需求变更：进入 / 浏览目录时自动识别所有可超分图片并逐张生成缓存。
+    //  R227 关闭的理由（缩小显示时无收益 + NPU 与内存代价）仍然成立，
+    //  所以这里**不是无条件全量跑**，而是加了四道闸门：
+    //    ① 每目录最多 SR_DIR_AUTORUN_MAX(24) 张 —— 超出的仍显示「可超分」标签，
+    //       用户点击即按需生成（runSuperResNow 不走这道闸门）；
+    //    ② 逐张让出主线程（pumpSrQueue 的 SR_QUEUE_YIELD_MS）；
+    //    ③ 跳过已缓存 / 已判否（srQueueWantedOf，见 stepSrQueue）；
+    //    ④ 总字节数仍受 SR_CACHE_MAX_BYTES(256MB) 的 LRU 约束（srCachePut 内）；
+    //       另有 LRU 之外、目录级的硬清理（switchSrCacheDir）。
     this.srQueueStarted = true;
     this.srQueue.length = 0;
-    // ★★★ 第二百二十七轮：**不再自动全量预跑**。
-    //  实机数据表明：图片在屏幕上基本是缩小显示，此时超分物理上无可观测收益，
-    //  而几十张 × 1.1 秒的 NPU 占用 + 每张最多 36MB 缓存，代价明显。
-    //  改为「标签提示 + 用户点击才跑」（见 runSuperResNow）。
-    //  保留本方法与队列代码，便于将来做"前后 N 张"的受控预跑。
-    const autoQueue: boolean = false;
-    if (!autoQueue) {
-      this.srQueueStarted = false;
-      return;
-    }
     for (let i: number = 0; i < this.items.length; i++) {
+      if (this.srQueue.length >= SR_DIR_AUTORUN_MAX) {
+        break;
+      }
       const u: string = this.items[i].uri;
-      if (u.length > 0 && this.srCache.get(u) === undefined) {
+      if (srQueueWantedOf(u, this.srCache.get(u) !== undefined,
+          this.srSkipUris.has(u), false)) {
         this.srQueue.push(u);
       }
     }
     this.srQueueTotal = this.srQueue.length;
     this.srQueueRan = 0;
     this.srQueueSkipped = 0;
-    hilog.info(DOMAIN, TAG, 'sr queue start: %{public}d items', this.srQueue.length);
+    hilog.info(DOMAIN, TAG, 'sr queue start: %{public}d items dir=%{public}s',
+      this.srQueue.length, this.srCacheDirKey);
     this.pumpSrQueue();
   }
 
@@ -11958,15 +12059,23 @@ struct Index {
       this.srQueueStarted = false;
       return;
     }
+    // 第二百四十二轮：记下**本次出队所属的代际**。切目录时 srDirEpoch 自增，
+    //  下面每个异步回调先比对代际 —— 不一致说明用户已经离开了这个目录，
+    //  结果直接丢弃（并发访问的处理手段，也避免把旧目录产物写进新目录缓存）。
+    const myEpoch: number = this.srDirEpoch;
     const uri: string = this.srQueue.shift() as string;
-    if (uri.length === 0 || this.srCache.get(uri) !== undefined ||
-        this.srSkipUris.has(uri)) {
+    // 出队判据统一走 srQueueWantedOf（缓存命中 / 已判否 / 在飞 三种情况都跳过）
+    if (!srQueueWantedOf(uri, this.srCache.get(uri) !== undefined,
+        this.srSkipUris.has(uri), this.srBusyUri === uri)) {
       this.pumpSrQueue();
       return;
     }
     // 用该图自己的解码产物做输入（先解码到显示档位，避免超分吃原图爆内存）
     const edge: number = this.viewEdge();
     this.decodeTo(uri, edge).then((e: PreviewEntry | undefined) => {
+      if (myEpoch !== this.srDirEpoch) {
+        return;                    // 已切目录：结果作废（连 pump 都不做，新队列自己跑）
+      }
       if (e === undefined || e.px === undefined) {
         this.srSkipUris.add(uri);
         this.pumpSrQueue();
@@ -12003,9 +12112,25 @@ struct Index {
       }
       const svc: SuperResolutionService = this.srService;
       svc.enhance(e.px, SR_TIMEOUT_MS).then((out: SuperResOutcome) => {
+        if (myEpoch !== this.srDirEpoch) {
+          // 已切目录：产物无人认领，必须在这里释放，否则每切一次目录就漏一张大图
+          if (out.pixelMap !== undefined) {
+            try {
+              out.pixelMap.release();
+            } catch (err) {
+              hilog.warn(DOMAIN, TAG, 'sr queue stale release skipped');
+            }
+          }
+          return;
+        }
         const op: image.PixelMap | undefined = out.pixelMap;
         if (op === undefined) {
           hilog.info(DOMAIN, TAG, 'sr queue skip uri reason=%{public}s', out.reason);
+          // 第二百四十二轮：失败一律记入 skip（srShouldSkipAfterFail 统一判定），
+          //  避免同一张在队列里被反复重试 —— 用户仍可手动点击重跑。
+          if (srShouldSkipAfterFail(out.reason)) {
+            this.srSkipUris.add(uri);
+          }
           this.srQueueSkipped++;
           this.pumpSrQueue();
           return;
