@@ -33,6 +33,13 @@ export const PM_ACT_EXIF: string = 'pmExif';
 /** 第一百六十一轮：纯动作 —— 把「人脸检测送检图」导出到用户选的目录（实机排查用）。
  *  本机没有可用的 hdc，只能靠这个把它取出来；只在已有送检图时可用。 */
 export const PM_ACT_PROBE: string = 'pmProbe';
+/** 第二百五十五轮：**批量超分当前目录**（纯动作）。
+ *  · 扫描当前目录（不递归），按可配置门槛筛出"长边低于门槛"的图片；
+ *  · 逐张超分，结果写进同目录的 `*.sr.*` 缓存（绝不覆盖原图）；
+ *  · 缓存总上限 2GB，超限按"从旧到新"释放；
+ *  · 完整记录 成功 / 跳过 / 失败，损坏或无权限的文件不中断整批。
+ *  入口放在右键菜单而不是进入目录自动跑：一次可能跑几十秒，必须由用户决定。 */
+export const PM_ACT_BATCH: string = 'pmBatch';
 /** 以下四项都是「滑动开关」项：都表示一个持续状态，点一下翻转一次。 */
 export const PM_ACT_SPREAD: string = 'pmSpread';
 export const PM_ACT_SR: string = 'pmSr';
@@ -44,6 +51,7 @@ export const PM_ACT_FULL: string = 'pmFull';
 export const PM_LABEL_EXIF: string = '显示exif资料框';
 /** 第一百六十一轮：导出人脸检测送检图（排查用）。 */
 export const PM_LABEL_PROBE: string = '导出人脸检测图';
+export const PM_LABEL_BATCH: string = '批量超分本目录';
 export const PM_LABEL_SPREAD: string = '左右并排预览';
 export const PM_LABEL_SR: string = '超分辨模式';
 /** 第一百零七轮：开关项的文案是**固定功能名**，不再随状态改名
@@ -159,12 +167,14 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
   fullscreen: boolean = false, srMode: boolean = true,
   srEnabled: boolean = true, nameOn: boolean = true,
   fit: number = PM_FIT_CONTAIN, probeReady: boolean = true,
-  loupeOn: boolean = false): Array<PmMenuItem> {
+  loupeOn: boolean = false, batchReady: boolean = true): Array<PmMenuItem> {
   return [
     { act: PM_ACT_EXIF, label: PM_LABEL_EXIF,
       checked: false, enabled: true, sw: false, kind: 'action' },
     { act: PM_ACT_PROBE, label: PM_LABEL_PROBE,
       checked: false, enabled: probeReady, sw: false, kind: 'action' },
+    { act: PM_ACT_BATCH, label: PM_LABEL_BATCH,
+      checked: false, enabled: batchReady !== false, sw: false, kind: 'action' },
     { act: PM_ACT_SPREAD, label: PM_LABEL_SPREAD,
       checked: spreadOn === true, enabled: true, sw: true, kind: 'toggle' },
     { act: PM_ACT_SR, label: PM_LABEL_SR,
@@ -185,7 +195,7 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
   ];
 }
 
-/** 菜单项数（第一百三十四轮起恒 6：1 动作 + 5 开关，无选择器行）。 */
+/** 菜单项数（第二百五十五轮起恒 9：3 动作 + 6 开关）。 */
 export function pmItemCountOf(): number {
   return pmItemsOf().length;
 }
@@ -198,17 +208,20 @@ export function pmSwitchActsOf(): Array<string> {
 
 /** 菜单顺序是否严格符合要求 —— 静态契约与 UI 共用的唯一判据。 */
 export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
-  // 第二百三十二轮：菜单 8 项（2 动作 + 6 开关），动作项排在开关前面。
-  //  「放大镜」插在「全屏模式」与「显示档案名」之间（影响预览交互，排在纯显示项之前）。
-  return items.length === 8 &&
+  // 第二百五十五轮：菜单 9 项（**3 动作** + 6 开关）。
+  //  新增「批量超分本目录」为纯动作，紧跟「导出人脸检测图」——三个动作项集中在顶部，
+  //  后面才是六个开关，符合"先命令、后状态"的阅读顺序。
+  //  「放大镜」仍插在「全屏模式」与「显示档案名」之间（影响预览交互，排在纯显示项之前）。
+  return items.length === 9 &&
     items[0].act === PM_ACT_EXIF && items[0].sw === false &&
     items[1].act === PM_ACT_PROBE && items[1].sw === false &&
-    items[2].act === PM_ACT_SPREAD && items[2].sw === true &&
-    items[3].act === PM_ACT_SR && items[3].sw === true &&
-    items[4].act === PM_ACT_SLIDE && items[4].sw === true &&
-    items[5].act === PM_ACT_FULL && items[5].sw === true &&
-    items[6].act === PM_ACT_LOUPE && items[6].sw === true && items[6].kind === 'toggle' &&
-    items[7].act === PM_ACT_NAME && items[7].sw === true && items[7].kind === 'toggle';
+    items[2].act === PM_ACT_BATCH && items[2].sw === false && items[2].kind === 'action' &&
+    items[3].act === PM_ACT_SPREAD && items[3].sw === true &&
+    items[4].act === PM_ACT_SR && items[4].sw === true &&
+    items[5].act === PM_ACT_SLIDE && items[5].sw === true &&
+    items[6].act === PM_ACT_FULL && items[6].sw === true &&
+    items[7].act === PM_ACT_LOUPE && items[7].sw === true && items[7].kind === 'toggle' &&
+    items[8].act === PM_ACT_NAME && items[8].sw === true && items[8].kind === 'toggle';
 }
 
 /** 每个开关的默认状态（进入应用、未被用户拨动时的初始值）。
@@ -243,6 +256,9 @@ export function pmLabelOf(act: string): string {
   }
   if (act === PM_ACT_PROBE) {
     return PM_LABEL_PROBE;
+  }
+  if (act === PM_ACT_BATCH) {
+    return PM_LABEL_BATCH;
   }
   if (act === PM_ACT_SPREAD) {
     return PM_LABEL_SPREAD;

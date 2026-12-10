@@ -175,6 +175,10 @@ import { SR_DIR_NONE, SR_DIR_AUTORUN_MAX, srAutoRunLimitOf, srDirEvictOf, srCach
 import { BK_NONE, BK_CLOSE_EXIF, BK_CLOSE_MENU, BK_EXIT_FULL, BK_UP_DIR,
   BackKeyState, backKeyActionOf, backKeyShouldRunOf, isThumbBackButton,
   BK_MIN_INTERVAL_MS } from '../common/BackKeyPlan';
+// 第二百五十五轮：批量超分（目录扫描 + 2GB 缓存管理）
+import { BatchSuperResService, BatchDirOutcome } from '../services/BatchSuperResService';
+import { BatchSrConfig, BatchSummary, BatchItemResult, batchSummaryTextOf,
+  BSR_OK, BSR_SKIP_BIG, BATCH_SR_DEFAULTS } from '../common/BatchSuperRes';
 import { SuperResolutionService, SuperResOutcome, superResErrorHintOf, dumpProductPngForDiag } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
 // 本页只负责把它摆到预览框左上角，数值一个都不在此处硬编码。
@@ -287,7 +291,7 @@ import { FC_ACT_OPEN, FC_ACT_DETAIL, FC_ACT_REVEAL, FC_ACT_COPY_PATH, FC_ACT_COP
   FcMenuItem, FcMenuPos } from '../common/FileContextMenu';
 // 第七十六轮：预览区「相片右键菜单 / EXIF 图标 / EXIF 资料框 / 预览模式」唯一真值源。
 // 第一百零七轮：菜单改为「1 个动作 + 4 个滑动开关」，本文件只负责渲染与接线。
-import { PM_ACT_EXIF, PM_ACT_PROBE, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
+import { PM_ACT_EXIF, PM_ACT_PROBE, PM_ACT_BATCH, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY,
   PM_MENU_W, PM_MENU_ITEM_H, PM_MENU_TITLE_H, PM_MENU_PAD_V, PM_MENU_PAD_H,
   PM_SWITCH_W, PM_SWITCH_H, PM_SWITCH_GAP,
@@ -319,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R254';
+const ESC_BUILD_TAG: string = 'R255';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2091,6 +2095,12 @@ struct Index {
   // ⚠️ 必须是 @State：只有 @State 变化才会让 build() 重跑，
   //    进而用新的 rev 去调用 previewImage → 触发它重建。
   @State srBadgeRev: number = 0;
+  /** 第二百五十五轮：批量超分是否在跑（挡住重复点击 / 并发两批）。 */
+  private batchBusy: boolean = false;
+  /** 批量超分配置（门槛 / 缓存后缀 / 格式）。改这里即可调门槛与命名。 */
+  private batchCfg: BatchSrConfig = BATCH_SR_DEFAULTS;
+  /** 上一批的逐张明细（诊断用，进 hilog；不放状态栏避免过长）。 */
+  private batchLastReport: string = '';
   /** 待预跑的 uri 队列（后台逐张处理，不阻塞 UI）。 */
   private srQueue: Array<string> = [];
   private srQueueTimer: number = -1;
@@ -15239,6 +15249,75 @@ struct Index {
   // ==================================================================
 
   /** 记一次用户输入。空闲闸门只认这个时刻，绝不让后台扫描抢正常操作。 */
+  /** ★★★ 第二百五十五轮：**批量超分当前目录**。
+   *
+   *  需求：扫描同目录（不递归）→ 按门槛筛（长边 < minEdge 才处理）→ 逐张超分 →
+   *  写 `*.sr.*` 缓存（不覆盖原图）→ 命中跳过 → 2GB 上限按"从旧到新"释放 →
+   *  完整记录成功/跳过/失败，损坏或无权限的文件不中断整批。
+   *
+   *  为什么由右键菜单手动触发、不做成"进目录自动跑"：
+   *  一个目录几十张、每张 1~3 秒，自动跑会让用户莫名等几分钟并占满 NPU；
+   *  批量是**明确的一次性任务**，交给用户主动发起。
+   *
+   *  ⚠ 只处理目录浏览态（browseBase 非空）：图片列表态没有"同一目录"的语义。
+   *  ⚠ 运行期间用 batchBusy 挡住重复点击（避免并发跑两批）。
+   */
+  private runBatchSuperRes(): void {
+    this.markUserActive();
+    if (this.batchBusy) {
+      this.status = '批量超分正在进行中，请稍候';
+      return;
+    }
+    if (this.browseBase.length === 0) {
+      this.status = '批量超分需要先进入一个目录（用「选择文件夹」打开）';
+      return;
+    }
+    if (!bulkIoAllowed(this.restoreMode)) {
+      this.status = '只读名单态下不执行批量超分，请重新授权目录';
+      return;
+    }
+    this.batchBusy = true;
+    const dir: string = this.browseBase;
+    this.status = '批量超分中…（' + baseName(dir) + '）';
+    hilog.info(DOMAIN, TAG, 'batch sr start dir=%{public}s', dir);
+    const svc: BatchSuperResService = new BatchSuperResService();
+    svc.runDir(dir, this.batchCfg).then((out: BatchDirOutcome): void => {
+      this.batchBusy = false;
+      const sum: string = batchSummaryTextOf(out.status);
+      const cap: string = ' · 缓存 ' + (out.cacheBytes / (1024 * 1024)).toFixed(1) + 'MB/2048MB';
+      const ev: string = out.evictedCount > 0
+        ? ' · 释放 ' + out.evictedCount + ' 张旧缓存' : '';
+      const rej: string = out.capRejected > 0 ? ' · ' + out.capRejected + ' 张超上限未写' : '';
+      this.status = '批量超分完成：' + sum + cap + ev + rej;
+      this.batchLastReport = this.batchReportOf(out.status);
+      hilog.info(DOMAIN, TAG, 'batch sr done %{public}s', this.batchLastReport);
+    }).catch((e: BusinessError): void => {
+      this.batchBusy = false;
+      const code: number = e !== undefined ? (e.code | 0) : -1;
+      this.status = '批量超分异常终止（code=' + code + '）';
+      hilog.error(DOMAIN, TAG, 'batch sr threw code=%{public}d', code);
+    });
+  }
+
+  /** 把逐张结果压成一行可读报告（最多列前 6 条问题，避免状态栏爆掉）。 */
+  private batchReportOf(sum: BatchSummary): string {
+    const parts: Array<string> = [];
+    let shown: number = 0;
+    for (let i: number = 0; i < sum.items.length; i++) {
+      const it: BatchItemResult = sum.items[i];
+      if (it.status === BSR_OK || it.status === BSR_SKIP_BIG) {
+        continue;
+      }
+      if (shown >= 6) {
+        parts.push('…');
+        break;
+      }
+      parts.push(it.name + ':' + it.reason);
+      shown++;
+    }
+    return parts.length > 0 ? parts.join(' | ') : '全部成功';
+  }
+
   private markUserActive(): void {
     this.lastInputAt = Date.now();
   }
@@ -15975,6 +16054,11 @@ struct Index {
     // 第一百六十一轮：两个纯动作（EXIF / 导出送检图）从这里分发，开关项仍走 onPmSwitch。
     if (act === PM_ACT_PROBE) {
       this.exportFaceProbe();
+      return;
+    }
+    // 第二百五十五轮：**批量超分当前目录**（纯动作，不改变任何开关状态）。
+    if (act === PM_ACT_BATCH) {
+      this.runBatchSuperRes();
       return;
     }
     if (act !== PM_ACT_EXIF) {
