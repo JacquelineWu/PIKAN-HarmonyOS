@@ -319,7 +319,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R252';
+const ESC_BUILD_TAG: string = 'R253';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2081,6 +2081,16 @@ struct Index {
    *  用于连按 / 长按闸门：同一颗键的 Press 与 Release 都到达，且系统对长按
    *  可能重复派发 Press —— 不设间隔会一次退好几层。 */
   private lastBackKeyAt: number = 0;
+  /** 第二百五十三轮：**超分标签的重绘信号**（照抄 faceRev 的成熟做法）。
+   *
+   *  R250 把 srBadgeL 作为 previewImage 的参数传下去，实测仍不刷新 ——
+   *  说明"参数值变化"这条链在某些情况下并不能稳定驱动嵌套 @Builder 重建。
+   *  本项目里**已被反复验证有效**的机制是 faceRev：一个单调递增的计数，
+   *  作为参数传进 builder，每次自增必触发重建（见 faceBoxLayer 的注释）。
+   *  这里照同样办法：标签值一变就 srBadgeRev++，作为 previewImage 的第 4 个参数。 */
+  // ⚠️ 必须是 @State：只有 @State 变化才会让 build() 重跑，
+  //    进而用新的 rev 去调用 previewImage → 触发它重建。
+  @State srBadgeRev: number = 0;
   /** 待预跑的 uri 队列（后台逐张处理，不阻塞 UI）。 */
   private srQueue: Array<string> = [];
   private srQueueTimer: number = -1;
@@ -8566,6 +8576,14 @@ struct Index {
           ' cost=' + out.elapsedMs + 'ms | ' + this.srTrace);
         hilog.info(DOMAIN, TAG, 'sr skip reason=%{public}s cost=%{public}dms',
           out.reason, out.elapsedMs);
+        // 第二百五十三轮：**失败回退 —— 清掉"已超分"标记**。
+        //  场景：这张之前超分成功过（viewSrPx 还在），用户改了缩放触发重算，
+        //  这次失败。若不清，标签会一直显示「超分辨率」而画面是原图 —— 骗人。
+        //  清掉产物与 keyDone，让标签如实回到「可超分」，用户可再点一次重试。
+        if (this.viewSrUri === uri) {
+          this.clearViewSrPx();
+          this.refreshSrBadges();
+        }
         return;
       }
       let oi: image.ImageInfo | undefined = undefined;
@@ -12775,11 +12793,18 @@ struct Index {
   private refreshSrBadges(): void {
     const l: number = this.srBadgeStateFor(this.pageUriNow(0));
     const r: number = this.srBadgeStateFor(this.pageUriNow(1));
+    let changed: boolean = false;
     if (this.srBadgeL !== l) {
       this.srBadgeL = l;
+      changed = true;
     }
     if (this.srBadgeR !== r) {
       this.srBadgeR = r;
+      changed = true;
+    }
+    // 第二百五十三轮：值真的变了才自增重绘信号（零变化时不自增，避免无谓重建）。
+    if (changed) {
+      this.srBadgeRev++;
     }
   }
 
@@ -12813,7 +12838,7 @@ struct Index {
    *  未超分时整个 Row 都不渲染（`if` 条件渲染），不是 opacity 0 的透明占位：
    *  既不占位、也不可能被点到、更不会在无障碍树里留一个空标签。 */
   @Builder
-  srBadgeLayer(side: number, badge: number) {
+  srBadgeLayer(side: number, badge: number, rev: number) {
     // ★★★ 第二百一十八轮：与 R216 名条同一条规则 —— **动态值不进 @Builder 参数**。
     //  原先是 srBadgeLayer(uri)，uri 按值传入；虽然内部还读 viewSrPx 等 @State
     //  （这些一变会触发重建），但 uri 本身不保证随之刷新 ⇒
@@ -12989,7 +13014,7 @@ struct Index {
    *  （`const pm = this.viewPixelMap` 会报 "Only UI component syntax can be written here"），
    *  因此这里直接读状态字段、用 `!` 做非空断言。 */
   @Builder
-  previewImage(side: number, half: boolean, badge: number) {
+  previewImage(side: number, half: boolean, badge: number, rev: number) {
     // ★★★ 第二百三十一轮：**uri / token 不再作为 @Builder 参数**。
     //
     //  ArkUI 的 @Builder 对普通参数是**按值传递**，参数变化不会驱动 builder 重建
@@ -13121,7 +13146,12 @@ struct Index {
       // 但在放大镜之前 —— 放大镜是「用户正在用的工具」，不该被一枚标签挡住。
       // 标记不透明度恒为 1，不参与幻灯片淡化：它标的是「这一张是超分图」这个事实，
       // 若是跟着淡出层一起淡，反而会在过场里闪一下。
-      this.srBadgeLayer(0, badge);
+      // 第二百五十三轮：**双保险**。
+      //  · badge / rev 走参数（参数变 → builder 重建）；
+      //  · 同时把 this.srBadgeRev 直接读进调用参数（与 faceBoxLayer 完全同款，
+      //    在 previewImage 作用域内建立对 @State 的读取依赖）——
+      //    实机证明 faceRev 这条链是**可靠**的，这里照抄而不是另创机制。
+      this.srBadgeLayer(0, badge, rev);
 
       // 第十四轮：放大镜浮层排在最后一层（z 序最高），按左页 pane 独立判定。
       this.loupeLayer(LOUPE_PANE_LEFT, this.pageUriNow(side), half);
@@ -13614,7 +13644,7 @@ struct Index {
                 Row() {
                   // 第一百二十五轮：两页各自传入**自己那张**的 uri ——
                   // 名条按它反查 items 里的名字，所以「名称 ↔ 图片」天然一一对应。
-                  this.previewImage(0, true, this.srBadgeL)
+                  this.previewImage(0, true, this.srBadgeL, this.srBadgeRev)
                   this.rightPageImage(this.items[this.spreadB].uri, true)
                 }
                 // 第一百三十轮：并排整组同样铺满画布，两页宽度由 PreviewFit 统一给出：
@@ -13627,7 +13657,7 @@ struct Index {
                 .justifyContent(FlexAlign.Center)
                 .alignItems(VerticalAlign.Center)
               } else {
-                this.previewImage(0, false, this.srBadgeL)
+                this.previewImage(0, false, this.srBadgeL, this.srBadgeRev)
               }
             }
             // 第一百三十轮：外层固定铺满画布（不再按适配方式改高度）。
