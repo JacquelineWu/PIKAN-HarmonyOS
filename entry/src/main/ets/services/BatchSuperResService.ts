@@ -137,7 +137,30 @@ function deleteQuietly(path: string): boolean {
  *   const out = await svc.runDir(dirPath, { minEdge: 2048 });
  */
 export class BatchSuperResService {
-  private sr: SuperResolutionService = new SuperResolutionService();
+  /** 第二百六十一轮：**默认复用调用方传进来的那个服务实例**，不再自己 new。
+   *
+   *  实机教训（第 3 次"单张成功、批量失败"）：
+   *  界面单张用的是一份长期存活的 `SuperResolutionService`，它内部已经
+   *  `ImageSRAnalyzer.create()` 成功、持有一个 analyzer 实例；
+   *  而批量这里 `new SuperResolutionService()` 是**另一个独立实例**，
+   *  它的 ensureReady() 会**再 create() 一次** —— 同一进程内重复创建
+   *  ImageSRAnalyzer 会失败或与已有实例冲突，process() 时抛 1018700001（服务异常）。
+   *  这与"解码选项"无关（R260 已对齐），纯粹是**两个实例抢同一个独占能力**。
+   *  所以改成由调用方注入既有实例；未注入时才自己 new（保持独立可用）。 */
+  private sr: SuperResolutionService | undefined = undefined;
+
+  /** 注入已初始化的超分服务（推荐：传界面上那份单例）。 */
+  useSrService(svc: SuperResolutionService): void {
+    this.sr = svc;
+  }
+
+  /** 取服务（未注入时才建一个自己的）。 */
+  private srOf(): SuperResolutionService {
+    if (this.sr === undefined) {
+      this.sr = new SuperResolutionService();
+    }
+    return this.sr;
+  }
   /** 第二百六十轮：**可注入的解码器**。
    *
    *  由来：单张超分（界面）能成功、批量却报服务异常 —— 差别在解码产物。
@@ -195,11 +218,12 @@ export class BatchSuperResService {
     //  5 张就是 40 秒，用户以为程序卡死。
     //  这里先做一次 ensureReady()：不可用就**立刻**给结论，
     //  每张图记一条"服务不可用"（保持逐张可追溯），整个过程不到 1 秒。
-    const ready: boolean = await this.sr.ensureReady();
+    const srSvc: SuperResolutionService = this.srOf();
+    const ready: boolean = await srSvc.ensureReady();
     if (!ready) {
       const why: string = superResErrorHintOf(
-        this.sr.initErrorReason().length > 0
-          ? this.sr.initErrorReason()
+        srSvc.initErrorReason().length > 0
+          ? srSvc.initErrorReason()
           : 'error:1018700001');
       hilog.warn(DOMAIN, TAG, 'sr unavailable, skip whole batch: %{public}s', why);
       for (let i2: number = 0; i2 < names.length; i2++) {
@@ -489,8 +513,27 @@ export class BatchSuperResService {
       if (px === undefined) {
         return { pixelMap: undefined, reason: 'decode', elapsedMs: 0 };
       }
-      const o1: SuperResOutcome = await this.sr.enhance(px, timeoutMs);
+      // 第二百六十一轮：**把输入的像素格式打进失败原因**，一次实机就能定位。
+      //  单张成功/批量失败的差异只可能在 px 的形态（尺寸/格式/位深/色彩空间），
+      //  靠猜已经猜了两轮，不如让程序自己报出来。
+      let shape: string = '';
+      try {
+        const ii: image.ImageInfo = px.getImageInfoSync();
+        const w0: number = ii.size !== undefined ? Number(ii.size.width) : 0;
+        const h0: number = ii.size !== undefined ? Number(ii.size.height) : 0;
+        shape = w0 + 'x' + h0 + ' fmt=' + (ii.pixelFormat !== undefined ? ii.pixelFormat : -1) +
+          ' al=' + (ii.alphaType !== undefined ? ii.alphaType : -1) +
+          ' hdr=' + (ii.isHdr === true ? 1 : 0);
+      } catch (e) {
+        shape = 'info-fail';
+      }
+      const o1: SuperResOutcome = await this.srOf().enhance(px, timeoutMs);
       this.releasePx(px);
+      if (o1.pixelMap === undefined) {
+        // 失败时把输入形态附在 reason 后面（success 时保持干净）
+        return { pixelMap: undefined, reason: o1.reason + ' in=' + shape,
+          elapsedMs: o1.elapsedMs };
+      }
       return o1;
     }
     // ② 没有注入时退回内置解码
@@ -530,7 +573,7 @@ export class BatchSuperResService {
     if (px === undefined) {
       return { pixelMap: undefined, reason: 'decode', elapsedMs: 0 };
     }
-    const out: SuperResOutcome = await this.sr.enhance(px, timeoutMs);
+    const out: SuperResOutcome = await this.srOf().enhance(px, timeoutMs);
     this.releasePx(px);
     return out;
   }
