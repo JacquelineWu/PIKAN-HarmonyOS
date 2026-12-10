@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R255';
+const ESC_BUILD_TAG: string = 'R256';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -566,6 +566,9 @@ const SR_QUEUE_YIELD_MS: number = 120;
 /** 第二百四十三轮：用户操作后多久内**不推进后台超分队列**（让路给预览）。
  *  只延后不取消：用户停手后队列自动续上，进度不丢。 */
 const SR_QUEUE_USER_IDLE_MS: number = 600;
+/** 第二百五十六轮：进入目录后，等多久再自动跑批量超分。
+ *  刚进目录时 items 还在陆续就位、预览也在解码，立刻扫描会漏图并抢 IO。 */
+const BATCH_AUTO_DELAY_MS: number = 1200;
 /** 第九十六轮：幻灯片交叉淡化的总时长与每步间隔（步数真值源在 common/SlideFade.ts）。
  *  420ms：短于 3s 间隔的 1/6，用户读完一张的时间不受影响；又足够长到「看得出是淡入淡出」
  *  而不是「跳一下」。 */
@@ -2101,6 +2104,12 @@ struct Index {
   private batchCfg: BatchSrConfig = BATCH_SR_DEFAULTS;
   /** 上一批的逐张明细（诊断用，进 hilog；不放状态栏避免过长）。 */
   private batchLastReport: string = '';
+  /** 第二百五十六轮：**自动批量**的"上次已处理的目录"。
+   *  同一个目录只在**首次进入**时自动跑一次；重复 applyItems（保位刷新 /
+   *  预载完成 / 尺寸变化都会重进）绝不重复跑 —— 否则一张图会被反复超分。 */
+  private batchAutoDir: string = '';
+  /** 自动批量的延时器（等目录内容稳定后再扫，避开刚进目录时的抖动）。 */
+  private batchAutoTimer: number = -1;
   /** 待预跑的 uri 队列（后台逐张处理，不阻塞 UI）。 */
   private srQueue: Array<string> = [];
   private srQueueTimer: number = -1;
@@ -5326,6 +5335,14 @@ struct Index {
     //  解码落点之前调用）：这里 browseBase 已经是最新值，能准确判断"从哪个目录来到哪个目录"。
     //  换目录 → 清旧目录产物 + 作废在途队列；同目录重扫 → 什么都不做，缓存继续有效。
     this.switchSrCacheDir(this.browseBase);
+    // ★★★ 第二百五十六轮：**进入目录即自动批量超分**（需求原话"自动扫描同一目录中的图片"）。
+    //  用户反馈：上一轮把它做成右键菜单项，但预期是"选好目录就自动跑"。
+    //  规则（三条，避免失控）：
+    //    · 只在**目录浏览态**（browseBase 非空）触发；
+    //    · **同一目录只自动跑一次**（batchAutoDir 记名）—— applyItems 会被
+    //      保位刷新 / 预载完成 / 尺寸变化反复调用，不去重会把整目录跑很多遍；
+    //    · **延时 1.2s** 再扫：刚进目录时 items 还在陆续就位，立刻扫容易漏图/抢 IO。
+    this.scheduleAutoBatch(this.browseBase);
     // 先算出落点再解码：否则会先按第 1 张解一遍、恢复时又解一遍，白白多一次大图解码
     const start: number = keepView ? -1 : this.restoreIndex(list);
     if (keepView) {
@@ -15249,6 +15266,41 @@ struct Index {
   // ==================================================================
 
   /** 记一次用户输入。空闲闸门只认这个时刻，绝不让后台扫描抢正常操作。 */
+  /** ★★★ 第二百五十六轮：**进入目录后自动批量超分**（去重 + 延时）。
+   *
+   *  为什么必须去重：applyItems 会被"保位刷新 / 预载完成 / 画布尺寸变化 /
+   *  目录轮询"反复调用，每次都跑批的话，同一个目录会被执行几十遍，
+   *  每遍都去解码 + 推理 —— 既慢又费电，还会和预览抢 IO。
+   *  所以用 batchAutoDir 记住"这个目录已经自动处理过"，同目录不再重复。
+   *
+   *  @param dir 当前目录的**文件系统路径**；空串 = 非目录态，不触发
+   */
+  private scheduleAutoBatch(dir: string): void {
+    if (dir.length === 0) {
+      return;
+    }
+    if (dir === this.batchAutoDir) {
+      return;                      // 这个目录已经自动跑过（或正在排队）
+    }
+    if (!bulkIoAllowed(this.restoreMode)) {
+      return;                      // 只读名单态：连原图都打不开，不批量
+    }
+    // 先占名，避免延时窗口内多次 applyItems 重复排定时器
+    this.batchAutoDir = dir;
+    if (this.batchAutoTimer !== -1) {
+      clearTimeout(this.batchAutoTimer);
+      this.batchAutoTimer = -1;
+    }
+    this.batchAutoTimer = setTimeout(() => {
+      this.batchAutoTimer = -1;
+      // 延时到点再校验一次：期间用户可能已经切到别的目录
+      if (this.browseBase !== dir) {
+        return;
+      }
+      this.runBatchSuperRes(true);
+    }, BATCH_AUTO_DELAY_MS);
+  }
+
   /** ★★★ 第二百五十五轮：**批量超分当前目录**。
    *
    *  需求：扫描同目录（不递归）→ 按门槛筛（长边 < minEdge 才处理）→ 逐张超分 →
@@ -15262,10 +15314,15 @@ struct Index {
    *  ⚠ 只处理目录浏览态（browseBase 非空）：图片列表态没有"同一目录"的语义。
    *  ⚠ 运行期间用 batchBusy 挡住重复点击（避免并发跑两批）。
    */
-  private runBatchSuperRes(): void {
-    this.markUserActive();
+  private runBatchSuperRes(auto: boolean): void {
+    if (!auto) {
+      this.markUserActive();       // 自动路径不打扰"用户活跃"判断（否则会拖住单张队列让路）
+    }
     if (this.batchBusy) {
-      this.status = '批量超分正在进行中，请稍候';
+      // 自动路径静默跳过（用户没点，不必弹提示）；手动路径给出明确反馈
+      if (!auto) {
+        this.status = '批量超分正在进行中，请稍候';
+      }
       return;
     }
     if (this.browseBase.length === 0) {
@@ -15273,12 +15330,34 @@ struct Index {
       return;
     }
     if (!bulkIoAllowed(this.restoreMode)) {
-      this.status = '只读名单态下不执行批量超分，请重新授权目录';
+      if (!auto) {
+        this.status = '只读名单态下不执行批量超分，请重新授权目录';
+      }
+      return;
+    }
+    // ★★★ 第二百五十六轮：**必须尊重超分总开关**。
+    //  单张超分在 srMode=off 时直接跳过；批量若不理这个开关，就会出现
+    //  "关掉了超分，进目录却偷偷跑满 NPU"这种自相矛盾的行为。
+    if (!this.srMode) {
+      if (!auto) {
+        this.status = '超分辨模式已关闭，无法批量超分（点菜单「超分辨模式」开启）';
+      }
+      // 自动路径：关掉开关时连提示都不给（用户是主动关的，不该被打扰）
+      this.batchAutoDir = '';
+      return;
+    }
+    // 同一时刻只允许一条超分链路：单张正在推理时，等它做完再开批，
+    // 否则两路同时抢 Core Vision Kit，两边的耗时都会翻倍。
+    if (this.viewSrPx === undefined && this.srServiceBusy()) {
+      if (!auto) {
+        this.status = '正在超分当前图片，请稍后再试批量';
+      }
+      this.batchAutoDir = '';
       return;
     }
     this.batchBusy = true;
     const dir: string = this.browseBase;
-    this.status = '批量超分中…（' + baseName(dir) + '）';
+    this.status = (auto ? '进入目录，自动批量超分中…（' : '批量超分中…（') + baseName(dir) + '）';
     hilog.info(DOMAIN, TAG, 'batch sr start dir=%{public}s', dir);
     const svc: BatchSuperResService = new BatchSuperResService();
     svc.runDir(dir, this.batchCfg).then((out: BatchDirOutcome): void => {
@@ -15288,7 +15367,11 @@ struct Index {
       const ev: string = out.evictedCount > 0
         ? ' · 释放 ' + out.evictedCount + ' 张旧缓存' : '';
       const rej: string = out.capRejected > 0 ? ' · ' + out.capRejected + ' 张超上限未写' : '';
-      this.status = '批量超分完成：' + sum + cap + ev + rej;
+      // 自动路径若"什么都没做"（全部跳过/已缓存），不打断用户当前的单张诊断串
+      const quiet: boolean = auto && out.status.ok === 0 && out.status.failed === 0;
+      if (!quiet) {
+        this.status = (auto ? '自动批量超分：' : '批量超分完成：') + sum + cap + ev + rej;
+      }
       this.batchLastReport = this.batchReportOf(out.status);
       hilog.info(DOMAIN, TAG, 'batch sr done %{public}s', this.batchLastReport);
     }).catch((e: BusinessError): void => {
@@ -15297,6 +15380,16 @@ struct Index {
       this.status = '批量超分异常终止（code=' + code + '）';
       hilog.error(DOMAIN, TAG, 'batch sr threw code=%{public}d', code);
     });
+  }
+
+  /** 当前是否正有一张图在推理（用"已开始但还没出产物"近似判断）。
+   *  只为"批量和单张不要同时跑"这一个目的服务，不求精确。 */
+  private srServiceBusy(): boolean {
+    if (this.viewSrKeyDone.length === 0) {
+      return false;
+    }
+    // keyDone 已记但产物还没落地 ⇒ 大概率在飞
+    return this.viewSrPx === undefined;
   }
 
   /** 把逐张结果压成一行可读报告（最多列前 6 条问题，避免状态栏爆掉）。 */
@@ -16058,7 +16151,7 @@ struct Index {
     }
     // 第二百五十五轮：**批量超分当前目录**（纯动作，不改变任何开关状态）。
     if (act === PM_ACT_BATCH) {
-      this.runBatchSuperRes();
+      this.runBatchSuperRes(false);      // 手动：忽略"已自动跑过"的去重
       return;
     }
     if (act !== PM_ACT_EXIF) {
