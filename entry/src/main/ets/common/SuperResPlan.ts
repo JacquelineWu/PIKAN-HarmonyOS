@@ -171,6 +171,15 @@ export function superResDisplayEdgeOf(srcW: number, srcH: number, fit: number,
  */
 export const SR_CAND_MIN_EDGE: number = 600;
 
+/** 第二百六十四轮：**自动超分的分辨率门槛**（源图长边，像素）。
+ *
+ *  用户要求：**过不了门槛（长边 ≥ 门槛）的图片，跳过自动超分**。
+ *  语义边界要分清：
+ *    · SR_CAND_MIN_EDGE（600）是**下限** —— 太小的图超分也没意义；
+ *    · 本常量是**上限** —— 已经够清晰的图不必再超分，白耗电。
+ *  与 Index 里的 AUTO_SR_MIN_EDGE 必须同值（静态契约会断言）。 */
+export const SR_AUTO_GATE_EDGE: number = 2048;
+
 /**
  * 第二百二十八轮：**超分产物该保留到多大**（用于超大产物降采样）。
  *
@@ -240,7 +249,9 @@ export function superResCandidateOf(srcW: number, srcH: number): boolean {
     return false;
   }
   const edge: number = Math.max(w, h);
-  return edge >= SR_CAND_MIN_EDGE && edge <= SR_MAX_SRC_EDGE;
+  // 第二百六十四轮：上界从 SR_MAX_SRC_EDGE(4096) 收紧到**门槛**(2048)。
+  //  长边 ≥ 门槛 ⇒ 原图本身已够清晰 ⇒ 不是候选，自动超分直接跳过。
+  return edge >= SR_CAND_MIN_EDGE && edge < SR_AUTO_GATE_EDGE;
 }
 
 /**
@@ -277,6 +288,13 @@ export function superResPlanOf(srcW: number, srcH: number, needEdge: number): Su
   };
   if (srcEdge >= need) {
     return base;                       // ② 图已经够大：GPU 缩小即可，不跑 AI
+  }
+  // 第二百六十四轮：**门槛优先**（与 superResCandidateOf 同一判据）。
+  //  即使 need 比原图大（放大 / 全屏），只要原图长边已达门槛，
+  //  也不为"再锐一点"去跑模型 —— 用户明确要求过门槛就跳过。
+  if (srcEdge >= SR_AUTO_GATE_EDGE) {
+    return { action: SR_SKIP_ENOUGH, srcEdge: srcEdge,
+      needEdge: Math.round(need), targetEdge: target, ratio: 1 };
   }
   if (srcEdge > SR_MAX_SRC_EDGE) {
     return { action: SR_SKIP_SRC_LARGE, srcEdge: srcEdge,

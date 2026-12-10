@@ -166,7 +166,7 @@ import { KeyCode } from '@ohos.multimodalInput.keyCode';
 import { SuperResPlan, SR_RUN, SR_MIN_GAIN,
   superResPlanOf, superResNeedEdgeOf, superResDisplayEdgeOf, superResAcceptOf, superResKeyOf,
   superResCandidateOf, superResDownscaleTargetOf, SuperResSize, SR_MAX_OUT_EDGE,
-  srPreviewRefreshOf, srDirTargetEdgeOf,
+  srPreviewRefreshOf, srDirTargetEdgeOf, SR_AUTO_GATE_EDGE,
   superResReasonOf } from '../common/SuperResPlan';
 // 第二百四十二轮：目录级超分缓存的判定规则（命中 / 失效 / 清理 / 去重 / 并发）
 import { SR_DIR_NONE, SR_DIR_AUTORUN_MAX, srAutoRunLimitOf, srDirEvictOf, srCacheBelongsTo,
@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R263';
+const ESC_BUILD_TAG: string = 'R264';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -573,6 +573,15 @@ const SR_QUEUE_USER_IDLE_MS: number = 600;
 /** 第二百五十六轮：进入目录后，等多久再自动跑批量超分。
  *  刚进目录时 items 还在陆续就位、预览也在解码，立刻扫描会漏图并抢 IO。 */
 const BATCH_AUTO_DELAY_MS: number = 1200;
+/** 第二百六十四轮：**自动超分的分辨率门槛**（长边，像素）。
+ *
+ *  语义（用户明确要求）：**长边达到或超过门槛的图片，跳过自动超分**。
+ *  与"显示需求 needEdge"是两件事 ——
+ *    · needEdge  是"屏幕这一刻需要多少像素"，随窗口 / 缩放变化；
+ *    · 门槛      是"这张原图本身够不够清晰"的固定标准，与窗口无关。
+ *  原图长边 ≥ 门槛 ⇒ 本身已经是高清图，再超分只是白白耗电，直接跳过。
+ *  改这一个值即可调整门槛（批量侧同值，见 BATCH_SR_DEFAULTS.minEdge）。 */
+const AUTO_SR_MIN_EDGE: number = SR_AUTO_GATE_EDGE;
 /** 第九十六轮：幻灯片交叉淡化的总时长与每步间隔（步数真值源在 common/SlideFade.ts）。
  *  420ms：短于 3s 间隔的 1/6，用户读完一张的时间不受影响；又足够长到「看得出是淡入淡出」
  *  而不是「跳一下」。 */
@@ -8571,6 +8580,16 @@ struct Index {
     const needEdge: number = dispEdge > 0 ? dispEdge
       : superResNeedEdgeOf(this.viewEdge(), this.canvasW, this.canvasH,
         this.zoom, DISPLAY_HEADROOM);
+    // ★★★ 第二百六十四轮：**门槛判定优先于一切**。
+    //  用户要求：过不了门槛（长边 ≥ AUTO_SR_MIN_EDGE）的图，跳过自动超分。
+    //  这条必须先于 superResPlanOf 判断 —— 否则会先按"显示需求"算出 need，
+    //  大图在小窗口里 need 较小、反而可能被判成"需要超分"，与门槛语义相反。
+    const srcLongEdge: number = Math.max(srcW, srcH);
+    if (srcLongEdge >= AUTO_SR_MIN_EDGE) {
+      this.setSrTrace('skip threshold src=' + srcW + 'x' + srcH +
+        ' gate=' + AUTO_SR_MIN_EDGE + ' | ' + this.srTrace);
+      return;
+    }
     const plan: SuperResPlan = superResPlanOf(srcW, srcH, needEdge);
     // 第二百一十九轮：决策结果如实记下（含 srcW/srcH 来源，便于核对是否拿到原图尺寸）。
     this.setSrTrace('plan=' + superResReasonOf(plan.action) + ' src=' + srcW + 'x' + srcH +
