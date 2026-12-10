@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R262';
+const ESC_BUILD_TAG: string = 'R263';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -559,7 +559,11 @@ const FORCE_SR: boolean = false;
  *  单张竖图产物可达 4096x2304 RGBA ≈ 36MB（R224 加了 SR_MAX_OUT_EDGE 闸门后封顶 4096），
  *  这里留 256MB ≈ 7 张，超出按 LRU 淘汰最旧的。
  *  与预载预算（PRELOAD_MAX_BYTES = 1GB）分开计，互不挤占。 */
-const SR_CACHE_MAX_BYTES: number = 256 * 1024 * 1024;
+// 第二百六十三轮：**256MB → 2GB**（需求明确：缓存总上限 2GB）。
+//  超限由 srCachePut 内的 LRU 按插入顺序从旧到新淘汰，直到装得下。
+//  ⚠ 只缓存 PixelMap（不写盘），2GB 是进程内预算；设备内存紧张时
+//    仍受系统约束，srCachePut 对"单张就超预算"的情况会直接拒收。
+const SR_CACHE_MAX_BYTES: number = 2 * 1024 * 1024 * 1024;
 /** 后台预跑：每张之间的让出间隔（ms）。给主线程留出响应时间，
  *  避免连续推理把切图 / 滚动拖卡。 */
 const SR_QUEUE_YIELD_MS: number = 120;
@@ -15416,13 +15420,46 @@ struct Index {
       this.srService = new SuperResolutionService();
     }
     svc.useSrService(this.srService);
-    svc.runDir(dir, this.batchCfg).then((out: BatchDirOutcome): void => {
+    // 第二百六十三轮：**产物直接进内存缓存**（与单张共用同一套 srCachePut / LRU / 2GB 预算）。
+    //  不再编码、不再写用户目录 —— 相册只有 READ_IMAGEVIDEO，本来也写不进去。
+    svc.useSink((uri: string, px: image.PixelMap): boolean => {
+      try {
+        // 用像素实际字节估算占用（与 srCachePut 的口径一致）
+        const info: image.ImageInfo = px.getImageInfoSync();
+        const w: number = info.size !== undefined ? Number(info.size.width) : 0;
+        const h: number = info.size !== undefined ? Number(info.size.height) : 0;
+        const bytes: number = w * h * 4;
+        if (bytes <= 0) {
+          return false;
+        }
+        this.srCachePut(uri, px, bytes);   // 内部含容量统计 + LRU 淘汰 + 超预算拒收
+        return true;
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'batch sink failed');
+        return false;
+      }
+    });
+    svc.useHasCached((uri: string): boolean => this.srCacheGet(uri) !== undefined);
+    svc.useDecoder(async (p: string, edge: number): Promise<image.PixelMap | undefined> => {
+      const e: PreviewEntry | undefined = await decodePx(p, edge);
+      return e !== undefined ? e.px : undefined;
+    });
+    // 名单由这里读（避免服务层又一次跨进程 list 悬挂）；读失败按"目录不可访问"记一条
+    let batchNames: Array<string> = [];
+    try {
+      batchNames = fs.listFileSync(dir);
+    } catch (e) {
+      this.batchBusy = false;
+      this.status = '无法列出目录内容（可能已失去授权）';
+      return;
+    }
+    svc.runDir(dir, batchNames, this.batchCfg).then((out: BatchDirOutcome): void => {
       this.batchBusy = false;
       const sum: string = batchSummaryTextOf(out.status);
-      const cap: string = ' · 缓存 ' + (out.cacheBytes / (1024 * 1024)).toFixed(1) + 'MB/2048MB';
-      const ev: string = out.evictedCount > 0
-        ? ' · 释放 ' + out.evictedCount + ' 张旧缓存' : '';
-      const rej: string = out.capRejected > 0 ? ' · ' + out.capRejected + ' 张超上限未写' : '';
+      // 第二百六十三轮：容量取内存池的实时占用（与单张同一口径）
+      const cap: string = ' · 缓存 ' + (this.srCacheTotal / (1024 * 1024)).toFixed(1) +
+        'MB/' + Math.round(SR_CACHE_MAX_BYTES / (1024 * 1024)) + 'MB';
+      const rej: string = out.capRejected > 0 ? ' · ' + out.capRejected + ' 张超预算未缓存' : '';
       // 自动路径若"什么都没做"（全部跳过/已缓存），不打断用户当前的单张诊断串
       const quiet: boolean = auto && out.status.ok === 0 && out.status.failed === 0;
       // 第二百五十八轮：**结果写进常驻摘要**，不再只写 status。
@@ -15439,10 +15476,10 @@ struct Index {
           break;
         }
       }
-      this.batchSummary = 'BATCH ' + sum + cap + ev + rej + firstFail;
+      this.batchSummary = 'BATCH ' + sum + cap + rej + firstFail;
       if (!quiet) {
         this.status = (auto ? '自动批量超分：' : '批量超分完成：') +
-          sum + cap + ev + rej + firstFail;
+          sum + cap + rej + firstFail;
       }
       this.batchLastReport = this.batchReportOf(out.status);
       hilog.info(DOMAIN, TAG, 'batch sr done %{public}s', this.batchLastReport);

@@ -17,9 +17,10 @@
 export interface BatchSrConfig {
   /** 分辨率门槛（**长边**像素）：低于它才需要超分。 */
   minEdge: number;
-  /** 缓存文件名后缀（插在原扩展名之前）：`.sr` → `photo.sr.jpg`。 */
+  /** 缓存标识后缀（**仅用于记忆/日志标注，不再生成文件**）。
+   *  第二百六十三轮：缓存改为进程内 PixelMap 池，不落盘、不在用户目录留痕迹。 */
   cacheSuffix: string;
-  /** 输出编码格式。 */
+  /** 输出编码格式（**当前不再使用**：缓存保存 PixelMap，不做有损编码）。 */
   outFormat: string;
   /** 是否递归子目录（默认 false）。 */
   recursive: boolean;
