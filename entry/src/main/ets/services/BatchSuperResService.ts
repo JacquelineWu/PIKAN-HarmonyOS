@@ -25,7 +25,7 @@ import image from '@ohos.multimedia.image';
 import hilog from '@ohos.hilog';
 import { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
-import { SuperResolutionService, SuperResOutcome } from './SuperResolutionService';
+import { SuperResolutionService, SuperResOutcome, superResErrorHintOf } from './SuperResolutionService';
 import {
   BatchSrConfig, BatchCacheEntry, BatchItemResult, BatchSummary,
   BATCH_SR_CACHE_CAP_BYTES, batchSrConfigOf, batchScanVerdictOf, cacheNameOf,
@@ -172,6 +172,35 @@ export class BatchSuperResService {
       cacheTotal += cacheList[i].bytes;
     }
 
+    // ②.5 **开工前先探测能力**（第二百五十九轮）。
+    //
+    //  实机教训：本机 `/system/etc/ai/ai_engine/` 只有 engine.json，
+    //  没有任何超分模型 —— 每张图都要等 8s 超时才落一个失败，
+    //  5 张就是 40 秒，用户以为程序卡死。
+    //  这里先做一次 ensureReady()：不可用就**立刻**给结论，
+    //  每张图记一条"服务不可用"（保持逐张可追溯），整个过程不到 1 秒。
+    const ready: boolean = await this.sr.ensureReady();
+    if (!ready) {
+      const why: string = superResErrorHintOf(
+        this.sr.initErrorReason().length > 0
+          ? this.sr.initErrorReason()
+          : 'error:1018700001');
+      hilog.warn(DOMAIN, TAG, 'sr unavailable, skip whole batch: %{public}s', why);
+      for (let i2: number = 0; i2 < names.length; i2++) {
+        const n2: string = names[i2];
+        // 只对"确实是候选图"的记录失败；非图片 / 已是缓存 / 够大的不刷屏
+        if (batchScanVerdictOf(n2, 1, cfg) !== BSR_SCAN_OK &&
+          batchScanVerdictOf(n2, 1, cfg) !== BSR_SCAN_UNKNOWN_SIZE) {
+          continue;
+        }
+        batchSummaryAdd(sum, { name: n2, status: BSR_FAIL_MODEL, reason: why });
+      }
+      return {
+        status: sum, cacheBytes: cacheTotal,
+        evictedCount: 0, evictedBytes: 0, capRejected: 0
+      };
+    }
+
     // ③ 逐个处理源图
     names.sort();                       // 稳定顺序，结果可复现
     for (let i: number = 0; i < names.length; i++) {
@@ -268,8 +297,13 @@ export class BatchSuperResService {
         // 第二百五十七轮：**把真实原因带进报告**。
         //  原来只写一句笼统的"超分服务失败"，用户不知道是模型缺失、
         //  超时、还是输入太大 —— 排查时只能干瞪眼。现在拼上原样 reason。
-        const why: string = batchStatusTextOf(status) +
-          (out.reason.length > 0 ? '(' + out.reason + ')' : '');
+        // 第二百五十九轮：**用项目已有的翻译函数**，不再自己拼 `(error:xxx)`。
+        //  superResErrorHintOf 已经把 1018700001 翻成
+        //  "超分服务异常（1018700001）· 本机未内置超分模型，该功能在此设备不可用"，
+        //  这种话用户看得懂；`超分失败(error:1018700001)` 只有工程师看得懂。
+        const why: string = out.reason.length > 0
+          ? superResErrorHintOf(out.reason)
+          : batchStatusTextOf(status);
         batchSummaryAdd(sum, { name: name, status: status, reason: why });
         hilog.info(DOMAIN, TAG, 'sr fail %{public}s reason=%{public}s cost=%{public}dms',
           name, out.reason, out.elapsedMs);
