@@ -39,6 +39,10 @@ import {
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'BatchSr';
+/** 第二百五十七轮：批量解码的目标长边。
+ *  与界面单张路径的解码档位同量级（1440~2048），既够模型吃、又不爆内存。
+ *  超分后按 2× 左右出图，长边约 2800~4000，对缓存来说足够。 */
+const BATCH_SR_DECODE_EDGE: number = 2048;
 
 /** 一条已存在缓存的运行时信息（容量统计 / 淘汰用）。 */
 interface CacheOnDisk {
@@ -261,8 +265,14 @@ export class BatchSuperResService {
       const out: SuperResOutcome = await this.enhanceFile(srcPath, cfg.perFileTimeoutMs);
       if (out.pixelMap === undefined) {
         const status: number = out.reason === 'timeout' ? BSR_FAIL_TIMEOUT : BSR_FAIL_MODEL;
-        batchSummaryAdd(sum, { name: name, status: status, reason: batchStatusTextOf(status) });
-        hilog.info(DOMAIN, TAG, 'sr fail %{public}s reason=%{public}s', name, out.reason);
+        // 第二百五十七轮：**把真实原因带进报告**。
+        //  原来只写一句笼统的"超分服务失败"，用户不知道是模型缺失、
+        //  超时、还是输入太大 —— 排查时只能干瞪眼。现在拼上原样 reason。
+        const why: string = batchStatusTextOf(status) +
+          (out.reason.length > 0 ? '(' + out.reason + ')' : '');
+        batchSummaryAdd(sum, { name: name, status: status, reason: why });
+        hilog.info(DOMAIN, TAG, 'sr fail %{public}s reason=%{public}s cost=%{public}dms',
+          name, out.reason, out.elapsedMs);
         continue;
       }
 
@@ -405,8 +415,23 @@ export class BatchSuperResService {
     let px: image.PixelMap | undefined = undefined;
     try {
       src = image.createImageSource(path);
-      // 解码到"够超分用"的尺寸：原图直接吃会爆内存，且模型本身有倍率
-      px = await src.createPixelMap();
+      // ★★★ 第二百五十七轮：**必须解码到显示档位，不能喂原图全尺寸**。
+      //
+      //  实机症状：进入目录后批量 5 张全部失败，而同一张在界面上单张超分成功。
+      //  根因就在这里 —— 单张路径用 decodePx(uri, viewEdge) 解码到**显示档位**
+      //  （如 1440 长边），而这里 `createPixelMap()` 不带参数，解的是**原图全尺寸**
+      //  （4000×6000 ≈ 96MB RGBA）。把这个尺寸喂给 Core Vision Kit：
+      //    · 输入缓冲远超模型预期 → 直接失败；
+      //    · 即使不失败，推理耗时会从 ~1s 涨到十几秒。
+      //  改用**目标解码尺寸**：长边取 BATCH_SR_DECODE_EDGE，超分后仍是 2× 左右，
+      //  产物够大且内存可控，与单张路径的输入量级保持一致。
+      const opts: image.DecodingOptions = {
+        desiredSize: {
+          width: BATCH_SR_DECODE_EDGE,
+          height: BATCH_SR_DECODE_EDGE
+        }
+      };
+      px = await src.createPixelMap(opts);
     } catch (e) {
       const err: BusinessError = e as BusinessError;
       hilog.warn(DOMAIN, TAG, 'decode failed code=%{public}d', err !== undefined ? (err.code | 0) : -1);

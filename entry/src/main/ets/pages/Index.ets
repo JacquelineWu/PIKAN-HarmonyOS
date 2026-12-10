@@ -178,7 +178,7 @@ import { BK_NONE, BK_CLOSE_EXIF, BK_CLOSE_MENU, BK_EXIT_FULL, BK_UP_DIR,
 // 第二百五十五轮：批量超分（目录扫描 + 2GB 缓存管理）
 import { BatchSuperResService, BatchDirOutcome } from '../services/BatchSuperResService';
 import { BatchSrConfig, BatchSummary, BatchItemResult, batchSummaryTextOf,
-  BSR_OK, BSR_SKIP_BIG, BATCH_SR_DEFAULTS } from '../common/BatchSuperRes';
+  BSR_OK, BSR_SKIP_BIG, BSR_SKIP_HIT, BATCH_SR_DEFAULTS } from '../common/BatchSuperRes';
 import { SuperResolutionService, SuperResOutcome, superResErrorHintOf, dumpProductPngForDiag } from '../services/SuperResolutionService';
 // 第一百轮：「AI超分辨率」标记 —— 文案 / 几何 / 配色 / 显隐判据都在 common/SrBadge.ts（零依赖纯函数）。
 // 本页只负责把它摆到预览框左上角，数值一个都不在此处硬编码。
@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R256';
+const ESC_BUILD_TAG: string = 'R257';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -15370,7 +15370,19 @@ struct Index {
       // 自动路径若"什么都没做"（全部跳过/已缓存），不打断用户当前的单张诊断串
       const quiet: boolean = auto && out.status.ok === 0 && out.status.failed === 0;
       if (!quiet) {
-        this.status = (auto ? '自动批量超分：' : '批量超分完成：') + sum + cap + ev + rej;
+        // 第二百五十七轮：**带上第一条失败原因**，让截图就能定位问题，
+        //  不用再让用户去找 hilog（本机没有可用 hdc，日志出不来看不见）。
+        let firstFail: string = '';
+        for (let k: number = 0; k < out.status.items.length; k++) {
+          const it: BatchItemResult = out.status.items[k];
+          if (it.status !== BSR_OK && it.status !== BSR_SKIP_BIG &&
+            it.status !== BSR_SKIP_HIT) {
+            firstFail = ' · ' + it.reason;
+            break;
+          }
+        }
+        this.status = (auto ? '自动批量超分：' : '批量超分完成：') +
+          sum + cap + ev + rej + firstFail;
       }
       this.batchLastReport = this.batchReportOf(out.status);
       hilog.info(DOMAIN, TAG, 'batch sr done %{public}s', this.batchLastReport);

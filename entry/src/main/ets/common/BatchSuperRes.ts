@@ -32,7 +32,9 @@ export const BATCH_SR_DEFAULTS: BatchSrConfig = {
   cacheSuffix: '.sr',
   outFormat: 'image/jpeg',
   recursive: false,
-  perFileTimeoutMs: 30000
+  // 第二百五十七轮：30s → **8s**。单张路径是 2.5s；批量给 3 倍余量足够，
+  //  30s 会让"模型不可用"时 5 张干等 2.5 分钟，用户以为程序卡死。
+  perFileTimeoutMs: 8000
 };
 
 /** 缓存总大小上限：**2GB**（需求明确）。 */
