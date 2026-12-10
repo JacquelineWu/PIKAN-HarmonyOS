@@ -44,6 +44,15 @@ const TAG: string = 'BatchSr';
  *  与界面单张路径的解码档位同量级（1440~2048），既够模型吃、又不爆内存。
  *  超分后按 2× 左右出图，长边约 2800~4000，对缓存来说足够。 */
 const BATCH_SR_DECODE_EDGE: number = 2048;
+/** 第二百六十二轮：**单文件硬上限**（毫秒）。
+ *
+ *  实机症状：状态栏永远停在"自动批量超分中…"，既不返回结果也不报错。
+ *  根因：runDir 里有四处 await **没有任何超时**——
+ *    getImageInfo / decoder(decodePx) / createPixelMap / packer.packing。
+ *  enhance() 自己有超时竞速，但上面四个没有；任何一处挂住，
+ *  runDir 就永远不 resolve ⇒ batchBusy 永不复位 ⇒ 界面永远"进行中"。
+ *  这里给整张图（解码 + 推理 + 编码）套一个总闸：超了就记超时并继续下一张。 */
+const BATCH_SR_FILE_HARD_MS: number = 20000;
 
 /** 一条已存在缓存的运行时信息（容量统计 / 淘汰用）。 */
 interface CacheOnDisk {
@@ -118,6 +127,36 @@ function writeTextTo(path: string, text: string): boolean {
   } catch (e) {
     return false;
   }
+}
+
+/** 给一个 Promise 套上超时：超时返回 fallback，绝不无限等待。
+ *  （迟到的结果无法取消，但调用方的流程能继续走 —— 这是关键。） */
+function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve: (v: T) => void): void => {
+    let done: boolean = false;
+    const timer: number = setTimeout(() => {
+      if (done) {
+        return;
+      }
+      done = true;
+      resolve(fallback);
+    }, ms > 0 ? ms : 1);
+    p.then((v: T) => {
+      if (done) {
+        return;
+      }
+      done = true;
+      clearTimeout(timer);
+      resolve(v);
+    }).catch(() => {
+      if (done) {
+        return;
+      }
+      done = true;
+      clearTimeout(timer);
+      resolve(fallback);
+    });
+  });
 }
 
 function deleteQuietly(path: string): boolean {
@@ -219,7 +258,10 @@ export class BatchSuperResService {
     //  这里先做一次 ensureReady()：不可用就**立刻**给结论，
     //  每张图记一条"服务不可用"（保持逐张可追溯），整个过程不到 1 秒。
     const srSvc: SuperResolutionService = this.srOf();
-    const ready: boolean = await srSvc.ensureReady();
+    // 第二百六十二轮：**ensureReady 也可能挂住**（create 是重操作，且与单张
+    // 共享同一 analyzer 时会等待）。加 15s 上限，超时按"不可用"处理并出结论，
+    // 绝不把整批拖在"进行中"。
+    const ready: boolean = await withTimeout<boolean>(srSvc.ensureReady(), 15000, false);
     if (!ready) {
       const why: string = superResErrorHintOf(
         srSvc.initErrorReason().length > 0
@@ -270,7 +312,9 @@ export class BatchSuperResService {
       let srcH: number = 0;
       try {
         const is: image.ImageSource = image.createImageSource(srcPath);
-        const info: image.ImageInfo = await is.getImageInfo();
+        // 第二百六十二轮：getImageInfo 也可能挂住（跨进程 / 损坏文件）→ 加 5s 上限
+        const info: image.ImageInfo = await withTimeout<image.ImageInfo>(
+          is.getImageInfo(), 5000, { size: { width: 0, height: 0 } } as image.ImageInfo);
         srcW = info.size !== undefined ? (Number(info.size.width) || 0) : 0;
         srcH = info.size !== undefined ? (Number(info.size.height) || 0) : 0;
         srcEdge = Math.max(srcW, srcH);
@@ -331,7 +375,12 @@ export class BatchSuperResService {
 
       // 执行超分
       const t0: number = Date.now();
-      const out: SuperResOutcome = await this.enhanceFile(srcPath, cfg.perFileTimeoutMs);
+      // 第二百六十二轮：**整张图套硬上限**（解码 + 推理 + 可能挂住的任何一步）。
+      //  超时返回一个"可识别的失败"，让循环继续下一张，而不是永远卡在这里。
+      const out: SuperResOutcome = await withTimeout<SuperResOutcome>(
+        this.enhanceFile(srcPath, cfg.perFileTimeoutMs),
+        BATCH_SR_FILE_HARD_MS,
+        { pixelMap: undefined, reason: 'hard-timeout', elapsedMs: BATCH_SR_FILE_HARD_MS });
       if (out.pixelMap === undefined) {
         const status: number = out.reason === 'timeout' ? BSR_FAIL_TIMEOUT : BSR_FAIL_MODEL;
         // 第二百五十七轮：**把真实原因带进报告**。
@@ -354,7 +403,10 @@ export class BatchSuperResService {
       let buf: ArrayBuffer | undefined = undefined;
       try {
         const packer: image.ImagePacker = image.createImagePacker();
-        buf = await packer.packing(out.pixelMap, { format: cfg.outFormat, quality: 95 });
+        // 第二百六十二轮：编码也可能挂住（大图 / 编码器异常）→ 10s 上限
+        buf = await withTimeout<ArrayBuffer>(
+          packer.packing(out.pixelMap, { format: cfg.outFormat, quality: 95 }),
+          10000, new ArrayBuffer(0));
         try {
           packer.release();
         } catch (e) {
@@ -505,7 +557,9 @@ export class BatchSuperResService {
     // ① 优先用调用方注入的"界面同款"解码器 —— 这是最可靠的一条
     if (this.decoder !== undefined) {
       try {
-        px = await this.decoder(path, BATCH_SR_DECODE_EDGE);
+        // 第二百六十二轮：解码也可能挂住 → 8s 上限
+        px = await withTimeout<image.PixelMap | undefined>(
+          this.decoder(path, BATCH_SR_DECODE_EDGE), 8000, undefined);
       } catch (e) {
         hilog.warn(DOMAIN, TAG, 'injected decoder threw');
         px = undefined;
@@ -547,7 +601,8 @@ export class BatchSuperResService {
       };
       // HDR 源：显式要 HDR 档（与界面一致：不靠 AUTO 猜测）
       try {
-        const info: image.ImageInfo = await src.getImageInfo();
+        const info: image.ImageInfo = await withTimeout<image.ImageInfo>(
+          src.getImageInfo(), 5000, { size: { width: 0, height: 0 } } as image.ImageInfo);
         if (info.isHdr === true) {
           opts.desiredDynamicRange = image.DecodingDynamicRange.HDR;
         }
@@ -562,7 +617,9 @@ export class BatchSuperResService {
       } catch (e) {
         hilog.warn(DOMAIN, TAG, 'colorspace create skipped');
       }
-      px = await src.createPixelMap(opts);
+      // 第二百六十二轮：同上，解码加 8s 上限
+      px = await withTimeout<image.PixelMap | undefined>(
+        src.createPixelMap(opts), 8000, undefined);
     } catch (e) {
       const err: BusinessError = e as BusinessError;
       hilog.warn(DOMAIN, TAG, 'decode failed code=%{public}d', err !== undefined ? (err.code | 0) : -1);

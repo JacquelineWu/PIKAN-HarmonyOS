@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R261';
+const ESC_BUILD_TAG: string = 'R262';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -15451,6 +15451,18 @@ struct Index {
       const code: number = e !== undefined ? (e.code | 0) : -1;
       this.status = '批量超分异常终止（code=' + code + '）';
       hilog.error(DOMAIN, TAG, 'batch sr threw code=%{public}d', code);
+    }).finally((): void => {
+      // 第二百六十二轮：**finally 兜底复位**。
+      //  实机症状：状态栏永远停在"自动批量超分中…"，既不返回结果也不报错。
+      //  原因之一就是 runDir 里某个 await 永不返回 ⇒ then/catch 都不执行
+      //  ⇒ batchBusy 一直是 true ⇒ 之后再也不接受新批次，界面永远"进行中"。
+      //  服务内部已给各步骤加了超时（BATCH_SR_FILE_HARD_MS 等），
+      //  这里再兜一层：无论正常/异常/卡死，走到这一步都保证复位。
+      this.batchBusy = false;
+      if (this.batchAutoTimer !== -1) {
+        clearTimeout(this.batchAutoTimer);
+        this.batchAutoTimer = -1;
+      }
     });
   }
 
