@@ -319,7 +319,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R250';
+const ESC_BUILD_TAG: string = 'R251';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -12463,8 +12463,20 @@ struct Index {
       // 退回不带 level 的调用 —— 虽然仍是最近邻，但至少尺寸合规，
       // 而且这条日志能证明"MEDIUM 在本机不可用"，便于后续选对档位。
       try {
-        const fallback: image.PixelMap = await op.createScaledPixelMap(tgt.w, tgt.h);
-        hilog.warn(DOMAIN, TAG, 'sr downscale fallback ok (level 不支持，降级为默认)');
+        // ★★★ 第二百五十一轮：**这里原来传错了参数**。
+        //
+        //  SDK `@ohos.multimedia.image.d.ts` 原文：
+        //      @param { number } x - **Scale factor** of the width.
+        //      @param { number } y - **Scale factor** of the height.
+        //  即 createScaledPixelMap 的 x/y 是**缩放倍率**，不是目标像素尺寸。
+        //  原代码传 tgt.w(3072) / tgt.h(4096) —— 等于要求"放大 3072 倍"，
+        //  必然抛异常或被忽略，于是它从未真正生效过（R239/R248 的"降采样失效"就是这个）。
+        //  正确做法：传与 applyScale 同一组倍率。
+        const fbKx: number = tgt.w / ow;
+        const fbKy: number = tgt.h / oh;
+        const fallback: image.PixelMap =
+          await op.createScaledPixelMap(fbKx, fbKy, image.AntiAliasingLevel.MEDIUM);
+        hilog.warn(DOMAIN, TAG, 'sr downscale fallback ok (applyScale 失败，改走 createScaledPixelMap)');
         try {
           op.release();
         } catch (e2) {
