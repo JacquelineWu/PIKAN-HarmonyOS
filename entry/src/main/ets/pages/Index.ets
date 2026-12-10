@@ -319,7 +319,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R253';
+const ESC_BUILD_TAG: string = 'R254';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -12838,7 +12838,7 @@ struct Index {
    *  未超分时整个 Row 都不渲染（`if` 条件渲染），不是 opacity 0 的透明占位：
    *  既不占位、也不可能被点到、更不会在无障碍树里留一个空标签。 */
   @Builder
-  srBadgeLayer(side: number, badge: number, rev: number) {
+  srBadgeLayer(side: number, rev: number) {
     // ★★★ 第二百一十八轮：与 R216 名条同一条规则 —— **动态值不进 @Builder 参数**。
     //  原先是 srBadgeLayer(uri)，uri 按值传入；虽然内部还读 viewSrPx 等 @State
     //  （这些一变会触发重建），但 uri 本身不保证随之刷新 ⇒
@@ -12849,34 +12849,34 @@ struct Index {
     //   · 已超分：原深底白字「AI超分辨率」。
     //  这样全列表都能看到"这张能超分"，但不偷偷在后台耗电；
     //  真跑与否由用户点击决定（也更符合"缩小时超分无可见收益"这个物理事实）。
-    if (badge !== SR_BADGE_NONE) {
+    if ((side === 1 ? this.srBadgeR : this.srBadgeL) !== SR_BADGE_NONE) {
       // 第二百二十四轮：标签在**右上角**。外层 Row 撑满页宽 + 右对齐 + 只定 top；
       //  底色 / 圆角 / 描边 / 内边距都在 Text 上（Row 只是透明定位容器，
       //  否则撑满 100% 会画出一条横带）。
       Row() {
-        Text(badge === SR_BADGE_UNAVAIL
+        Text((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_UNAVAIL
           ? SR_UNAVAIL_TEXT
-          : (badge === SR_BADGE_DONE
+          : ((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
             ? SR_BADGE_TEXT : SR_CAND_TEXT))
           .fontSize(SR_BADGE_FONT)
-          .fontColor(badge === SR_BADGE_UNAVAIL
+          .fontColor((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_UNAVAIL
             ? SR_UNAVAIL_FG
-            : (badge === SR_BADGE_DONE
+            : ((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
               ? SR_BADGE_FG : SR_CAND_FG))
           .fontWeight(FontWeight.Medium)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .height(SR_BADGE_H)
           .padding({ left: SR_BADGE_PAD_X, right: SR_BADGE_PAD_X })
-          .backgroundColor(badge === SR_BADGE_UNAVAIL
+          .backgroundColor((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_UNAVAIL
             ? SR_UNAVAIL_BG
-            : (badge === SR_BADGE_DONE
+            : ((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
               ? SR_BADGE_BG : SR_CAND_BG))
           .borderRadius(SR_BADGE_RADIUS)
           .border({ width: SR_BADGE_BORDER_W,
-            color: badge === SR_BADGE_UNAVAIL
+            color: (side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_UNAVAIL
               ? SR_UNAVAIL_BORDER
-              : (badge === SR_BADGE_DONE
+              : ((side === 1 ? this.srBadgeR : this.srBadgeL) === SR_BADGE_DONE
                 ? SR_BADGE_BORDER : SR_CAND_BORDER) })
           .margin({ right: SR_BADGE_INSET })
           .onClick(() => {
@@ -12890,6 +12890,16 @@ struct Index {
       .position({ x: 0, y: SR_BADGE_INSET })
       .hitTestBehavior(HitTestMode.Transparent)
       .accessibilityText(SR_BADGE_TEXT)
+      // ★★★ 第二百五十四轮：**用 .id() 作最后一道强制重建保险**。
+      //
+      //  来龙去脉：R250 把 srBadgeL 当参数传、R253 改成 rev 计数传参，实机**都没生效**
+      //  （诊断串 bdg=2 但屏幕仍是「可超分」）。而 spreadNameBar / faceBoxLayer
+      //  同样写法却正常 —— 说明这条链在某些条件下不重建，规律难料。
+      //  .id() 是 ArkUI 里最硬的手段：id 变化 → 旧组件销毁、新组件创建，
+      //  **不依赖任何依赖收集**。rev 每次标签态变化都会自增，这里直接把它编进 id，
+      //  保证"状态变了，这枚标签一定是新画的"。
+      //  代价：仅重建这一个 Row（不是整页），可忽略。
+      .id('srBadge' + side + '_' + rev + '_' + (side === 1 ? this.srBadgeR : this.srBadgeL))
     }
   }
 
@@ -13014,7 +13024,7 @@ struct Index {
    *  （`const pm = this.viewPixelMap` 会报 "Only UI component syntax can be written here"），
    *  因此这里直接读状态字段、用 `!` 做非空断言。 */
   @Builder
-  previewImage(side: number, half: boolean, badge: number, rev: number) {
+  previewImage(side: number, half: boolean, rev: number) {
     // ★★★ 第二百三十一轮：**uri / token 不再作为 @Builder 参数**。
     //
     //  ArkUI 的 @Builder 对普通参数是**按值传递**，参数变化不会驱动 builder 重建
@@ -13146,12 +13156,15 @@ struct Index {
       // 但在放大镜之前 —— 放大镜是「用户正在用的工具」，不该被一枚标签挡住。
       // 标记不透明度恒为 1，不参与幻灯片淡化：它标的是「这一张是超分图」这个事实，
       // 若是跟着淡出层一起淡，反而会在过场里闪一下。
-      // 第二百五十三轮：**双保险**。
-      //  · badge / rev 走参数（参数变 → builder 重建）；
-      //  · 同时把 this.srBadgeRev 直接读进调用参数（与 faceBoxLayer 完全同款，
-      //    在 previewImage 作用域内建立对 @State 的读取依赖）——
-      //    实机证明 faceRev 这条链是**可靠**的，这里照抄而不是另创机制。
-      this.srBadgeLayer(0, badge, rev);
+      // 第二百五十四轮：回到 R218 的原设计 —— **动态值不进 @Builder 参数**。
+      //  标签值由 srBadgeLayer 内部现读 this.srBadgeL/R（与 pageUriNow(side) 同源），
+      //  rev 只承担"驱动重建"的信号作用（照抄 faceRev 的成熟做法）。
+      //  实测：把 badge 当参数传（R250/R253）根本没让标签变过来 ——
+      //  正是 R218 注释里写过的那个坑，这次又踩了一遍。
+      // 第二百五十四轮：与 faceBoxLayer 完全同款 —— **内部现读 @State 触发重建**。
+      //  faceBoxLayer(this.pageUriNow(side), this.faceRev) 一直是可靠的，
+      //  这里照抄它的形状：把 this.srBadgeRev 作为参数在 previewImage 作用域内现读。
+      this.srBadgeLayer(0, this.srBadgeRev);
 
       // 第十四轮：放大镜浮层排在最后一层（z 序最高），按左页 pane 独立判定。
       this.loupeLayer(LOUPE_PANE_LEFT, this.pageUriNow(side), half);
@@ -13644,7 +13657,7 @@ struct Index {
                 Row() {
                   // 第一百二十五轮：两页各自传入**自己那张**的 uri ——
                   // 名条按它反查 items 里的名字，所以「名称 ↔ 图片」天然一一对应。
-                  this.previewImage(0, true, this.srBadgeL, this.srBadgeRev)
+                  this.previewImage(0, true, this.srBadgeRev)
                   this.rightPageImage(this.items[this.spreadB].uri, true)
                 }
                 // 第一百三十轮：并排整组同样铺满画布，两页宽度由 PreviewFit 统一给出：
@@ -13657,7 +13670,7 @@ struct Index {
                 .justifyContent(FlexAlign.Center)
                 .alignItems(VerticalAlign.Center)
               } else {
-                this.previewImage(0, false, this.srBadgeL, this.srBadgeRev)
+                this.previewImage(0, false, this.srBadgeRev)
               }
             }
             // 第一百三十轮：外层固定铺满画布（不再按适配方式改高度）。
