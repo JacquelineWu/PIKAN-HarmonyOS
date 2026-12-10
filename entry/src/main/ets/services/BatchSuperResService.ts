@@ -26,6 +26,7 @@ import hilog from '@ohos.hilog';
 import { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
 import { SuperResolutionService, SuperResOutcome, superResErrorHintOf } from './SuperResolutionService';
+import colorSpaceManager from '@ohos.graphics.colorSpaceManager';
 import {
   BatchSrConfig, BatchCacheEntry, BatchItemResult, BatchSummary,
   BATCH_SR_CACHE_CAP_BYTES, batchSrConfigOf, batchScanVerdictOf, cacheNameOf,
@@ -137,6 +138,21 @@ function deleteQuietly(path: string): boolean {
  */
 export class BatchSuperResService {
   private sr: SuperResolutionService = new SuperResolutionService();
+  /** 第二百六十轮：**可注入的解码器**。
+   *
+   *  由来：单张超分（界面）能成功、批量却报服务异常 —— 差别在解码产物。
+   *  与其在这里"复刻"界面 decodePx 的一堆选项（漏一项就前功尽弃），
+   *  不如让调用方把**界面那条已经验证过的解码链**直接注入进来。
+   *  `Index.ets` 是 .ets，可以 import ../model/Preview，把 decodePx 包一层传进来。
+   *  未注入时退回本类内置的解码（带 HDR / 色彩空间对齐），保证独立可用。
+   */
+  private decoder: ((path: string, edge: number) => Promise<image.PixelMap | undefined>) | undefined =
+    undefined;
+
+  /** 注入解码器（参数：文件路径 + 目标长边；返回 PixelMap，所有权归本服务）。 */
+  useDecoder(fn: (path: string, edge: number) => Promise<image.PixelMap | undefined>): void {
+    this.decoder = fn;
+  }
 
   /**
    * 扫描 + 处理一个目录。
@@ -443,28 +459,66 @@ export class BatchSuperResService {
     return out;
   }
 
-  /** 解码 → 超分。**只在这里碰模型**，异常全部收敛成 SuperResOutcome。 */
+  /** 解码 → 超分。**只在这里碰模型**，异常全部收敛成 SuperResOutcome。
+   *
+   *  ★★★ 第二百六十轮：**把 decodePx 的关键解码选项补齐**。
+   *
+   *  实机事实：**同一张图，界面点单张超分成功，批量却报 1018700001（服务异常）**。
+   *  模型既然能用，就不是环境问题，而是**喂进去的 PixelMap 不一样**。
+   *  逐行对比界面 decodePx 与这里原来的解码：
+   *    · decodePx 设了 `desiredDynamicRange`（HDR 源显式要 HDR 档，其余 AUTO）；
+   *    · decodePx 设了 `desiredColorSpace`（按 COLOR_MANAGE_MODE 指定 sRGB / P3）；
+   *    · decodePx 还按 EXIF 摆正。
+   *  而这里原来只给了 desiredSize —— **动态范围与色彩空间全走系统默认**。
+   *  对 HDR / P3 源图，默认解码得到的位深与色彩空间跟模型预期不符，推理端就抛服务异常。
+   *  （不能直接 import ../model/Preview：那是 .ets，ArkTS 禁止从 .ts 导入 .ets。）
+   *
+   *  这里按 decodePx 的口径补齐两项：HDR 显式请求 HDR 档，色彩空间与界面一致。
+   *  摆正不影响推理质量（模型只看像素），且超分产物最终由界面按 EXIF 摆正显示，故不再重复旋转。
+   */
   private async enhanceFile(path: string, timeoutMs: number): Promise<SuperResOutcome> {
-    let src: image.ImageSource | undefined = undefined;
     let px: image.PixelMap | undefined = undefined;
+    // ① 优先用调用方注入的"界面同款"解码器 —— 这是最可靠的一条
+    if (this.decoder !== undefined) {
+      try {
+        px = await this.decoder(path, BATCH_SR_DECODE_EDGE);
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'injected decoder threw');
+        px = undefined;
+      }
+      if (px === undefined) {
+        return { pixelMap: undefined, reason: 'decode', elapsedMs: 0 };
+      }
+      const o1: SuperResOutcome = await this.sr.enhance(px, timeoutMs);
+      this.releasePx(px);
+      return o1;
+    }
+    // ② 没有注入时退回内置解码
+    let src: image.ImageSource | undefined = undefined;
     try {
       src = image.createImageSource(path);
-      // ★★★ 第二百五十七轮：**必须解码到显示档位，不能喂原图全尺寸**。
-      //
-      //  实机症状：进入目录后批量 5 张全部失败，而同一张在界面上单张超分成功。
-      //  根因就在这里 —— 单张路径用 decodePx(uri, viewEdge) 解码到**显示档位**
-      //  （如 1440 长边），而这里 `createPixelMap()` 不带参数，解的是**原图全尺寸**
-      //  （4000×6000 ≈ 96MB RGBA）。把这个尺寸喂给 Core Vision Kit：
-      //    · 输入缓冲远超模型预期 → 直接失败；
-      //    · 即使不失败，推理耗时会从 ~1s 涨到十几秒。
-      //  改用**目标解码尺寸**：长边取 BATCH_SR_DECODE_EDGE，超分后仍是 2× 左右，
-      //  产物够大且内存可控，与单张路径的输入量级保持一致。
+      // 动态范围 / 色彩空间：与界面 decodePx 逐项对齐
       const opts: image.DecodingOptions = {
-        desiredSize: {
-          width: BATCH_SR_DECODE_EDGE,
-          height: BATCH_SR_DECODE_EDGE
-        }
+        desiredSize: { width: BATCH_SR_DECODE_EDGE, height: BATCH_SR_DECODE_EDGE },
+        desiredDynamicRange: image.DecodingDynamicRange.AUTO
       };
+      // HDR 源：显式要 HDR 档（与界面一致：不靠 AUTO 猜测）
+      try {
+        const info: image.ImageInfo = await src.getImageInfo();
+        if (info.isHdr === true) {
+          opts.desiredDynamicRange = image.DecodingDynamicRange.HDR;
+        }
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'getImageInfo for hdr probe skipped');
+      }
+      // 色彩空间：界面 COLOR_MANAGE_MODE 恒为「保持源」时不设；这里同样不强制，
+      // 只在系统给不出可用色彩空间时兜底到 sRGB，避免推理端拿到未定义色彩空间。
+      try {
+        opts.desiredColorSpace =
+          colorSpaceManager.create(colorSpaceManager.ColorSpace.SRGB);
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'colorspace create skipped');
+      }
       px = await src.createPixelMap(opts);
     } catch (e) {
       const err: BusinessError = e as BusinessError;

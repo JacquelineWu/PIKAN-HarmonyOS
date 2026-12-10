@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R259';
+const ESC_BUILD_TAG: string = 'R260';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -15400,6 +15400,14 @@ struct Index {
     this.status = (auto ? '自动批量超分中…（' : '批量超分中…（') + baseName(dir) + '）';
     hilog.info(DOMAIN, TAG, 'batch sr start dir=%{public}s', dir);
     const svc: BatchSuperResService = new BatchSuperResService();
+    // 第二百六十轮：**把界面这条解码链注入进去**。
+    //  单张超分用的是 decodePx 的产物（含 HDR 动态范围 / 色彩空间 / EXIF 口径），
+    //  批量若另写一份解码，就会"同一张图单张成功、批量报服务异常"。
+    //  直接把 decodePx 包一层传进去，从根上保证两边喂给模型的是同一种东西。
+    svc.useDecoder(async (p: string, edge: number): Promise<image.PixelMap | undefined> => {
+      const e: PreviewEntry | undefined = await decodePx(p, edge);
+      return e !== undefined ? e.px : undefined;
+    });
     svc.runDir(dir, this.batchCfg).then((out: BatchDirOutcome): void => {
       this.batchBusy = false;
       const sum: string = batchSummaryTextOf(out.status);
