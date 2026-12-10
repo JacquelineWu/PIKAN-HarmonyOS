@@ -319,7 +319,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R248';
+const ESC_BUILD_TAG: string = 'R249';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -12737,7 +12737,14 @@ struct Index {
     //  而赋值之后**再没有任何地方重算标签** ⇒ 标记永远停在「可超分」。
     //  这里在视图字段全部落地之后补刷一次，标签才与真实产物同步。
     this.refreshSrBadges();
-    this.setSrTrace('AUTO-REFRESH out=' + edge + ' | ' + this.srTrace);
+    // 第二百四十九轮：诊断 —— 把标签判定的三个输入摊开，一次实机就能看清为何不亮。
+    //   `bdg` 读的是刚算完的 @State；`v=` 是 viewSrPx 有无；`eq` 是 uri 是否对账。
+    const bdgNow: number = this.srBadgeL;
+    this.setSrTrace('AUTO-REFRESH out=' + edge +
+      ' bdg=' + bdgNow + ' v=' + (this.viewSrPx !== undefined ? 1 : 0) +
+      ' eq=' + (this.viewSrUri === this.pageUriNow(0) ? 1 : 0) +
+      ' cur=' + (this.cur >= 0 ? this.cur : -1) + '/' + this.items.length +
+      ' | ' + this.srTrace);
     hilog.info(DOMAIN, TAG, 'sr auto-refresh preview for %{public}s edge=%{public}d', uri, edge);
   }
 
