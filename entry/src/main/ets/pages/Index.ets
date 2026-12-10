@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R257';
+const ESC_BUILD_TAG: string = 'R258';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2104,6 +2104,13 @@ struct Index {
   private batchCfg: BatchSrConfig = BATCH_SR_DEFAULTS;
   /** 上一批的逐张明细（诊断用，进 hilog；不放状态栏避免过长）。 */
   private batchLastReport: string = '';
+  /** 第二百五十八轮：**批量结果的常驻摘要**（`BATCH <汇总>`）。
+   *  单独存一份，由 setSrTrace / renderStatus 拼进状态栏 ——
+   *  否则批量结果一写进 status，就被随后的单张诊断串直接冲掉，
+   *  用户切一张图就再也看不到"批量跑了什么"。 */
+  private batchSummary: string = '';
+  /** 摘要所属目录（换目录即清，避免 A 目录的统计挂在 B 目录上）。 */
+  private batchSummaryDir: string = '';
   /** 第二百五十六轮：**自动批量**的"上次已处理的目录"。
    *  同一个目录只在**首次进入**时自动跑一次；重复 applyItems（保位刷新 /
    *  预载完成 / 尺寸变化都会重进）绝不重复跑 —— 否则一张图会被反复超分。 */
@@ -5342,6 +5349,11 @@ struct Index {
     //    · **同一目录只自动跑一次**（batchAutoDir 记名）—— applyItems 会被
     //      保位刷新 / 预载完成 / 尺寸变化反复调用，不去重会把整目录跑很多遍；
     //    · **延时 1.2s** 再扫：刚进目录时 items 还在陆续就位，立刻扫容易漏图/抢 IO。
+    // 第二百五十八轮：换目录时清掉上一批的摘要（不同目录的统计没有可比性）
+    if (this.batchSummary.length > 0 && this.batchSummaryDir !== this.browseBase) {
+      this.batchSummary = '';
+    }
+    this.batchSummaryDir = this.browseBase;
     this.scheduleAutoBatch(this.browseBase);
     // 先算出落点再解码：否则会先按第 1 张解一遍、恢复时又解一遍，白白多一次大图解码
     const start: number = keepView ? -1 : this.restoreIndex(list);
@@ -8486,8 +8498,11 @@ struct Index {
    */
   private setSrTrace(t: string): void {
     this.srTrace = t;
+    // 第二百五十八轮：**批量摘要跟着一起显示**，不会被单张诊断串冲掉。
+    //  状态栏读起来是：`第 3/5 张  ⟨SR ...⟩  ⟨BATCH 超分 5 张 · ...⟩`
     this.status = this.pageLabel() +
-      (this.srTrace.length > 0 ? '  ⟨SR ' + this.srTrace + '⟩' : '');
+      (this.srTrace.length > 0 ? '  ⟨SR ' + this.srTrace + '⟩' : '') +
+      (this.batchSummary.length > 0 ? '  ⟨' + this.batchSummary + '⟩' : '');
   }
 
   private maybeSuperResolve(uri: string, px: image.PixelMap, token: number,
@@ -15275,9 +15290,22 @@ struct Index {
    *
    *  @param dir 当前目录的**文件系统路径**；空串 = 非目录态，不触发
    */
-  private scheduleAutoBatch(dir: string): void {
+  private scheduleAutoBatch(dirIn: string): void {
+    // ★★★ 第二百五十八轮：**图片列表态也要能批量**。
+    //  实机：用户从「选择文件夹」进过目录，但列表显示的是图片（browseBase 为空），
+    //  于是 scheduleAutoBatch 直接 return，批量一次都没跑 ——
+    //  用户看到的就是"没有任何状态"。
+    //  这里在 browseBase 为空时，从**当前图片的 uri 反推所在目录**：
+    //  整批任务的对象本来就是"这张图所在的目录"，语义完全成立。
+    let dir: string = dirIn;
     if (dir.length === 0) {
-      return;
+      const it: ImageItem | undefined = this.curItem();
+      if (it !== undefined) {
+        dir = parentDirOf(it.uri);
+      }
+    }
+    if (dir.length === 0) {
+      return;                      // 真的没有目录上下文（空列表 / 根）
     }
     if (dir === this.batchAutoDir) {
       return;                      // 这个目录已经自动跑过（或正在排队）
@@ -15294,7 +15322,11 @@ struct Index {
     this.batchAutoTimer = setTimeout(() => {
       this.batchAutoTimer = -1;
       // 延时到点再校验一次：期间用户可能已经切到别的目录
-      if (this.browseBase !== dir) {
+      // 校验目录上下文没变：目录态比 browseBase，图片态比当前图所在的父目录
+      const nowDir: string = this.browseBase.length > 0
+        ? this.browseBase
+        : parentDirOf(this.curItem() !== undefined ? this.curItem()!.uri : '');
+      if (nowDir !== dir) {
         return;
       }
       this.runBatchSuperRes(true);
@@ -15325,8 +15357,16 @@ struct Index {
       }
       return;
     }
-    if (this.browseBase.length === 0) {
-      this.status = '批量超分需要先进入一个目录（用「选择文件夹」打开）';
+    // 第二百五十八轮：目录态用 browseBase；图片列表态从当前图反推所在目录。
+    let batchDir: string = this.browseBase;
+    if (batchDir.length === 0) {
+      const it0: ImageItem | undefined = this.curItem();
+      batchDir = it0 !== undefined ? parentDirOf(it0.uri) : '';
+    }
+    if (batchDir.length === 0) {
+      if (!auto) {
+        this.status = '批量超分需要先进入一个目录，或先选中一张图片';
+      }
       return;
     }
     if (!bulkIoAllowed(this.restoreMode)) {
@@ -15356,8 +15396,8 @@ struct Index {
       return;
     }
     this.batchBusy = true;
-    const dir: string = this.browseBase;
-    this.status = (auto ? '进入目录，自动批量超分中…（' : '批量超分中…（') + baseName(dir) + '）';
+    const dir: string = batchDir;
+    this.status = (auto ? '自动批量超分中…（' : '批量超分中…（') + baseName(dir) + '）';
     hilog.info(DOMAIN, TAG, 'batch sr start dir=%{public}s', dir);
     const svc: BatchSuperResService = new BatchSuperResService();
     svc.runDir(dir, this.batchCfg).then((out: BatchDirOutcome): void => {
@@ -15369,18 +15409,22 @@ struct Index {
       const rej: string = out.capRejected > 0 ? ' · ' + out.capRejected + ' 张超上限未写' : '';
       // 自动路径若"什么都没做"（全部跳过/已缓存），不打断用户当前的单张诊断串
       const quiet: boolean = auto && out.status.ok === 0 && out.status.failed === 0;
-      if (!quiet) {
-        // 第二百五十七轮：**带上第一条失败原因**，让截图就能定位问题，
-        //  不用再让用户去找 hilog（本机没有可用 hdc，日志出不来看不见）。
-        let firstFail: string = '';
-        for (let k: number = 0; k < out.status.items.length; k++) {
-          const it: BatchItemResult = out.status.items[k];
-          if (it.status !== BSR_OK && it.status !== BSR_SKIP_BIG &&
-            it.status !== BSR_SKIP_HIT) {
-            firstFail = ' · ' + it.reason;
-            break;
-          }
+      // 第二百五十八轮：**结果写进常驻摘要**，不再只写 status。
+      //  原来写 status 后，只要用户切一张图、单张超分一跑，
+      //  setSrTrace 就会把整行覆盖掉 —— 用户完全看不到批量跑了什么。
+      //  现在拼成 `<BATCH 超分 N 张 · 跳过 N 张 · 失败 N 张 · 缓存 xMB/2048MB>`
+      //  常驻状态栏右侧，直到换目录才清。
+      let firstFail: string = '';
+      for (let k: number = 0; k < out.status.items.length; k++) {
+        const it: BatchItemResult = out.status.items[k];
+        if (it.status !== BSR_OK && it.status !== BSR_SKIP_BIG &&
+          it.status !== BSR_SKIP_HIT) {
+          firstFail = ' · ' + it.reason;
+          break;
         }
+      }
+      this.batchSummary = 'BATCH ' + sum + cap + ev + rej + firstFail;
+      if (!quiet) {
         this.status = (auto ? '自动批量超分：' : '批量超分完成：') +
           sum + cap + ev + rej + firstFail;
       }
