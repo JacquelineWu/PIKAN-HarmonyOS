@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R270';
+const ESC_BUILD_TAG: string = 'R269';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1741,24 +1741,12 @@ struct Index {
 
   /** 第一百八十二轮：这份检测结果是不是「当前这张图」的。
    *  优先用下标（无字符串歧义），查不到时退回 uri 比较。 */
-  /** 这份检测结果是不是「当前这张图」的。
-   *
-   *  ★★★ 第二百七十轮：**以"是不是同一张图"为唯一判据**，不再用下标。
-   *
-   *  原来的写法是"反查出下标 → 和 cur 比"。问题在于 `indexOfItemUri` 依赖
-   *  `items[i].uri` 与传入 uri 的**字符串形态**一致：
-   *    · 形态不同 → 反查得 -1 → 落到字符串兜底（还好）；
-   *    · 形态大致相同但列表里有重复条目 / 已重排 → 反查得**别的下标** →
-   *      一旦该下标恰好不等于 cur，就把正确的同图结果判成"不属于当前"。
-   *  两种都会让后续图片**永远不提交框**（实机："只有第一张有绿框"）。
-   *  现在直接比"同一张图"：这是语义判据，与下标、顺序、形态全都无关。
-   */
   private faceBelongsToCurrent(uri: string): boolean {
-    const cur: string = this.curItemUri();
-    if (cur.length === 0) {
-      return false;
+    const idx: number = this.indexOfItemUri(uri);
+    if (idx >= 0) {
+      return idx === this.cur;
     }
-    return this.samePictureOf(uri, cur);
+    return this.samePictureOf(uri, this.curItemUri());
   }
 
   /** 第一百八十轮：uri → 归一化文件名（诊断显示用，规则与 samePictureOf 完全一致）。 */
@@ -2137,8 +2125,6 @@ struct Index {
   private batchLastReport: string = '';
   /** 第二百六十七轮：人脸框换算的原始容器探针（诊断用）。 */
   private faceBoxProbe: string = '';
-  /** 第二百七十轮：fromUri 与 page uri 的原始对照探针。 */
-  private faceFromProbe: string = '';
   /** 第二百五十八轮：**批量结果的常驻摘要**（`BATCH <汇总>`）。
    *  单独存一份，由 setSrTrace / renderStatus 拼进状态栏 ——
    *  否则批量结果一写进 status，就被随后的单张诊断串直接冲掉，
@@ -8556,16 +8542,11 @@ struct Index {
       // 不属于当前图：只留缓存，绝不进屏上状态
       return;
     }
-    // ★★★ 第二百七十轮：**删掉 `idx !== this.cur` 这道校验**（过度收紧，导致"只有第一张有框"）。
-    //
-    //  它想防的是"列表重排在检测期间发生，下标撞号"。但：
-    //    · 上一行 `samePictureOf(uri, curItemUri())` 已经是最可靠的判据 ——
-    //      curItemUri 就是 items[cur].uri，同一张图必然通过；
-    //    · 而这里用的是 `indexOfItemUri(uri)` 的**反查结果**，只要 uri 与
-    //      items 里存的字符串形态有差异（file:// 前缀 / 编码 / 相对路径），
-    //      它就可能返回 -1 ⇒ **每一张都被拦下、永不提交**。
-    //  实机表现正是：第 1 张（走首次检测、cur 恰好还没变）有框，之后全都没有。
-    //  归属由 samePictureOf 把关就够了；idx 只用于记录归属，不用于放行判定。
+    if (idx !== this.cur) {
+      // 反查下标与 cur 不符：说明列表在检测期间变过（重排 / 重扫），
+      // 归属不可信 —— 同样不提交，等这张再被显示时重新检测。
+      return;
+    }
     this.faceScan = scan;
     this.faceBoxUri = uri;
     this.faceScanFrom = uri;
@@ -8608,8 +8589,7 @@ struct Index {
       const nmA: string = this.normNameOf(this.faceBoxUri);
       const nmB: string = this.normNameOf(uri);
       this.faceDrawWhy = 'owner=' + this.faceOwnerIdx + '/cur=' + this.cur +
-        ' A[' + nmA.length + ']=' + nmA + ' B[' + nmB.length + ']=' + nmB +
-        ' ' + this.faceFromProbe;
+        ' A[' + nmA.length + ']=' + nmA + ' B[' + nmB.length + ']=' + nmB;
       return [];
     }
     const scan: FaceScan = this.faceScan;
@@ -8622,15 +8602,10 @@ struct Index {
     //  但 this.faceScan 其实是另一张图的结果 —— 于是框被画到别处。
     //  现在补上最直接的一条：**scan 自报的来源必须就是这一页的图**。
     //  这比"下标相等"可靠得多：下标会因重排而变，来源 uri 不会。
-    // 第二百七十轮：先把**两侧原始字符串**记进诊断，别再只看归一化后的名字。
-    //  实机「只有第一张有框」很可能就是这里误拦：fromUri 与 page uri 形态不同，
-    //  而 samePictureOf 只比末段文件名 —— 一旦有一侧是空串/异常形态就永远不等。
-    this.faceFromProbe = 'from=[' + (scan.fromUri !== undefined ? scan.fromUri : 'undef') +
-      '] page=[' + uri + '] same=' + (scan.fromUri !== undefined && scan.fromUri.length > 0
-        ? (this.samePictureOf(scan.fromUri, uri) ? 1 : 0) : -1);
     if (scan.fromUri !== undefined && scan.fromUri.length > 0 &&
         !this.samePictureOf(scan.fromUri, uri)) {
-      this.faceDrawWhy = 'from-mismatch ' + this.faceFromProbe;
+      this.faceDrawWhy = 'from-mismatch scanFrom=' + this.normNameOf(scan.fromUri) +
+        ' page=' + this.normNameOf(uri);
       return [];
     }
     this.faceDrawWhy = 'ok';
