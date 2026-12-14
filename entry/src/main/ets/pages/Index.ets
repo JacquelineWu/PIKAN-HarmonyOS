@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R265';
+const ESC_BUILD_TAG: string = 'R266';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8290,11 +8290,39 @@ struct Index {
     //  现在图片与框都基于同一个原图宽高比，天然对齐。
     const half: boolean = this.spreadShown();
     const base: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
-    const box: PaneBox = {
+    // ★★★ 第二百六十六轮：**框的换算基准必须来自 scan 自己，不能用 imgW/imgH**。
+    //
+    //  实机证据（诊断串）：
+    //    `cache[117] cur=0 in=960x1280 pane=224x796 s=52.863 b0=63`
+    //    · 检测输入 960x1280 → 宽高比 0.750
+    //    · 页框 224x796   → 宽高比 0.281
+    //  两者**不等**，说明 pane 是按一个**错误的宽高比**算出来的：
+    //  imgW/imgH 是异步更新的字段，第二次进入这张图时它可能还停在上一次的值
+    //  （或尚未就位）⇒ 页框形状错 ⇒ 框的位置与大小全错。
+    //  第一次正常、第二次错位，差的就是这个时序。
+    //
+    //  修法：页框宽高比**直接取 scan.width/scan.height**（检测输入图的比例，
+    //  它必然等于被检测那张图的真实比例），据此重新算一个**与图片同比例**的框。
+    //  这样无论 imgW/imgH 处于什么状态，框与图片都严格同源、同比例、同位置。
+    const scanAspect: number = (scan.width > 0 && scan.height > 0)
+      ? scan.width / scan.height : 0;
+    let box: PaneBox = {
       w: this.fitBoxWOf(LOUPE_PANE_LEFT, half),
       h: this.fitBoxHOf(half),
       align: base.align, clip: base.clip, s: base.s
     };
+    if (scanAspect > 0 && box.w > 0 && box.h > 0) {
+      // 按 scan 的比例等比装入原页框，得到**与图片严格同比例**的绘制框。
+      // 随后 faceBoxesOf 里 sx === sy（同一比例），既不会取平均出错，也不需要二次偏移。
+      const s2: number = Math.min(box.w / scan.width, box.h / scan.height);
+      if (s2 > 0) {
+        box = {
+          w: scan.width * s2,
+          h: scan.height * s2,
+          align: base.align, clip: base.clip, s: base.s
+        };
+      }
+    }
     const boxes: Array<FaceBox> = faceBoxesOf(scan.rects, scan.probs,
       scan.width, scan.height, box.w, box.h);
     // 第一百八十七轮：把**本次真正使用**的页框尺寸与扫描尺寸记下来（普通字段，供诊断读）。

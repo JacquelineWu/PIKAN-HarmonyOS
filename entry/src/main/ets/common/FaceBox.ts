@@ -79,6 +79,57 @@ export function faceBoxVpOf(sq: RawFaceRect, scale: number): { x: number, y: num
   };
 }
 
+/** 第二百六十六轮：**带居中的换算**（Contain 适配的完整映射）。
+ *
+ *  图片以 Contain 方式放在页框里：等比缩放到"能完整放下"，剩余空间**两侧均分**。
+ *  所以像素坐标 → 页框坐标必须做 `偏移 + 缩放`，只缩放会整体偏到左上。
+ *
+ *  @param offsetX/offsetY 图片绘制区相对页框左上角的偏移（vp）
+ *  @param scale           等比缩放比
+ */
+export function faceBoxVpInPaneOf(sq: RawFaceRect, scale: number,
+  offsetX: number, offsetY: number): { x: number, y: number, side: number } {
+  const k: number = (scale > 0 && Number.isFinite(scale)) ? scale : 0;
+  const ox: number = Number.isFinite(offsetX) ? offsetX : 0;
+  const oy: number = Number.isFinite(offsetY) ? offsetY : 0;
+  return {
+    x: ox + safeNum(sq.left) * k,
+    y: oy + safeNum(sq.top) * k,
+    side: safeNum(sq.width) * k
+  };
+}
+
+/** 第二百六十六轮：**Contain 适配的精确映射参数**。
+ *
+ *  返回等比缩放比与居中偏移。
+ *
+ *  ⚠️ 这里原先是 `scale = (sx + sy) / 2` —— "两轴取平均更稳"这个假设是**错的**：
+ *  它只在"页框与检测图严格等比"时成立，而实际页框总有一轴留白
+ *  （竖图左右留白、横图上下留白），两轴比例必然不同。
+ *  取平均会让框**整体放大 + 向左上偏移**，正是"同一张图第二次显示就错位"的表象。
+ *  正确做法是 Contain 的 `min(sx, sy)`，并补上居中偏移。
+ */
+export function containFitOf(dispW: number, dispH: number,
+  frameW: number, frameH: number): { scale: number, offsetX: number, offsetY: number } {
+  const dw: number = safeNum(dispW);
+  const dh: number = safeNum(dispH);
+  const fw: number = safeNum(frameW);
+  const fh: number = safeNum(frameH);
+  if (!(dw > 0) || !(dh > 0) || !(fw > 0) || !(fh > 0)) {
+    return { scale: 0, offsetX: 0, offsetY: 0 };
+  }
+  const sx: number = fw / dw;
+  const sy: number = fh / dh;
+  const scale: number = Math.min(sx, sy);
+  const drawW: number = dw * scale;
+  const drawH: number = dh * scale;
+  return {
+    scale: scale,
+    offsetX: (fw - drawW) / 2,      // 水平居中：两侧留白均分
+    offsetY: (fh - drawH) / 2       // 垂直居中
+  };
+}
+
 /**
  * 一批检测结果 → 可直接绘制的正方形框数组。
  *
@@ -103,11 +154,12 @@ export function faceBoxesOf(rects: Array<RawFaceRect>, probs: Array<number>,
   if (!(dw > 0) || !(dh > 0) || !(fw > 0) || !(fh > 0) || rects === undefined || rects === null) {
     return out;
   }
-  // 页框与检测图严格等比（同一个 s），两轴比例应一致；取平均更稳，脏值退回宽向。
-  const sx: number = fw / dw;
-  const sy: number = fh / dh;
-  const scale: number = (sx > 0 && sy > 0 && Number.isFinite(sx) && Number.isFinite(sy))
-    ? (sx + sy) / 2 : (sx > 0 ? sx : sy);
+  // ★★★ 第二百六十六轮：**Contain 精确映射**（等比缩放 + 居中偏移）。
+  //  旧实现 `(sx + sy) / 2` 且无偏移 —— 页框只要有一轴留白，框就会放大并偏移，
+  //  表现为"同一张图第二次显示绿框跑到别处"。
+  const fit: { scale: number, offsetX: number, offsetY: number } =
+    containFitOf(dw, dh, fw, fh);
+  const scale: number = fit.scale;
   if (!(scale > 0)) {
     return out;
   }
@@ -126,7 +178,7 @@ export function faceBoxesOf(rects: Array<RawFaceRect>, probs: Array<number>,
     if (p === p && p < FACE_MIN_PROBABILITY) {
       continue;
     }
-    const vp = faceBoxVpOf(squareFaceOf(r), scale);
+    const vp = faceBoxVpInPaneOf(squareFaceOf(r), scale, fit.offsetX, fit.offsetY);
     if (!(vp.side >= FACE_MIN_SIDE_VP)) {
       continue;
     }
