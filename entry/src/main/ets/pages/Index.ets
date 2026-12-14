@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R266';
+const ESC_BUILD_TAG: string = 'R267';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -407,6 +407,12 @@ const CANVAS_BG: string = '#5F5F5F';
  *    5 → R164 送检图落盘核对 + 诊断串带图名（本次）
  */
 const FACE_ALGO_VER: number = 6;
+/** 第二百六十七轮：**临时诊断开关** —— 跳过人脸结果缓存，每次都重新推理。
+ *  目的：判定"回卷后绿框错位"是否由**缓存串图**引起。
+ *    · 打开后若错位消失 ⇒ 缓存 key / 命中判据有问题；
+ *    · 打开后仍错位 ⇒ 换算路径的问题（与缓存无关）。
+ *  排查完改回 false。 */
+const FACE_CACHE_DISABLED: boolean = true;
 /** 第一百六十七轮：人脸框层渲染自检锚点（页框左上角画品红圆点）。
  *  排查「有框数据但看不见」时置 true；确认后置 false。 */
 const FACE_DEBUG_DOT: boolean = false;
@@ -2117,6 +2123,8 @@ struct Index {
   private batchCfg: BatchSrConfig = BATCH_SR_DEFAULTS;
   /** 上一批的逐张明细（诊断用，进 hilog；不放状态栏避免过长）。 */
   private batchLastReport: string = '';
+  /** 第二百六十七轮：人脸框换算的原始容器探针（诊断用）。 */
+  private faceBoxProbe: string = '';
   /** 第二百五十八轮：**批量结果的常驻摘要**（`BATCH <汇总>`）。
    *  单独存一份，由 setSrTrace / renderStatus 拼进状态栏 ——
    *  否则批量结果一写进 status，就被随后的单张诊断串直接冲掉，
@@ -8178,7 +8186,7 @@ struct Index {
     //  顺序选图正常、回退就错位 ⇒ 命中的是「另一种送检档位 / 另一种切片方式」留下的结果，
     //  它的 width/height 与当前图的宽高比不符，换算 scale 用错基准 ⇒ 框整体偏移。
     //  不符就当作未命中，重新检测（顶层会写入一份与当前一致的）。
-    let hit: FaceScan | undefined = hit0;
+    let hit: FaceScan | undefined = FACE_CACHE_DISABLED ? undefined : hit0;
     if (hit !== undefined && this.imgW > 0 && this.imgH > 0 &&
         hit.width > 0 && hit.height > 0) {
       const aHit: number = hit.width / hit.height;
@@ -8311,6 +8319,15 @@ struct Index {
       h: this.fitBoxHOf(half),
       align: base.align, clip: base.clip, s: base.s
     };
+    // 第二百六十七轮：**把容器原值与选用的结果一起记下**，
+    //  不再让"诊断打印的 pane"与"绘制实际用的 box"各说各话（R199 就踩过）。
+    const boxRawW: number = box.w;
+    const boxRawH: number = box.h;
+    this.faceBoxProbe = 'rawBox=' + Math.round(boxRawW) + 'x' + Math.round(boxRawH) +
+      ' scan=' + scan.width + 'x' + scan.height +
+      ' frame=' + Math.round(this.frameW()) + 'x' + Math.round(this.frameH()) +
+      ' img=' + this.imgW + 'x' + this.imgH + ' half=' + (half ? 1 : 0) +
+      ' fit=' + this.fitMode;
     if (scanAspect > 0 && box.w > 0 && box.h > 0) {
       // 按 scan 的比例等比装入原页框，得到**与图片严格同比例**的绘制框。
       // 随后 faceBoxesOf 里 sx === sy（同一比例），既不会取平均出错，也不需要二次偏移。
@@ -8328,7 +8345,7 @@ struct Index {
     // 第一百八十七轮：把**本次真正使用**的页框尺寸与扫描尺寸记下来（普通字段，供诊断读）。
     //  实机 s113 与手算 162 不符，说明诊断打印的 pane 与绘制实际用的不是同一组值。
     // 第一百九十九轮：记录**绘制时实际参与换算**的三个量（不猜，直接看）
-    this.faceUsedPane = 'asp=' + (this.imgW > 0 ? (this.imgW / this.imgH).toFixed(3) : '0') +
+    this.faceUsedPane = this.faceBoxProbe + ' | asp=' + (this.imgW > 0 ? (this.imgW / this.imgH).toFixed(3) : '0') +
       ' scanAsp=' + (scan.height > 0 ? (scan.width / scan.height).toFixed(3) : '0') +
       ' ' + Math.round(box.w) + 'x' + Math.round(box.h) +
       ' scan=' + scan.width + 'x' + scan.height +
