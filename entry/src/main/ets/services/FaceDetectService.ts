@@ -44,20 +44,8 @@ const FACE_INIT_COOLDOWN_MS: number = 15000;
  *  （224 < 高 < 15210，100 < 宽 < 10000），太小的人脸直接被判无效 ⇒ 返回 0 张。
  *  实测 768×1024 这种「刚好等于 1024」的输入会漏检，因此从 1280 起步。 */
 export const FACE_INPUT_EDGE: number = 1280;
-/** 送检长边阶梯。
- *
- *  ★★★ 第二百七十一轮：**起点改为"不缩小"**。
- *
- *  原实现固定从 1280 起步，而 `toRgbaSmall2` 会按 `want/long` 等比缩放。
- *  对一张 2560x3410 的原图，1280 档意味着 **k=0.375，先缩小到 960x1280 再送检** ——
- *  人脸被压掉一大半像素，模型直接返回 0 张（实机：`raw=0 p=0.00 box=none in=960x1280`）。
- *  注释写的是"检不到就放大再试"，但**第一步就把大图缩小了**，与意图相反。
- *
- *  现在阶梯为「原尺寸 → 1280 → 1920 → 2560」：
- *    · 第一档用原图长边（`0` 表示"取原尺寸"，由 toRgbaSmall2 解释为 want=long ⇒ k=1）；
- *    · 之后才是放大重试（小脸场景）。大图保持原始像素，检出率最高。
- */
-export const FACE_INPUT_EDGES: Array<number> = [0, 1280, 1920, 2560];
+/** 送检长边阶梯：起点检不到就**放大再试**（不是缩小）—— 漏检的主因是脸太小。 */
+export const FACE_INPUT_EDGES: Array<number> = [1280, 1920, 2560];
 
 /** 第一百五十八轮：整图阶梯全失败后的**分区二次检测**网格（3×3 重叠切片）。
  *  模型对小脸不敏感，整图 0 张时切块放大再检，小脸的相对尺寸变大，检出率明显提升。 */
@@ -525,7 +513,6 @@ export class FaceDetectService {
       return { px: undefined, step: 'size0' };
     }
     const long: number = w0 > h0 ? w0 : h0;
-    // 第二百七十一轮：targetEdge <= 0 表示"保持原尺寸"（阶梯第一档用它，避免先缩小丢脸）
     const want: number = (targetEdge > 0 && Number.isFinite(targetEdge)) ? targetEdge : long;
     const rawK: number = want / long;
     const k: number = Math.min(rawK > 0 ? rawK : 1, 4);
