@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R267';
+const ESC_BUILD_TAG: string = 'R273';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -412,7 +412,7 @@ const FACE_ALGO_VER: number = 6;
  *    · 打开后若错位消失 ⇒ 缓存 key / 命中判据有问题；
  *    · 打开后仍错位 ⇒ 换算路径的问题（与缓存无关）。
  *  排查完改回 false。 */
-const FACE_CACHE_DISABLED: boolean = true;
+const FACE_CACHE_DISABLED: boolean = false;
 /** 第一百六十七轮：人脸框层渲染自检锚点（页框左上角画品红圆点）。
  *  排查「有框数据但看不见」时置 true；确认后置 false。 */
 const FACE_DEBUG_DOT: boolean = false;
@@ -8220,7 +8220,12 @@ struct Index {
         ' idx=' + this.faceBoxIdx + ' n=' + this.faceBoxes.length +
         ' in=' + hit.width + 'x' + hit.height + ' pane=' + this.facePaneVp +
         ' b0=' + this.faceBox0 + ' raw0=' + this.faceRaw0 +
-        ' step=' + (hit.step !== undefined ? hit.step : '-'));
+        ' step=' + (hit.step !== undefined ? hit.step : '-') +
+        // 第二百七十三轮：**单变量实验的观测字段** —— 缓存对象里存的是"谁的"结果，
+        //  与这次查的是谁（curUri）对照。纯诊断，不改行为。
+        ' hitKey=[' + this.normNameOf(uri) + '] curUri=[' +
+        this.normNameOf(this.curItemUri()) + '] hitFrom=[' +
+        (hit.fromUri !== undefined ? this.normNameOf(hit.fromUri) : 'undef') + ']');
       return;
     }
     // ② 同一张图正在检测中 → 不重复发（解码落地 / 上屏两条路会各来一次）。
