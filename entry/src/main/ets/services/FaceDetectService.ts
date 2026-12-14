@@ -58,10 +58,6 @@ export const FACE_INPUT_EDGE: number = 1280;
  *    · 之后才是放大重试（小脸场景）。大图保持原始像素，检出率最高。
  */
 export const FACE_INPUT_EDGES: Array<number> = [0, 1280, 1920, 2560];
-/** 第二百七十二轮：**专供检测的原尺寸解码上限**（长边）。
- *  检测必须看到远比"显示档位"精细的图，否则人脸太小检不出；
- *  但也不能对超大原图整幅解码（内存/耗时）。2560 是模型可靠检出的甜点值。 */
-export const FACE_DETECT_SRC_MAX_EDGE: number = 2560;
 
 /** 第一百五十八轮：整图阶梯全失败后的**分区二次检测**网格（3×3 重叠切片）。
  *  模型对小脸不敏感，整图 0 张时切块放大再检，小脸的相对尺寸变大，检出率明显提升。 */
@@ -192,49 +188,6 @@ export class FaceDetectService {
       empty.failStep = 'init';
       hilog.warn(DOMAIN, TAG, 'face detect skipped: init unavailable');
       return empty;
-    }
-    // ★★★ 第二百七十二轮：**优先从 uri 原尺寸解码，而不是用传进来的 px**。
-    //
-    //  实机根因（本轮确认）：调用方 `scheduleFaceDetect(uri, best.px)` 传的 px 是
-    //  **解码到显示档位的图**（屏幕上那张，约 960x1280），不是原图 2560x3410。
-    //  检测在这张已经缩小的图上做，人脸只剩 ~45px，模型必然 raw=0；
-    //  后面对它"放大再试"也只是插值放大，细节已经丢了，救不回来。
-    //  所以：**有 uri 就先按原尺寸解码一份专供检测**（RGBA，不限制尺寸），
-    //  检测完立即释放；解码失败才退回用传入的 px。
-    //  省流：若调用方给的 px 已经足够大（长边 ≥ 上限的 80%），就直接用它，
-    //  不必再为检测重解一张大图（翻页会明显更快）。
-    let srcLongHint: number = 0;
-    if (src !== undefined) {
-      const hi: image.ImageInfo | undefined = await this.infoOf(src);
-      if (hi !== undefined && hi.size !== undefined) {
-        srcLongHint = Math.max(Number(hi.size.width) || 0, Number(hi.size.height) || 0);
-      }
-    }
-    if (uri.length > 0 &&
-        srcLongHint < Math.round(FACE_DETECT_SRC_MAX_EDGE * 0.8)) {
-      const full: image.PixelMap | undefined =
-        await this.decodeFromUri(uri, FACE_DETECT_SRC_MAX_EDGE);
-      if (full !== undefined) {
-        const fi: image.ImageInfo | undefined = await this.infoOf(full);
-        if (fi !== undefined && fi.size.width > 0 && fi.size.height > 0) {
-          hilog.info(DOMAIN, TAG, 'face detect: decoded full-size src ' +
-            fi.size.width + 'x' + fi.size.height + ' (ignore downgraded px)');
-          try {
-            return await this.detectOnClone(full, fi);
-          } finally {
-            try {
-              await full.release();
-            } catch (e) {
-              // 忽略
-            }
-          }
-        }
-        try {
-          await full.release();
-        } catch (e) {
-          // 忽略
-        }
-      }
     }
     // 顺手记录源图信息，便于对比「源图 vs 送检图」。
     let info: image.ImageInfo | undefined = (src !== undefined) ? await this.infoOf(src) : undefined;
@@ -777,8 +730,7 @@ export class FaceDetectService {
    *  与其去追「谁 release 了它」，不如换一条独立的路 —— 用 ImageSource 从文件重新解码。
    *  这条路的成本是一次文件读取 + 一次解码，比整条检测链的时延小得多。
    */
-  private async decodeFromUri(uri: string,
-    maxEdge: number = 0): Promise<image.PixelMap | undefined> {
+  private async decodeFromUri(uri: string): Promise<image.PixelMap | undefined> {
     let srcImg: image.ImageSource | undefined = undefined;
     try {
       const f: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
@@ -787,16 +739,11 @@ export class FaceDetectService {
         if (srcImg === undefined) {
           return undefined;
         }
-        // 第二百七十二轮：允许限制长边上限 —— 超大原图（>2560）不必整幅载入，
-        //  按上限等比解码即可：既保住了"远高于显示档位"的细节，又不爆内存。
-        const opts: image.DecodingOptions = {
+        // 只要求 RGBA，尺寸交给后续缩放（这里不限制，保留原始信息）
+        const px: image.PixelMap | undefined = await srcImg.createPixelMap({
           desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
           editable: false
-        };
-        if (maxEdge > 0) {
-          opts.desiredSize = { width: maxEdge, height: maxEdge };
-        }
-        const px: image.PixelMap | undefined = await srcImg.createPixelMap(opts);
+        });
         return px;
       } finally {
         fileIo.closeSync(f);
