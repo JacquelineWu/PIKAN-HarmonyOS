@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R268';
+const ESC_BUILD_TAG: string = 'R267';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -412,7 +412,7 @@ const FACE_ALGO_VER: number = 6;
  *    · 打开后若错位消失 ⇒ 缓存 key / 命中判据有问题；
  *    · 打开后仍错位 ⇒ 换算路径的问题（与缓存无关）。
  *  排查完改回 false。 */
-const FACE_CACHE_DISABLED: boolean = false;   // 第二百六十八轮：已定性并修复，恢复缓存
+const FACE_CACHE_DISABLED: boolean = true;
 /** 第一百六十七轮：人脸框层渲染自检锚点（页框左上角画品红圆点）。
  *  排查「有框数据但看不见」时置 true；确认后置 false。 */
 const FACE_DEBUG_DOT: boolean = false;
@@ -8015,9 +8015,11 @@ struct Index {
     if (!(srcW > 0) || !(srcH > 0)) {
       hilog.info(DOMAIN, TAG, 'right face schedule: px unusable, rely on uri fallback');
     }
-    // 第二百六十八轮：左右两页共用同一份缓存，**同样必须做身份校验**。
-    //  缓存 key 由 faceCacheKeyOf 归一化（去 scheme / 解码差异），不再在此手拼。
-    const hit: FaceScan | undefined = this.faceCacheGetOf(uri);
+    // ★ 第一百八十九轮：**key 必须与写入时一致**（带 FACE_ALGO_VER 前缀）。
+    //  实机这里读的是裸 uri，而写入用的是 `FACE_ALGO_VER + '|' + uri`，
+    //  两者永不相等 ⇒ 右页缓存命中率恒为 0，每次都重新推理。
+    const rKey: string = FACE_ALGO_VER + '|' + uri;
+    const hit: FaceScan | undefined = this.faceCache.get(rKey);
     if (hit !== undefined) {
       this.rightFaceScan = hit;
       this.rightFaceUri = uri;
@@ -8041,11 +8043,9 @@ struct Index {
       if (scan === undefined || myToken !== this.faceToken) {
         return;
       }
-      // 第二百六十八轮：右页结果同样盖"身份戳"，与左页共用缓存时才能互相校验
-      scan.fromUri = uri;
       // 第一百五十四轮：空结果不入缓存（否则以后永远命中「没有脸」）。
       if (scan.rects.length > 0) {
-        this.faceCache.set(this.faceCacheKeyOf(uri), scan);
+        this.faceCache.set(rKey, scan);
       }
       if (this.spreadB >= 0 && this.spreadB < this.items.length &&
           this.items[this.spreadB].uri === uri) {
@@ -8132,66 +8132,6 @@ struct Index {
    *   · 换图先把 faceBoxUri 与框清空 ⇒ 新图绝不顶上一张的框；
    *   · 绘制层只认 `faceBoxesFor(uri)`：uri 对不上就不画。
    */
-  /** 第二百六十八轮：**人脸结果缓存的唯一读取入口**（带身份校验）。
-   *
-   *  背景：R267 用 FACE_CACHE_DISABLED 跳过缓存后，"回卷后绿框错位"完全消失
-   *  ⇒ 证明问题出在**缓存命中了不属于这张图的结果**（串图），而不是换算。
-   *
-   *  修法：命中后拿 `scan.fromUri` 再核一次身份——
-   *    · 结果必须由"同一张图"产出（samePictureOf，兼容 uri 形态差异）；
-   *    · 同时校验宽高比与当前图一致（挡住换档位 / 换切片方式留下的旧结果）。
-   *  任一不符 → 当作未命中并**删除脏条目**，让上层重新检测。
-   */
-  /** 第二百六十八轮：**缓存 key 的归一化形态**。
-   *
-   *  原来 key 是 `FACE_ALGO_VER|完整uri` —— 同一张图若出现 `file://` 前缀差异、
-   *  百分号编码差异，就会两套 key 各存一份（命中率低、白跑检测）。
-   *  归一化规则与 samePictureOf 完全一致（去 query / 去 file:// / 解码末段），
-   *  保证"同一张图 → 同一个 key"。
-   *  ⚠️ 只用末段文件名有撞名风险（不同目录同名），所以保留**目录+文件名**，
-   *     只去掉 scheme 与编码差异。
-   */
-  private faceCacheKeyOf(uri: string): string {
-    let s: string = String(uri);
-    const q: number = s.indexOf('?');
-    if (q >= 0) {
-      s = s.substring(0, q);
-    }
-    if (s.startsWith('file://')) {
-      s = s.substring(7);
-    }
-    try {
-      s = decodeURIComponent(s);
-    } catch (e) {
-      // 非法编码：保留原样
-    }
-    return FACE_ALGO_VER + '|' + s;
-  }
-
-  private faceCacheGetOf(uri: string): FaceScan | undefined {
-    const key: string = this.faceCacheKeyOf(uri);
-    const hit: FaceScan | undefined = this.faceCache.get(key);
-    if (hit === undefined) {
-      return undefined;
-    }
-    // ① 身份：这份结果是谁产出的
-    if (hit.fromUri !== undefined && hit.fromUri.length > 0 &&
-        !this.samePictureOf(hit.fromUri, uri)) {
-      this.faceCache.delete(key);      // 脏数据：直接清掉，防止下次再中
-      return undefined;
-    }
-    // ② 坐标系：宽高比必须与当前图一致（换档位/切片方式留下的旧结果）
-    if (this.imgW > 0 && this.imgH > 0 && hit.width > 0 && hit.height > 0) {
-      const aHit: number = hit.width / hit.height;
-      const aImg: number = this.imgW / this.imgH;
-      if (Math.abs(aHit - aImg) / aImg > 0.02) {
-        this.faceCache.delete(key);
-        return undefined;
-      }
-    }
-    return hit;
-  }
-
   private scheduleFaceDetect(uri: string, px: image.PixelMap): void {
     // 第一百七十三轮：**进入即打标记**，这样诊断行能证明「这条路径有没有被走到」。
     this.faceDiagSet('enter[' + this.shortNameOf(uri) + ']');
@@ -8235,16 +8175,18 @@ struct Index {
       hilog.info(DOMAIN, TAG, 'face schedule: px unusable, rely on uri fallback');
     }
     const myToken: number = this.faceToken;
-    // 第二百六十八轮：缓存 key 由 faceCacheKeyOf 统一生成（含算法版本前缀、已归一化），
-    //  读取走 faceCacheGetOf —— 带"身份 + 宽高比"双重校验，脏条目自动剔除。
-    //  这个 key 同时用于「在途去重」（facePendingKey），两处必须同源。
-    const key: string = this.faceCacheKeyOf(uri);
+    // 第一百五十四轮：key 带 **算法版本**（FACE_ALGO_VER）。
+    //  之前 key 只是 uri —— 某张图在旧算法下被存了「空结果」后，升级到新算法也照样命中缓存、
+    //  永远不再重新检测（实机 R153 诊断行 `cache n=0` 就是这个现象）。
+    //  算法一变就 +1，旧缓存整体失效。
+    const key: string = FACE_ALGO_VER + '|' + uri;
+    // ① 这张图已经扫描过 → 直接用原始矩形现算（零推理），框永不消失。
+    const hit0: FaceScan | undefined = this.faceCache.get(key);
     // 第一百八十九轮：**缓存命中前先校验坐标系一致性**。
     //  顺序选图正常、回退就错位 ⇒ 命中的是「另一种送检档位 / 另一种切片方式」留下的结果，
     //  它的 width/height 与当前图的宽高比不符，换算 scale 用错基准 ⇒ 框整体偏移。
     //  不符就当作未命中，重新检测（顶层会写入一份与当前一致的）。
-    // 第二百六十八轮：恢复缓存，改用带身份校验的统一读取（脏条目会被自动剔除）
-    let hit: FaceScan | undefined = this.faceCacheGetOf(uri);
+    let hit: FaceScan | undefined = FACE_CACHE_DISABLED ? undefined : hit0;
     if (hit !== undefined && this.imgW > 0 && this.imgH > 0 &&
         hit.width > 0 && hit.height > 0) {
       const aHit: number = hit.width / hit.height;
@@ -8428,9 +8370,6 @@ struct Index {
     if (scan === undefined) {
       return;                                  // 服务不可用 / 超时：保持现状，不闪
     }
-    // 第二百六十八轮：**给结果盖上"身份戳"** —— 它由哪张图产出。
-    //  之后所有缓存命中都拿它校验（见 faceCacheGetOf），从根上杜绝串图。
-    scan.fromUri = uri;
     // 第一百七十轮：**不再用 faceToken 作废结果**。
     //  实机症状：「只有第一张打开的图有绿框，之后切换都没有」。
     //  faceToken 在 showPreviewOf / 朝向刷新里 ++，而检测是异步的：切换、档位升级、
@@ -8456,13 +8395,13 @@ struct Index {
     if (!this.faceBelongsToCurrent(uri)) {
       // 结果属于一张已经离开屏幕的图：只写缓存，不碰屏上状态（切回来直接命中）。
       if (scan.rects.length > 0) {
-        this.faceCache.set(this.faceCacheKeyOf(uri), scan);
+        this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
       }
       return;
     }
     // 第一百五十四轮：只缓存**有脸**的结果；空结果只影响当前屏，不进缓存。
     if (scan.rects.length > 0) {
-      this.faceCache.set(this.faceCacheKeyOf(uri), scan);
+      this.faceCache.set(FACE_ALGO_VER + '|' + uri, scan);
     }
     // 第一百九十六轮：**一次性提交**（scan + 归属下标 + 尺寸 同批写入）。
     this.commitFaceScan(uri, scan);
