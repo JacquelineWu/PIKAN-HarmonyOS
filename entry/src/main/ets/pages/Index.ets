@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R269';
+const ESC_BUILD_TAG: string = 'R268';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8304,11 +8304,6 @@ struct Index {
         this.facePendingKey = '';
       }
       const scan: FaceScan | undefined = this.scanOfResult(res);
-      // 第二百六十九轮：**新产出的结果在这里盖身份戳**（唯一正确的位置）。
-      //  scanOfResult 每次返回全新对象，改它不会污染缓存。
-      if (scan !== undefined) {
-        scan.fromUri = uri;
-      }
       // 第一百五十三轮：诊断行同时给出「送检规格 / 模型原始数 / 最高置信度 / 首个框」，
       //  能一眼区分「模型没检到」与「检到了但被过滤掉」。
       this.faceDiagSet('res ok=' + (res.ok ? 1 : 0) + ' n=' + res.rects.length +
@@ -8361,27 +8356,48 @@ struct Index {
     //  现在图片与框都基于同一个原图宽高比，天然对齐。
     const half: boolean = this.spreadShown();
     const base: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
-    // ★★★ 第二百六十九轮：**直接用页框，不要再"按 scan 比例重算"**。
+    // ★★★ 第二百六十六轮：**框的换算基准必须来自 scan 自己，不能用 imgW/imgH**。
     //
-    //  R266 在这里加了一段：把 box 从页框尺寸改成"按 scan 比例等比装入"的尺寸，
-    //  理由是"imgW/imgH 可能没就绪，页框比例不可信"。
-    //  这个做法本身**制造了错位**：
-    //    · 图片层用的就是这个页框（pageWFitLeft × pageH ≡ fitBoxWOf × fitBoxHOf），
-    //      objectFit=Contain 会把图片等比放进这个页框并居中；
-    //    · 而 R266 把框的坐标系改成"另一个尺寸"，两者不再重合 ⇒ 框必然偏移。
-    //  只要 scan 属于这张图，`faceBoxesOf(scan, box)` 里 sx===sy 自动成立
-    //  （因为页框比例本来就等于图片比例），根本不需要重算。
-    //  真正该防的是"scan 不属于这张图" —— 那由 fromUri 身份校验挡（R268/R269）。
-    const box: PaneBox = {
+    //  实机证据（诊断串）：
+    //    `cache[117] cur=0 in=960x1280 pane=224x796 s=52.863 b0=63`
+    //    · 检测输入 960x1280 → 宽高比 0.750
+    //    · 页框 224x796   → 宽高比 0.281
+    //  两者**不等**，说明 pane 是按一个**错误的宽高比**算出来的：
+    //  imgW/imgH 是异步更新的字段，第二次进入这张图时它可能还停在上一次的值
+    //  （或尚未就位）⇒ 页框形状错 ⇒ 框的位置与大小全错。
+    //  第一次正常、第二次错位，差的就是这个时序。
+    //
+    //  修法：页框宽高比**直接取 scan.width/scan.height**（检测输入图的比例，
+    //  它必然等于被检测那张图的真实比例），据此重新算一个**与图片同比例**的框。
+    //  这样无论 imgW/imgH 处于什么状态，框与图片都严格同源、同比例、同位置。
+    const scanAspect: number = (scan.width > 0 && scan.height > 0)
+      ? scan.width / scan.height : 0;
+    let box: PaneBox = {
       w: this.fitBoxWOf(LOUPE_PANE_LEFT, half),
       h: this.fitBoxHOf(half),
       align: base.align, clip: base.clip, s: base.s
     };
-    this.faceBoxProbe = 'pageBox=' + Math.round(box.w) + 'x' + Math.round(box.h) +
+    // 第二百六十七轮：**把容器原值与选用的结果一起记下**，
+    //  不再让"诊断打印的 pane"与"绘制实际用的 box"各说各话（R199 就踩过）。
+    const boxRawW: number = box.w;
+    const boxRawH: number = box.h;
+    this.faceBoxProbe = 'rawBox=' + Math.round(boxRawW) + 'x' + Math.round(boxRawH) +
       ' scan=' + scan.width + 'x' + scan.height +
       ' frame=' + Math.round(this.frameW()) + 'x' + Math.round(this.frameH()) +
       ' img=' + this.imgW + 'x' + this.imgH + ' half=' + (half ? 1 : 0) +
       ' fit=' + this.fitMode;
+    if (scanAspect > 0 && box.w > 0 && box.h > 0) {
+      // 按 scan 的比例等比装入原页框，得到**与图片严格同比例**的绘制框。
+      // 随后 faceBoxesOf 里 sx === sy（同一比例），既不会取平均出错，也不需要二次偏移。
+      const s2: number = Math.min(box.w / scan.width, box.h / scan.height);
+      if (s2 > 0) {
+        box = {
+          w: scan.width * s2,
+          h: scan.height * s2,
+          align: base.align, clip: base.clip, s: base.s
+        };
+      }
+    }
     const boxes: Array<FaceBox> = faceBoxesOf(scan.rects, scan.probs,
       scan.width, scan.height, box.w, box.h);
     // 第一百八十七轮：把**本次真正使用**的页框尺寸与扫描尺寸记下来（普通字段，供诊断读）。
@@ -8412,15 +8428,9 @@ struct Index {
     if (scan === undefined) {
       return;                                  // 服务不可用 / 超时：保持现状，不闪
     }
-    // 第二百六十九轮：**不要再在这里改写 fromUri**！
-    //
-    //  R268 在这里无条件 `scan.fromUri = uri` —— 但 applyFaceScan 的入参 scan
-    //  有两种来源：① detect() 刚产出的新结果（应当标记来源）；
-    //  ② faceCacheGetOf 返回的**缓存对象**（来源是写入时那张图，绝不能改）。
-    //  无条件改写会把缓存条目的"身份"涂改成当前 uri：
-    //    · 于是这条缓存以后被任何图命中都"校验通过" ⇒ 串图照样发生；
-    //    · 更糟的是它改的是**共享对象**，一次污染影响后续所有命中。
-    //  改为：只在新结果产出时标记（见 scheduleFaceDetect 的 detect 回调）。
+    // 第二百六十八轮：**给结果盖上"身份戳"** —— 它由哪张图产出。
+    //  之后所有缓存命中都拿它校验（见 faceCacheGetOf），从根上杜绝串图。
+    scan.fromUri = uri;
     // 第一百七十轮：**不再用 faceToken 作废结果**。
     //  实机症状：「只有第一张打开的图有绿框，之后切换都没有」。
     //  faceToken 在 showPreviewOf / 朝向刷新里 ++，而检测是异步的：切换、档位升级、
@@ -8521,12 +8531,6 @@ struct Index {
    */
   private commitFaceScan(uri: string, scan: FaceScan): void {
     const idx: number = this.indexOfItemUri(uri);
-    // 第二百六十九轮：**来源戳必须有值**。缓存命中来的条目若无 fromUri（旧数据），
-    //  就在这里按"命中它的那个 uri"补上 —— 至少保证它是"这张图的结果"这个前提成立，
-    //  否则下面绘制层的 fromUri 校验会形同虚设。
-    if (scan.fromUri === undefined || scan.fromUri.length === 0) {
-      scan.fromUri = uri;
-    }
     // ★★★ 第二百六十五轮：**提交前再核一次「这张确实还是当前图」**。
     //
     //  实机症状：正向浏览绿框正常；**回卷到开头 / 退回上一张后，框跑到别的图上**。
@@ -8592,23 +8596,8 @@ struct Index {
         ' A[' + nmA.length + ']=' + nmA + ' B[' + nmB.length + ']=' + nmB;
       return [];
     }
-    const scan: FaceScan = this.faceScan;
-    // ★★★ 第二百六十九轮：**绘制前最后一次身份校验**（这是 R268 的缺口）。
-    //
-    //  R265~R268 一直在"提交"和"缓存命中"两处设防，却漏了**绘制这一处**：
-    //    · faceBoxesFor 只校验 `faceOwnerIdx === this.cur`；
-    //    · 而 `uri` 参数是**这一页真正在画的那张图**（pageUriNow(side)）。
-    //  当列表重排 / 回卷导致下标撞号时，faceOwnerIdx 可能恰好等于 cur，
-    //  但 this.faceScan 其实是另一张图的结果 —— 于是框被画到别处。
-    //  现在补上最直接的一条：**scan 自报的来源必须就是这一页的图**。
-    //  这比"下标相等"可靠得多：下标会因重排而变，来源 uri 不会。
-    if (scan.fromUri !== undefined && scan.fromUri.length > 0 &&
-        !this.samePictureOf(scan.fromUri, uri)) {
-      this.faceDrawWhy = 'from-mismatch scanFrom=' + this.normNameOf(scan.fromUri) +
-        ' page=' + this.normNameOf(uri);
-      return [];
-    }
     this.faceDrawWhy = 'ok';
+    const scan: FaceScan = this.faceScan;
     if (scan.rects.length === 0) {
       return [];                               // 确实没人脸 ⇒ 不画
     }
