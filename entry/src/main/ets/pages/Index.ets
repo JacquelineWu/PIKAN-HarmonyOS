@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R264';
+const ESC_BUILD_TAG: string = 'R265';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8425,12 +8425,36 @@ struct Index {
    */
   private commitFaceScan(uri: string, scan: FaceScan): void {
     const idx: number = this.indexOfItemUri(uri);
+    // ★★★ 第二百六十五轮：**提交前再核一次「这张确实还是当前图」**。
+    //
+    //  实机症状：正向浏览绿框正常；**回卷到开头 / 退回上一张后，框跑到别的图上**。
+    //  机理：检测是异步的。go() 回卷时 cur 从 n-1 跳到 0，dropFaceForTurn 清了框，
+    //  但**在途的检测（属于第 n-1 张）随后返回**，此时 applyFaceScan 里的
+    //  faceBelongsToCurrent 用 indexOfItemUri 反查 —— 它查的是"这个 uri 在数组里第几个"，
+    //  而不是"结果生成时 cur 是几"。若恰逢列表重排 / 重复条目，
+    //  反查结果可能与当前 cur 撞上，于是旧结果被当成新图的框提交。
+    //  这里补一道**提交时刻的确认**：uri 必须真的是当前这张，否则整份结果作废。
+    //  （比"下标相等"更直接：它同时挡住"下标因重排而撞号"这种巧合。）
+    const curUri: string = this.curItemUri();
+    if (curUri.length === 0 || !this.samePictureOf(uri, curUri)) {
+      // 不属于当前图：只留缓存，绝不进屏上状态
+      return;
+    }
+    if (idx !== this.cur) {
+      // 反查下标与 cur 不符：说明列表在检测期间变过（重排 / 重扫），
+      // 归属不可信 —— 同样不提交，等这张再被显示时重新检测。
+      return;
+    }
     this.faceScan = scan;
     this.faceBoxUri = uri;
     this.faceScanFrom = uri;
     this.faceBoxIdx = idx;
     this.faceOwnerIdx = idx;
-    this.faceScanAspect = (this.imgW > 0 && this.imgH > 0) ? this.imgW / this.imgH : 0;
+    // 宽高比基准取 **scan 自身**（检测输入图的宽高比 = 被检测那张图的宽高比），
+    // 不再读 this.imgW/imgH —— 那是"提交这一刻屏幕上是哪张"的值，
+    // 异步回来时可能已经换成下一张，用它做基准等于拿错尺子量。
+    this.faceScanAspect = (scan.width > 0 && scan.height > 0)
+      ? scan.width / scan.height : 0;
     this.faceRev++;          // 驱动 @Builder 重建（唯一重绘信号）
   }
 
