@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R273';
+const ESC_BUILD_TAG: string = 'R274';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8251,6 +8251,11 @@ struct Index {
         this.facePendingKey = '';
       }
       const scan: FaceScan | undefined = this.scanOfResult(res);
+      // 第二百七十三轮：**给结果盖来源戳**（纯诊断，不改判定）。
+      //  这是本轮实验的关键观测：缓存条目到底是谁的结果。
+      if (scan !== undefined) {
+        scan.fromUri = uri;
+      }
       // 第一百五十三轮：诊断行同时给出「送检规格 / 模型原始数 / 最高置信度 / 首个框」，
       //  能一眼区分「模型没检到」与「检到了但被过滤掉」。
       this.faceDiagSet('res ok=' + (res.ok ? 1 : 0) + ' n=' + res.rects.length +
@@ -8495,6 +8500,19 @@ struct Index {
       // 归属不可信 —— 同样不提交，等这张再被显示时重新检测。
       return;
     }
+    // ★★★ 第二百七十三轮：**提交前校验 scan 比例 === 当前图比例**。
+    //  实机诊断：`asp=0.751(图 2562x3410) scanAsp=0.645(in=826x1280)` —— 差 14%，
+    //  说明这份 scan 是**别张图**的检测结果（缓存串图），却被提交并画成了窗外的框。
+    //  这里当场拒绝，别让它进屏上状态（宁可这张暂时没框，也不能画错框）。
+    if (this.imgW > 0 && this.imgH > 0 && scan.width > 0 && scan.height > 0) {
+      const aScan: number = scan.width / scan.height;
+      const aImg: number = this.imgW / this.imgH;
+      if (Math.abs(aScan - aImg) / aImg > 0.02) {
+        hilog.warn(DOMAIN, TAG, 'face commit rejected: scan aspect ' + aScan.toFixed(3) +
+          ' vs img ' + aImg.toFixed(3));
+        return;
+      }
+    }
     this.faceScan = scan;
     this.faceBoxUri = uri;
     this.faceScanFrom = uri;
@@ -8503,8 +8521,18 @@ struct Index {
     // 宽高比基准取 **scan 自身**（检测输入图的宽高比 = 被检测那张图的宽高比），
     // 不再读 this.imgW/imgH —— 那是"提交这一刻屏幕上是哪张"的值，
     // 异步回来时可能已经换成下一张，用它做基准等于拿错尺子量。
-    this.faceScanAspect = (scan.width > 0 && scan.height > 0)
-      ? scan.width / scan.height : 0;
+    // ★★★ 第二百七十三轮：**这里恢复为「当前图的比例」**，不要写 scan 自己的比例！
+    //
+    //  R265 我把它改成了 `scan.width / scan.height` —— 结果 `faceBoxesFor` 里的
+    //  aspect-drift 校验拿 aScan 和 aImg 比，两边都是同一个数，**永远相等、永不拦**，
+    //  整道校验形同虚设。
+    //  实机证据：`asp=0.751(图 2562x3410) scanAsp=0.645(in=826x1280)` ——
+    //  比例差 14%，这本该被拦下的串图结果被放行了（绿框跑到灌木上）。
+    //  这里记录「发起检测时这一张图的比例」：与 scan 比例不符就说明 scan 不是它的。
+    //  取不到（imgW/imgH 尚未就绪）时退回 scan 比例 —— 维持旧行为，不制造误拦。
+    this.faceScanAspect = (this.imgW > 0 && this.imgH > 0)
+      ? this.imgW / this.imgH
+      : ((scan.width > 0 && scan.height > 0) ? scan.width / scan.height : 0);
     this.faceRev++;          // 驱动 @Builder 重建（唯一重绘信号）
   }
 
