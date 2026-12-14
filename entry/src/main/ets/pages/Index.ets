@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R274';
+const ESC_BUILD_TAG: string = 'R275';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8043,6 +8043,8 @@ struct Index {
       if (scan === undefined || myToken !== this.faceToken) {
         return;
       }
+      // 第二百七十五轮：右页结果同样盖来源戳（左右共用缓存，命中时要用它校验）
+      scan.fromUri = uri;
       // 第一百五十四轮：空结果不入缓存（否则以后永远命中「没有脸」）。
       if (scan.rects.length > 0) {
         this.faceCache.set(rKey, scan);
@@ -8504,6 +8506,19 @@ struct Index {
     //  实机诊断：`asp=0.751(图 2562x3410) scanAsp=0.645(in=826x1280)` —— 差 14%，
     //  说明这份 scan 是**别张图**的检测结果（缓存串图），却被提交并画成了窗外的框。
     //  这里当场拒绝，别让它进屏上状态（宁可这张暂时没框，也不能画错框）。
+    // 第二百七十五轮：**身份校验优先于比例校验**。
+    //
+    //  R274 的比例校验没拦住（截图仍 `n=1` `in=826x1280`，图 2562x3410 差 14%）。
+    //  原因：`this.imgW/imgH` 在缓存命中这条路径上还是**上一张的尺寸**
+    //  （showPreviewOf 先置 0、解码回来才写），`aImg` 恰好等于 `aScan` ⇒ 放行。
+    //  改判据为**结果自带的来源**：scan.fromUri 必须和这次要画的 uri 是同一张图。
+    //  （fromUri 在 detect 回调里写入，缓存条目带着它；空值退回"未知"不拦，避免误杀老条目）
+    const gotUri: string = scan.fromUri !== undefined ? scan.fromUri : '';
+    if (gotUri.length > 0 && !this.samePictureOf(gotUri, uri)) {
+      hilog.warn(DOMAIN, TAG, 'face commit rejected: owner ' +
+        this.normNameOf(gotUri) + ' != ' + this.normNameOf(uri));
+      return;
+    }
     if (this.imgW > 0 && this.imgH > 0 && scan.width > 0 && scan.height > 0) {
       const aScan: number = scan.width / scan.height;
       const aImg: number = this.imgW / this.imgH;

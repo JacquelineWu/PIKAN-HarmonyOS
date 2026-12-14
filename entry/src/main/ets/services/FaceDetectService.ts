@@ -215,6 +215,42 @@ export class FaceDetectService {
     }
     hilog.info(DOMAIN, TAG, 'face detect begin: src=%{public}dx%{public}d fmt=%{public}d',
       info.size.width, info.size.height, Number(info.pixelFormat));
+    // ★★★ 第二百七十五轮：**核验传入的 px 是不是「这张 uri 的图」**。
+    //
+    //  实机证据：`cache[04] cur=3 in=826x1280 img=2562x3410` —— `04` 的缓存里
+    //  是一张 826x1280（比例 0.645）的检测结果，而 04 原图是 2562x3410（0.751）。
+    //  这说明**当初给 04 检测时，喂进去的 src 是上一张图的像素**：
+    //  `detect()` 里只要 `info !== undefined` 就直接用 `src`、完全不核 `uri`，
+    //  于是"张冠李戴"的检测结果被写进 04 的缓存，回卷命中就画错框。
+    //  这里加一道**廉价核验**：拿 uri 对应文件的宽高比和 src 的比一下。
+    //  不符 → 丢弃 src，改走 uri 重新解码（decodeFromUri 那条路）。
+    if (uri.length > 0) {
+      const okSrc: boolean = await this.srcMatchesUri(src, info, uri);
+      if (!okSrc) {
+        hilog.warn(DOMAIN, TAG, 'face detect: src does NOT match uri (aspect), re-decode from file');
+        const fromFile2: image.PixelMap | undefined = await this.decodeFromUri(uri);
+        if (fromFile2 !== undefined) {
+          const fInfo: image.ImageInfo | undefined = await this.infoOf(fromFile2);
+          if (fInfo !== undefined && fInfo.size.width > 0 && fInfo.size.height > 0) {
+            try {
+              return await this.detectOnClone(fromFile2, fInfo);
+            } finally {
+              try {
+                await fromFile2.release();
+              } catch (e) {
+                // 忽略
+              }
+            }
+          }
+          try {
+            await fromFile2.release();
+          } catch (e) {
+            // 忽略
+          }
+        }
+        // 解码失败：还是用 src 跑（至少能出个结果），但记录日志
+      }
+    }
     // 第一百五十七轮：先把图**克隆一份**，之后只用副本 —— 源图随时可能被缓存释放。
     const work: image.PixelMap | undefined = await this.cloneForDetect(src, info);
     if (work === undefined) {
@@ -231,6 +267,52 @@ export class FaceDetectService {
         // 忽略
       }
     }
+  }
+
+  /** 第二百七十五轮：**src 的宽高比是否与 uri 对应文件一致**（挡住张冠李戴的检测）。
+   *  只看比例（廉价，不需要解码整图）：比例差 >2% 就认为不是同一张。
+   *  uri 读不到信息时返回 true（不拦，交给后续流程）。 */
+  private async srcMatchesUri(src: image.PixelMap | undefined,
+    info: image.ImageInfo | undefined, uri: string): Promise<boolean> {
+    if (src === undefined || info === undefined || info.size === undefined) {
+      return true;
+    }
+    const w: number = Number(info.size.width) || 0;
+    const h: number = Number(info.size.height) || 0;
+    if (!(w > 0) || !(h > 0)) {
+      return true;
+    }
+    let fw: number = 0;
+    let fh: number = 0;
+    let probe: image.ImageSource | undefined = undefined;
+    try {
+      probe = image.createImageSource(uri);
+      const fi: image.ImageInfo | undefined = await this.infoOf2(probe);
+      if (fi !== undefined && fi.size !== undefined) {
+        fw = Number(fi.size.width) || 0;
+        fh = Number(fi.size.height) || 0;
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'face src verify: createImageSource failed');
+    } finally {
+      if (probe !== undefined) {
+        try {
+          await probe.release();
+        } catch (e) {
+          // 忽略
+        }
+      }
+    }
+    if (!(fw > 0) || !(fh > 0)) {
+      return true;          // 拿不到文件信息：放行（不制造误判）
+    }
+    const aS: number = w / h;
+    const aF: number = fw / fh;
+    if (Math.abs(aS - aF) / aF > 0.02) {
+      hilog.warn(DOMAIN, TAG, 'face src aspect ' + aS.toFixed(3) + ' vs uri ' + aF.toFixed(3));
+      return false;
+    }
+    return true;
   }
 
   /** 在**副本**上跑阶梯检测（副本由调用方负责释放）。 */
@@ -499,6 +581,15 @@ export class FaceDetectService {
   private async infoOf(px: image.PixelMap): Promise<image.ImageInfo | undefined> {
     try {
       return await px.getImageInfo();
+    } catch (e) {
+      return undefined;
+    }
+  }
+
+  /** 第二百七十五轮：ImageSource 的尺寸信息（只读头，不解像素，很便宜）。 */
+  private async infoOf2(src: image.ImageSource): Promise<image.ImageInfo | undefined> {
+    try {
+      return await src.getImageInfo();
     } catch (e) {
       return undefined;
     }
