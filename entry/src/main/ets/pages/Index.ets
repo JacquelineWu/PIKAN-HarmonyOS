@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R275';
+const ESC_BUILD_TAG: string = 'R276';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2125,6 +2125,8 @@ struct Index {
   private batchLastReport: string = '';
   /** 第二百六十七轮：人脸框换算的原始容器探针（诊断用）。 */
   private faceBoxProbe: string = '';
+  /** 第二百七十六轮：绘制时现算出的框（与 faceBox0 对照）。 */
+  private faceDrawBox0: string = '';
   /** 第二百五十八轮：**批量结果的常驻摘要**（`BATCH <汇总>`）。
    *  单独存一份，由 setSrTrace / renderStatus 拼进状态栏 ——
    *  否则批量结果一写进 status，就被随后的单张诊断串直接冲掉，
@@ -8218,16 +8220,17 @@ struct Index {
           ? (Math.round(hit.rects[0].left) + ',' + Math.round(hit.rects[0].top) + ' ' +
             Math.round(hit.rects[0].width) + 'x' + Math.round(hit.rects[0].height)) : '-';
       }
+      // 第二百七十六轮：**诊断精简** —— 原先把 curUri / hitFrom 用完整文件名拼进去，
+      //  2 行显示不下被截断，反而看不到关键。改为短名（序号），关键值放前面。
       this.faceDiagSet('cache[' + this.shortNameOf(uri) + '] cur=' + this.cur +
         ' idx=' + this.faceBoxIdx + ' n=' + this.faceBoxes.length +
         ' in=' + hit.width + 'x' + hit.height + ' pane=' + this.facePaneVp +
         ' b0=' + this.faceBox0 + ' raw0=' + this.faceRaw0 +
-        ' step=' + (hit.step !== undefined ? hit.step : '-') +
-        // 第二百七十三轮：**单变量实验的观测字段** —— 缓存对象里存的是"谁的"结果，
-        //  与这次查的是谁（curUri）对照。纯诊断，不改行为。
-        ' hitKey=[' + this.normNameOf(uri) + '] curUri=[' +
-        this.normNameOf(this.curItemUri()) + '] hitFrom=[' +
-        (hit.fromUri !== undefined ? this.normNameOf(hit.fromUri) : 'undef') + ']');
+        ' from=' + (hit.fromUri !== undefined ? this.shortNameOf(hit.fromUri) : 'undef') +
+        ' cur=' + this.shortNameOf(this.curItemUri()) +
+        ' img=' + this.imgW + 'x' + this.imgH +
+        ' asp=' + (this.imgW > 0 && this.imgH > 0 ? (this.imgW / this.imgH).toFixed(3) : '-') +
+        '/' + (hit.height > 0 ? (hit.width / hit.height).toFixed(3) : '-'));
       return;
     }
     // ② 同一张图正在检测中 → 不重复发（解码落地 / 上屏两条路会各来一次）。
@@ -8354,10 +8357,16 @@ struct Index {
     }
     const boxes: Array<FaceBox> = faceBoxesOf(scan.rects, scan.probs,
       scan.width, scan.height, box.w, box.h);
+    // 第二百七十六轮：**把「这次绘制真正算出来的框」也记下**（与 faceBox0 对照），
+    //  用来确认"算出来的"与"画到屏幕上的"是否一致。
+    this.faceDrawBox0 = boxes.length > 0
+      ? (Math.round(boxes[0].x) + ',' + Math.round(boxes[0].y) +
+        ' s' + Math.round(boxes[0].side)) : 'none';
     // 第一百八十七轮：把**本次真正使用**的页框尺寸与扫描尺寸记下来（普通字段，供诊断读）。
     //  实机 s113 与手算 162 不符，说明诊断打印的 pane 与绘制实际用的不是同一组值。
     // 第一百九十九轮：记录**绘制时实际参与换算**的三个量（不猜，直接看）
-    this.faceUsedPane = this.faceBoxProbe + ' | asp=' + (this.imgW > 0 ? (this.imgW / this.imgH).toFixed(3) : '0') +
+    this.faceUsedPane = 'draw0=' + this.faceDrawBox0 +
+      ' | ' + this.faceBoxProbe + ' | asp=' + (this.imgW > 0 ? (this.imgW / this.imgH).toFixed(3) : '0') +
       ' scanAsp=' + (scan.height > 0 ? (scan.width / scan.height).toFixed(3) : '0') +
       ' ' + Math.round(box.w) + 'x' + Math.round(box.h) +
       ' scan=' + scan.width + 'x' + scan.height +
