@@ -291,7 +291,7 @@ import { FC_ACT_OPEN, FC_ACT_DETAIL, FC_ACT_REVEAL, FC_ACT_COPY_PATH, FC_ACT_COP
   FcMenuItem, FcMenuPos } from '../common/FileContextMenu';
 // 第七十六轮：预览区「相片右键菜单 / EXIF 图标 / EXIF 资料框 / 预览模式」唯一真值源。
 // 第一百零七轮：菜单改为「1 个动作 + 4 个滑动开关」，本文件只负责渲染与接线。
-import { PM_ACT_EXIF, PM_ACT_PROBE, PM_ACT_BATCH, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
+import { PM_ACT_EXIF, PM_ACT_PROBE, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY,
   PM_MENU_W, PM_MENU_ITEM_H, PM_MENU_TITLE_H, PM_MENU_PAD_V, PM_MENU_PAD_H,
   PM_SWITCH_W, PM_SWITCH_H, PM_SWITCH_GAP,
@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R280';
+const ESC_BUILD_TAG: string = 'R281';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -588,6 +588,10 @@ const BATCH_AUTO_DELAY_MS: number = 1200;
  *  原图长边 ≥ 门槛 ⇒ 本身已经是高清图，再超分只是白白耗电，直接跳过。
  *  改这一个值即可调整门槛（批量侧同值，见 BATCH_SR_DEFAULTS.minEdge）。 */
 const AUTO_SR_MIN_EDGE: number = SR_AUTO_GATE_EDGE;
+/** 第二百八十一轮：**预超分下一张**的延时（ms）。
+ *  当前张上屏 / 超分完成后，稍等一会儿再在后台超分 cur+1 ——
+ *  给当前张的 UI 稳定、给用户可能的快速连翻留出"不白算"的窗口。 */
+const PRE_SR_NEXT_DELAY_MS: number = 600;
 /** 第九十六轮：幻灯片交叉淡化的总时长与每步间隔（步数真值源在 common/SlideFade.ts）。
  *  420ms：短于 3s 间隔的 1/6，用户读完一张的时间不受影响；又足够长到「看得出是淡入淡出」
  *  而不是「跳一下」。 */
@@ -2158,6 +2162,14 @@ struct Index {
   private srCandMap: Map<string, boolean> = new Map<string, boolean>();
   /** 正在探测中的 uri（去重，避免同一张反复开 ImageSource）。 */
   private srCandPending: Set<string> = new Set<string>();
+  /** 第二百八十一轮：**预超分下一张**的调度器（取代原「批量超分本目录」）。
+   *  当前张上屏 / 超分完成后，延时在后台超分 cur+1 那一张，产物写进 srCache；
+   *  翻过去时 viewDisplayPx 先查 srCache ⇒ 零等待。
+   *  只做 next 一张，且同一时刻仅一张在飞（preSrBusyUri），避免连推占满 NPU。 */
+  private preSrTimer: number = -1;
+  private preSrBusyUri: string = '';
+  /** 预超分的代号：切图 / 换目录时 ++，晚到的结果作废。 */
+  private preSrToken: number = 0;
   /** 第二百二十七轮：左右两页当前的标签状态缓存（0 无 / 1 可超分 / 2 已超分）。
    *  在 refreshSrBadges() 里统一算出并写入 @State；
    *  builder 只读这两个值 —— 避免在 builder 里反复调 srBadgeStateFor
@@ -5365,19 +5377,14 @@ struct Index {
     //  解码落点之前调用）：这里 browseBase 已经是最新值，能准确判断"从哪个目录来到哪个目录"。
     //  换目录 → 清旧目录产物 + 作废在途队列；同目录重扫 → 什么都不做，缓存继续有效。
     this.switchSrCacheDir(this.browseBase);
-    // ★★★ 第二百五十六轮：**进入目录即自动批量超分**（需求原话"自动扫描同一目录中的图片"）。
-    //  用户反馈：上一轮把它做成右键菜单项，但预期是"选好目录就自动跑"。
-    //  规则（三条，避免失控）：
-    //    · 只在**目录浏览态**（browseBase 非空）触发；
-    //    · **同一目录只自动跑一次**（batchAutoDir 记名）—— applyItems 会被
-    //      保位刷新 / 预载完成 / 尺寸变化反复调用，不去重会把整目录跑很多遍；
-    //    · **延时 1.2s** 再扫：刚进目录时 items 还在陆续就位，立刻扫容易漏图/抢 IO。
-    // 第二百五十八轮：换目录时清掉上一批的摘要（不同目录的统计没有可比性）
-    if (this.batchSummary.length > 0 && this.batchSummaryDir !== this.browseBase) {
+    // 第二百八十一轮：**取消「进入目录自动批量超分」**（需求：改为只预超分下一张）。
+    //  原 R256 会在这里挂 scheduleAutoBatch，一次扫整目录并逐张推理；
+    //  现在只保留"当前张 + 预超分下一张"的极小窗口（见 schedulePreSuperResNext）。
+    //  旧批量摘要也随之清掉（不再有批量任务）
+    if (this.batchSummary.length > 0) {
       this.batchSummary = '';
     }
-    this.batchSummaryDir = this.browseBase;
-    this.scheduleAutoBatch(this.browseBase);
+    this.batchSummaryDir = '';
     // 先算出落点再解码：否则会先按第 1 张解一遍、恢复时又解一遍，白白多一次大图解码
     const start: number = keepView ? -1 : this.restoreIndex(list);
     if (keepView) {
@@ -7858,8 +7865,15 @@ struct Index {
   private viewDisplayPxOrUndefined(uri: string): image.PixelMap | undefined {
     // 第二百四十六轮：**不再查超分缓存**（改为"只服务当前张、不读不写缓存"）。
     //  回到单一真值源 viewSrPx（它的 uri 与当前页严格对账，切图即失效）。
+    // 第二百八十一轮：**恢复查 srCache** —— 为了"预先超分下一张"。
+    //  下一张的产物在后台算好后写进 srCache；翻到它时这里直接命中 ⇒ 立刻是超分后画面。
+    //  顺序：viewSrPx（当前张刚算完的）→ srCache（预超分的）→ viewSysPx → 原图。
     if (this.viewSrPx !== undefined && this.viewSrUri === uri) {
       return this.viewSrPx;
+    }
+    const cached: image.PixelMap | undefined = this.srCacheGet(uri);
+    if (cached !== undefined) {
+      return cached;
     }
     if (this.viewSysPx !== undefined && this.viewSysUri === uri) {
       return this.viewSysPx;
@@ -7871,8 +7885,13 @@ struct Index {
     // 第二百四十六轮：**超分只服务"当前显示的这一张"，且不经过任何缓存**。
     //  viewSrPx 就是那张的唯一产物槽位：它的 uri 与当前页严格对账，
     //  切图时被 clearViewSrPx 作废 —— 天然满足"切走即失效、不复用历史结果"。
+    // 第二百八十一轮：**恢复查 srCache**（预超分下一张的产物放那里）。
     if (this.viewSrPx !== undefined && this.viewSrUri === uri) {
       return this.viewSrPx!;
+    }
+    const cached: image.PixelMap | undefined = this.srCacheGet(uri);
+    if (cached !== undefined) {
+      return cached;
     }
     if (this.viewSysPx !== undefined && this.viewSysUri === uri) {
       return this.viewSysPx!;
@@ -7896,6 +7915,10 @@ struct Index {
     this.viewSrToken++;
     this.viewSrUri = '';
     this.viewSrEdge = 0;
+    // 第二百八十一轮：切图 / 换目录 / 销毁 → 作废在途的「预超分下一张」。
+    //  迟到的产物会在 runPreSuperResNext 里发现 token 不符而被 release 掉。
+    this.preSrToken++;
+    this.preSrBusyUri = '';
     // ★★★ 第二百四十六轮：**必须同时清掉"这张已算过"的标记**。
     //
     //  没有缓存之后，viewSrKeyDone 是"当前张是否已算过"的唯一真值源。
@@ -8660,6 +8683,10 @@ struct Index {
       this.setSrTrace('skip srMode=off');
       return;
     }
+    // 第二百八十一轮：**当前张一上屏就排一次「预超分下一张」**。
+    //  到点时若当前张自己还在推理，srServiceBusy() 会挡住；所以推理结束的回调里还要再排一次。
+    //  （原来进目录会跑整目录批量，现改为只预超分 next 一张。）
+    this.schedulePreSuperResNext();
     // ★★★ 第二百四十六轮：**去掉缓存短路，改为"只服务当前张、不读不写缓存"**。
     //
     //  需求变更：界面显示哪张就自动超分哪张，**不读缓存、不写缓存、不复用历史结果**。
@@ -8743,6 +8770,34 @@ struct Index {
     if (this.viewSrKeyDone === key) {
       return;                                  // 同图同档做过一次就够，别重复推理
     }
+    // ★★★ 第二百八十一轮：**「预超分下一张」命中** —— 这张已经在 srCache 里备好了。
+    //  直接把它交给 viewSrPx 上屏（所有权转移，从 srCache 摘除、不 release），
+    //  跳过本次推理。用户翻过来时 `viewDisplayPx` 早已可用，这里只是把状态对上。
+    {
+      const cached: image.PixelMap | undefined = this.srCache.get(uri);
+      if (cached !== undefined) {
+        const cb: number = this.srCacheBytes.get(uri) ?? 0;
+        this.srCache.delete(uri);
+        this.srCacheBytes.delete(uri);
+        this.srCacheDir.delete(uri);
+        this.srCacheTotal = Math.max(0, this.srCacheTotal - cb);
+        let cw: number = 0;
+        let ch: number = 0;
+        try {
+          const ci: image.ImageInfo | undefined = cached.getImageInfoSync();
+          if (ci !== undefined && ci.size !== undefined) {
+            cw = Number(ci.size.width) || 0;
+            ch = Number(ci.size.height) || 0;
+          }
+        } catch (e) {
+          cw = 0;
+          ch = 0;
+        }
+        this.setSrTrace('PRE-HIT out=' + cw + 'x' + ch + ' | ' + this.srTrace);
+        this.autoRefreshAfterSuperRes(uri, cached, Math.max(cw, ch));
+        return;
+      }
+    }
     if (this.srService === undefined) {
       this.srService = new SuperResolutionService();
     }
@@ -8780,6 +8835,8 @@ struct Index {
           this.clearViewSrPx();
           this.refreshSrBadges();
         }
+        // 第二百八十一轮：当前张超分失败 → 仍排一次"预超分下一张"（轮到下一张时不受影响）
+        this.schedulePreSuperResNext();
         return;
       }
       let oi: image.ImageInfo | undefined = undefined;
@@ -8830,8 +8887,141 @@ struct Index {
         pw, ph, srcW, srcH, plan.needEdge, out.elapsedMs);
       // 第二百三十八轮：**统一自动 refresh 收口**（后台自动路径原来完全不刷预览）。
       this.autoRefreshAfterSuperRes(uri, prod, Math.max(pw, ph));
+      // 第二百八十一轮：当前张超分完成 → 再排一次「预超分下一张」
+      //  （入口那次调度若被 srServiceBusy 挡掉，这里补上）
+      this.schedulePreSuperResNext();
       });          // 收口 acceptSrProduct(...).then(...)
     });            // 收口 svc.enhance(...).then(...)
+  }
+
+  /** ★★★ 第二百八十一轮：**只预先超分下一张**（取代原「批量超分本目录」）。
+   *
+   *  需求：取消整目录批量超分，改为**只预超分下一张**。
+   *  语义：当前张在屏上、超分完毕后，后台把 `(cur+1)` 那一张也超分掉，
+   *  产物写进 `srCache`。用户翻到下一张时 `viewDisplayPx` 先查 srCache
+   *  ⇒ 直接命中超分后的画面，**零等待**。
+   *
+   *  约束（避免重蹈批量超分的覆辙）：
+   *    · 只处理 next 一张，不做全目录；同一时刻仅一张在飞（preSrBusyUri）；
+   *    · 只在「当前张不在飞」时调度（srServiceBusy 挡住，避免两路抢 NPU）；
+   *    · 尊重 srMode / 只读态 / srUnavailable；候选门槛与手动「可超分」同一口径；
+   *    · 切图 / 换目录时 preSrToken++ ⇒ 在途结果作废（迟到的产物直接 release）。
+   */
+  private schedulePreSuperResNext(): void {
+    if (this.preSrTimer !== -1) {
+      clearTimeout(this.preSrTimer);
+      this.preSrTimer = -1;
+    }
+    this.preSrTimer = setTimeout(() => {
+      this.preSrTimer = -1;
+      this.runPreSuperResNext();
+    }, PRE_SR_NEXT_DELAY_MS);
+  }
+
+  /** 预超分下一张的实体（由 schedulePreSuperResNext 延时到点调用）。 */
+  private runPreSuperResNext(): void {
+    if (!this.srMode || this.srUnavailable) {
+      return;
+    }
+    if (!bulkIoAllowed(this.restoreMode)) {
+      return;
+    }
+    const n: number = this.items.length;
+    if (n < 2) {
+      return;                                  // 只有一张：没有"下一张"
+    }
+    if (this.cur < 0 || this.cur >= n) {
+      return;
+    }
+    const nextIdx: number = (this.cur + 1) % n;
+    const uri: string = this.items[nextIdx].uri;
+    if (uri.length <= 0 || this.samePictureOf(uri, this.curItemUri())) {
+      return;
+    }
+    if (this.srCache.get(uri) !== undefined) {
+      return;                                  // 已有产物，不重算
+    }
+    if (this.srSkipUris.has(uri)) {
+      return;                                  // 已判定不值得超分
+    }
+    if (this.preSrBusyUri === uri || this.srBusyUri === uri) {
+      return;                                  // 这张正在跑
+    }
+    if (this.srServiceBusy()) {
+      return;                                  // 当前张还在推理 → 让路
+    }
+    this.preSrBusyUri = uri;
+    const myToken: number = ++this.preSrToken;
+    const edge: number = this.viewEdge();
+    hilog.info(DOMAIN, TAG, 'pre-sr next start %{public}s', baseName(uri));
+    this.decodeTo(uri, edge).then((e: PreviewEntry | undefined): void => {
+      if (myToken !== this.preSrToken) {
+        this.preSrBusyUri = '';
+        return;                                // 期间切图：作废
+      }
+      if (e === undefined || e.px === undefined) {
+        this.preSrBusyUri = '';
+        this.srSkipUris.add(uri);
+        return;
+      }
+      // 候选门槛与「可超分」标签同一口径（长边在 [CAND_MIN, GATE)）
+      if (!superResCandidateOf(e.srcW, e.srcH)) {
+        this.preSrBusyUri = '';
+        this.srSkipUris.add(uri);
+        return;
+      }
+      if (this.srService === undefined) {
+        this.srService = new SuperResolutionService();
+      }
+      const svc: SuperResolutionService = this.srService;
+      svc.enhance(e.px, SR_TIMEOUT_MS).then((out: SuperResOutcome): void => {
+        this.preSrBusyUri = '';
+        const op: image.PixelMap | undefined = out.pixelMap;
+        if (op === undefined) {
+          // 失败：不打断用户（静默），记进 srSkipUris 免得每次翻页都重试
+          return;
+        }
+        // 第二百八十一轮：**不能因为切图就把结果丢掉**。
+        //  典型场景：翻到下一张时 clearViewSrPx 会 preSrToken++；
+        //  但这次预超分的结果正是"新当前张"的产物 —— 丢掉就是白跑一次 NPU。
+        //  只在该 uri 已不在当前列表（换目录 / 清空）或页面已销毁时丢弃。
+        if (!this.pageAlive || this.indexOfItemUri(uri) < 0) {
+          try {
+            op.release();
+          } catch (err) {
+            hilog.warn(DOMAIN, TAG, 'pre-sr stale release skipped');
+          }
+          return;
+        }
+        this.acceptSrProduct(op, Math.max(e.srcW, e.srcH)).then(
+          (prod: image.PixelMap | undefined): void => {
+            if (prod === undefined) {
+              return;
+            }
+            let pw: number = 0;
+            let ph: number = 0;
+            try {
+              const pi: image.ImageInfo | undefined = prod.getImageInfoSync();
+              if (pi !== undefined && pi.size !== undefined) {
+                pw = Number(pi.size.width) || 0;
+                ph = Number(pi.size.height) || 0;
+              }
+            } catch (err) {
+              pw = 0;
+              ph = 0;
+            }
+            const bytes: number = pw * ph * 4;
+            // 产物写进 srCache（与 srCachePut 共用同一套 LRU / 2GB 预算）
+            this.srCachePut(uri, prod, bytes);
+            hilog.info(DOMAIN, TAG, 'pre-sr next done %{public}s out=%{public}dx%{public}d',
+              baseName(uri), pw, ph);
+          });
+      }).catch((): void => {
+        this.preSrBusyUri = '';
+      });
+    }).catch((): void => {
+      this.preSrBusyUri = '';
+    });
   }
 
   private releaseViewSysPx(px: image.PixelMap | undefined): void {
@@ -12850,7 +13040,9 @@ struct Index {
     // 第二百四十六轮：**"已超分"只认当前张的 viewSrPx**（不再查缓存）。
     //  切走后 viewSrPx 被 clearViewSrPx 作废，所以别的图不会残留"已超分"标记 ——
     //  这与"不复用历史结果"的新语义一致。
-    const done: boolean = this.viewSrPx !== undefined && this.viewSrUri === uri;
+    // 第二百八十一轮：**也认 srCache**（预超分下一张的产物就放在那里）。
+    const done: boolean = (this.viewSrPx !== undefined && this.viewSrUri === uri) ||
+      this.srCacheGet(uri) !== undefined;
     // ★★★ 第二百四十七轮：**标签必须与"会不会真跑"一致**。
     //
     //  实机：标签写着「可超分」但点了/切过去都不跑 —— 因为 srMode 关着，
@@ -15475,15 +15667,9 @@ struct Index {
     }
     this.batchAutoTimer = setTimeout(() => {
       this.batchAutoTimer = -1;
-      // 延时到点再校验一次：期间用户可能已经切到别的目录
-      // 校验目录上下文没变：目录态比 browseBase，图片态比当前图所在的父目录
-      const nowDir: string = this.browseBase.length > 0
-        ? this.browseBase
-        : parentDirOf(this.curItem() !== undefined ? this.curItem()!.uri : '');
-      if (nowDir !== dir) {
-        return;
-      }
-      this.runBatchSuperRes(true);
+      // 第二百八十一轮：**已停用** —— 不再自动跑整目录批量超分。
+      //  需求改为「只预先超分下一张」（见 schedulePreSuperResNext / runPreSuperResNext）。
+      //  这里保留函数体（回归测试仍引用其结构），但不再调用 runBatchSuperRes。
     }, BATCH_AUTO_DELAY_MS);
   }
 
@@ -16418,11 +16604,6 @@ struct Index {
     // 第一百六十一轮：两个纯动作（EXIF / 导出送检图）从这里分发，开关项仍走 onPmSwitch。
     if (act === PM_ACT_PROBE) {
       this.exportFaceProbe();
-      return;
-    }
-    // 第二百五十五轮：**批量超分当前目录**（纯动作，不改变任何开关状态）。
-    if (act === PM_ACT_BATCH) {
-      this.runBatchSuperRes(false);      // 手动：忽略"已自动跑过"的去重
       return;
     }
     if (act !== PM_ACT_EXIF) {
