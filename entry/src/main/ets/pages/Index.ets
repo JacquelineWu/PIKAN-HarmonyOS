@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R276';
+const ESC_BUILD_TAG: string = 'R277';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8230,7 +8230,10 @@ struct Index {
         ' cur=' + this.shortNameOf(this.curItemUri()) +
         ' img=' + this.imgW + 'x' + this.imgH +
         ' asp=' + (this.imgW > 0 && this.imgH > 0 ? (this.imgW / this.imgH).toFixed(3) : '-') +
-        '/' + (hit.height > 0 ? (hit.width / hit.height).toFixed(3) : '-'));
+        '/' + (hit.height > 0 ? (hit.width / hit.height).toFixed(3) : '-') +
+        // 第二百七十七轮：把**绘制时现算的框**也放进这一行 —— 与 b0 对照。
+        //  若 draw0 与 b0 一致、却仍与屏幕不符 ⇒ 问题在渲染；不一致 ⇒ 两次算出不同。
+        ' draw0=' + this.faceDrawBox0);
       return;
     }
     // ② 同一张图正在检测中 → 不重复发（解码落地 / 上屏两条路会各来一次）。
