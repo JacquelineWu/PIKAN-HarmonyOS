@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R283';
+const ESC_BUILD_TAG: string = 'R284';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -8122,10 +8122,13 @@ struct Index {
       ? this.rightFaceIdx === rIdx
       : (this.rightFaceIdx < 0 && this.samePictureOf(this.rightFaceUri, uri));
     if (!bound || this.rightFaceScan === undefined) {
+      this.rightFaceWhy = 'unbound rIdx=' + rIdx + ' rIdxB=' + this.rightFaceIdx +
+        ' scan=' + (this.rightFaceScan !== undefined ? 1 : 0);
       return [];
     }
     const scan: FaceScan = this.rightFaceScan;
     if (scan.rects.length === 0) {
+      this.rightFaceWhy = 'norects';
       return [];                               // 确实没人脸 ⇒ 不画
     }
     // 第一百八十九轮（左页）/ 第一百九十一轮（右页）：
@@ -14310,7 +14313,12 @@ struct Index {
             //   idle / skip(...) / detect w=..+r=.. / cache n=.. / res ok=..n=.. / reject
             //   实机排查时先按 Ctrl+D，再看这一行；完整日志同时走 HiLog 的 FACEDBG 标签。
             if (this.diagOverlayOn) {
-              Text(this.faceDiag + ' | draw=' + this.faceDrawWhy + ' used=' + this.faceUsedPane)
+              // 第二百八十四轮：并排右页的诊断也拼进来 ——
+              //  R = 右页：why(ok/aspect-drift/…) / idx(绑定下标) / spB(配对下标) / scan 有无。
+              Text(this.faceDiag + ' | draw=' + this.faceDrawWhy + ' used=' + this.faceUsedPane +
+                ' | R why=' + (this.rightFaceWhy.length > 0 ? this.rightFaceWhy : '-') +
+                ' idx=' + this.rightFaceIdx + ' spB=' + this.spreadB +
+                ' scan=' + (this.rightFaceScan !== undefined ? 1 : 0))
                 .fontSize(10)
                 .fontColor('#7fd4a8')
                 .maxLines(2)
