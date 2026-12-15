@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R282';
+const ESC_BUILD_TAG: string = 'R283';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -4911,6 +4911,12 @@ struct Index {
       // 第八十六轮：并排适配需要右页原始宽高（缓存条目里就是原图像素尺寸）。
       this.rightImgW = hit.w;
       this.rightImgH = hit.h;
+      // ★★★ 第二百八十三轮：**命中缓存复用这条路径漏了触发右页人脸检测**。
+      //  实机症状「并排显示模式下不显示绿框」：右页图多半已在 previews 里
+      //  （刚预载过 / 刚翻过 / 预载链已全量解码），走的是下面的早 return，
+      //  于是 scheduleRightFaceDetect() 永远不会被调 ⇒ 右页永远没框。
+      //  这里补上（与 decode 成功分支同一口径）。
+      this.scheduleRightFaceDetect();
       return;
     }
     this.decodeTo(uri, need)
@@ -13776,12 +13782,17 @@ struct Index {
    *  autoResize 默认为 true 时组件会按显示尺寸重新采样放大低分辨率图，正是锯齿来源。
    *  现在右页与左页用完全同一套画质属性 + 同一 viewEdge() 档位。 */
   @Builder
-  rightPageImage(uri: string, half: boolean) {
+  rightPageImage(uri: string, half: boolean, faceRev: number) {
     // 第一百二十五轮：与左页同构 —— 图 + 底部名条，名条取**右页自己**那张的名字。
     // 第一百二十六轮：外层 Stack，名条为无底色浮层，与左页逐条一致。
     Stack({ alignContent: Alignment.TopStart }) {
     // 第一百四十七轮：右页人脸框同样是外层 Stack 的第一个子组件（见左页注释）。
-    this.rightFaceBoxLayer(uri, this.faceRev);
+    // ★★★ 第二百八十三轮：**faceRev 必须从调用方以参数传进来**。
+    //  @Builder 对普通参数按值传递：参数不变时整个 builder 不重跑 ——
+    //  之前这里在 builder 内部读 `this.faceRev`，右页图（uri）没换、只有 faceRev 变时
+    //  builder 不重跑 ⇒ rightFaceBoxLayer 拿到的 rev 永远是旧值 ⇒ **右页框不显示**。
+    //  调用处传 `this.faceRev`（@State），值一变 builder 重跑、rev 随之更新。
+    this.rightFaceBoxLayer(uri, faceRev);
     // 第一百三十轮：与左页同构 —— 内层铺满容器那一轴、居中，溢出由外层页面代裁。
     Stack({ alignContent: this.paneAlignOf() }) {
       if (this.rightPixelMap !== undefined) {
@@ -14087,8 +14098,11 @@ struct Index {
                 Row() {
                   // 第一百二十五轮：两页各自传入**自己那张**的 uri ——
                   // 名条按它反查 items 里的名字，所以「名称 ↔ 图片」天然一一对应。
-                  this.previewImage(0, true, this.srBadgeRev)
-                  this.rightPageImage(this.items[this.spreadB].uri, true)
+                  // 第二百八十三轮：rev = faceRev + srBadgeRev —— **两者任一变化都要驱动 builder 重跑**。
+                  //  之前只传 srBadgeRev：faceRev 变化时 previewImage 的参数没变 ⇒ builder 不重跑
+                  //  ⇒ 内部 faceBoxLayer(…, this.faceRev) 拿到的 rev 还是旧值 ⇒ 框不出现（并排时尤其明显）。
+                  this.previewImage(0, true, this.faceRev + this.srBadgeRev)
+                  this.rightPageImage(this.items[this.spreadB].uri, true, this.faceRev)
                 }
                 // 第一百三十轮：并排整组同样铺满画布，两页宽度由 PreviewFit 统一给出：
                 //   · 按比例   → 统一高度、合计宽 ≤ 画布宽，居中留白；
@@ -14100,7 +14114,8 @@ struct Index {
                 .justifyContent(FlexAlign.Center)
                 .alignItems(VerticalAlign.Center)
               } else {
-                this.previewImage(0, false, this.srBadgeRev)
+                // 第二百八十三轮：同上 —— rev 用 faceRev + srBadgeRev（两者任一变化都驱动重跑）
+                this.previewImage(0, false, this.faceRev + this.srBadgeRev)
               }
             }
             // 第一百三十轮：外层固定铺满画布（不再按适配方式改高度）。
