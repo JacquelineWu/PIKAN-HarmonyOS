@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R281';
+const ESC_BUILD_TAG: string = 'R282';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2170,6 +2170,16 @@ struct Index {
   private preSrBusyUri: string = '';
   /** 预超分的代号：切图 / 换目录时 ++，晚到的结果作废。 */
   private preSrToken: number = 0;
+  /** 第二百八十二轮：**超分推理是否在飞**（单飞闸门）。
+   *  实机 R281 症状：状态栏 `SR FAIL timeout cost=2501ms` ——
+   *  `srServiceBusy()` 只看 viewSrKeyDone（enhance 成功后才写），
+   *  在推理进行期间它恒为 false ⇒ 预超分和当前张的 enhance **并发**抢同一个
+   *  ImageSRAnalyzer，两边都变慢 → 2500ms 超时。
+   *  现在：发起 enhance 前置 true，then/catch 收口里置 false；
+   *  srServiceBusy() 先看它 ⇒ 同一时刻只允许一条推理。 */
+  private srEnhanceInFlight: boolean = false;
+  /** 单飞挡住时的延后重试定时器（300ms 后再试）。 */
+  private srRetryTimer: number = -1;
   /** 第二百二十七轮：左右两页当前的标签状态缓存（0 无 / 1 可超分 / 2 已超分）。
    *  在 refreshSrBadges() 里统一算出并写入 @State；
    *  builder 只读这两个值 —— 避免在 builder 里反复调 srBadgeStateFor
@@ -8801,12 +8811,32 @@ struct Index {
     if (this.srService === undefined) {
       this.srService = new SuperResolutionService();
     }
+    // ★★★ 第二百八十二轮：**单飞闸门** —— 另一条推理（多半是「预超分下一张」）还在飞就先让路。
+    //  否则两路同时 process 同一个 ImageSRAnalyzer ⇒ 双双变慢 ⇒ 2500ms 超时
+    //  （实机 R281 状态栏：SR FAIL timeout cost=2501ms）。
+    //  这里延后 300ms 重试（当前张优先：等预超分收口后再发起）。
+    if (this.srEnhanceInFlight) {
+      hilog.info(DOMAIN, TAG, 'sr busy (another enhance in flight), retry in 300ms');
+      if (this.srRetryTimer !== -1) {
+        clearTimeout(this.srRetryTimer);
+      }
+      this.srRetryTimer = setTimeout((): void => {
+        this.srRetryTimer = -1;
+        if (token !== this.curToken) {
+          return;                              // 期间又切图
+        }
+        this.maybeSuperResolve(uri, px, token, srcWIn, srcHIn);
+      }, 300);
+      return;
+    }
     const svc: SuperResolutionService = this.srService;
     const myToken: number = ++this.viewSrToken;
+    this.srEnhanceInFlight = true;
     hilog.info(DOMAIN, TAG,
       'sr run src=%{public}d need=%{public}d target=%{public}d ratio=%{public}d/100',
       plan.srcEdge, plan.needEdge, plan.targetEdge, Math.round(plan.ratio * 100));
     svc.enhance(px, SR_TIMEOUT_MS).then((out: SuperResOutcome): void => {
+      this.srEnhanceInFlight = false;
       // 期间切了图 / 已释放 → 结果作废，**必须由这里负责释放**，否则每次迟到都漏一张大图
       if (myToken !== this.viewSrToken || token !== this.curToken) {
         if (out.pixelMap !== undefined) {
@@ -8891,6 +8921,9 @@ struct Index {
       //  （入口那次调度若被 srServiceBusy 挡掉，这里补上）
       this.schedulePreSuperResNext();
       });          // 收口 acceptSrProduct(...).then(...)
+    }).catch((): void => {
+      // 第二百八十二轮：异常也要复位单飞闸门（否则永久"在用"）
+      this.srEnhanceInFlight = false;
     });            // 收口 svc.enhance(...).then(...)
   }
 
@@ -8973,8 +9006,16 @@ struct Index {
       if (this.srService === undefined) {
         this.srService = new SuperResolutionService();
       }
+      // 第二百八十二轮：decode 期间当前张可能已经开始推理 → 再查一次单飞闸门
+      if (this.srEnhanceInFlight || this.srServiceBusy()) {
+        this.preSrBusyUri = '';
+        return;
+      }
       const svc: SuperResolutionService = this.srService;
+      // 第二百八十二轮：预超分同样要占单飞闸门（否则和当前张并发 ⇒ 双双超时）
+      this.srEnhanceInFlight = true;
       svc.enhance(e.px, SR_TIMEOUT_MS).then((out: SuperResOutcome): void => {
+        this.srEnhanceInFlight = false;
         this.preSrBusyUri = '';
         const op: image.PixelMap | undefined = out.pixelMap;
         if (op === undefined) {
@@ -9017,6 +9058,7 @@ struct Index {
               baseName(uri), pw, ph);
           });
       }).catch((): void => {
+        this.srEnhanceInFlight = false;
         this.preSrBusyUri = '';
       });
     }).catch((): void => {
@@ -15842,6 +15884,12 @@ struct Index {
   /** 当前是否正有一张图在推理（用"已开始但还没出产物"近似判断）。
    *  只为"批量和单张不要同时跑"这一个目的服务，不求精确。 */
   private srServiceBusy(): boolean {
+    // 第二百八十二轮：**先看显式的单飞闸门**（推理发起→收口之间恒 true）。
+    //  原来只看 viewSrKeyDone，而它在 enhance 成功之后才写 ⇒ 推理期间恒 false，
+    //  预超分会和当前张并发抢同一个 analyzer ⇒ 双双超时。
+    if (this.srEnhanceInFlight) {
+      return true;
+    }
     if (this.viewSrKeyDone.length === 0) {
       return false;
     }
