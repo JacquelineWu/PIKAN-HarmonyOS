@@ -182,7 +182,16 @@ export function faceBoxesOf(rects: Array<RawFaceRect>, probs: Array<number>,
     if (!(vp.side >= FACE_MIN_SIDE_VP)) {
       continue;
     }
-    out.push({ key: 'face_' + i, x: vp.x, y: vp.y, side: vp.side });
+    // ★★★ 第二百八十轮：**key 必须带上坐标 / 尺寸**。
+    //
+    //  原来 key 恒为 `'face_' + i`（同一个下标永远同一个 key）。
+    //  ArkUI 的 ForEach 按 key 复用节点 —— key 没变时**不会**用新坐标重建该行：
+    //    · 上一张的框节点（face_0，x=353）留在原地；
+    //    · 新一张算出的框（同样 key face_0，不同坐标）被 ForEach 忽略；
+    //  ⇒ 屏幕上画的永远是**上一张**的框（R276~R279 量到的偏移就是这个）。
+    //  位置/尺寸一变，key 就变，ForEach 才会真正重建这一行。
+    out.push({ key: 'face_' + i + '_' + Math.round(vp.x) + '_' + Math.round(vp.y) +
+      '_' + Math.round(vp.side), x: vp.x, y: vp.y, side: vp.side });
   }
   return out;
 }

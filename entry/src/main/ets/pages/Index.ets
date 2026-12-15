@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R279';
+const ESC_BUILD_TAG: string = 'R280';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -415,7 +415,7 @@ const FACE_ALGO_VER: number = 6;
 const FACE_CACHE_DISABLED: boolean = false;
 /** 第一百六十七轮：人脸框层渲染自检锚点（页框左上角画品红圆点）。
  *  排查「有框数据但看不见」时置 true；确认后置 false。 */
-const FACE_DEBUG_DOT: boolean = true;
+const FACE_DEBUG_DOT: boolean = false;
 const FACE_BOX_BORDER_W: number = 2;
 const FACE_BOX_COLOR: string = '#00E5A0';
 const FACE_BOX_RADIUS: number = 2;
