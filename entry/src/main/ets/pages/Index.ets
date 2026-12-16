@@ -324,7 +324,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R293';
+const ESC_BUILD_TAG: string = 'R294';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -14246,21 +14246,39 @@ struct Index {
                 //   · 适配宽度 → 合计宽 = 画布宽（其余轴上下等量裁切）；
                 //   · 适配高度 → 高 = 画布高（合计宽可溢出，左右等量裁切）。
                 // 两页共用同一个 h ⇒ 高度永远一致，不会一高一矮。
-                .width('100%')
-                .height('100%')
-                .justifyContent(FlexAlign.Center)
-                .alignItems(VerticalAlign.Center)
+                // ★★★ 第二百九十四轮：**改成「实际尺寸 + 绝对居中」**。
+                //  实机：适配宽度后下拉到底，底部 1/4 还看不到 —— 因为 Row 的
+                //  justifyContent/alignItems 的 Center 对**超出容器尺寸**的子项不居中
+                //  （flex 溢出时退化成从起点对齐）⇒ 内容不在正中，panLimit 的
+                //  「±(框−画布)/2」就不够用/方向错。现在宽度/高度给真实尺寸，
+                //  位置用 position 自己算，居中不依赖 flex 的溢出行为。
+                .width(this.pageWFitLeft(true) + this.pageWFitRight(true))
+                .height(this.pageH(true))
+                .position({
+                  x: (this.frameW() - this.pageWFitLeft(true) - this.pageWFitRight(true)) / 2,
+                  y: (this.frameH() - this.pageH(true)) / 2
+                })
               } else {
                 // 第二百八十三轮：同上 —— rev 用 faceRev + srBadgeRev（两者任一变化都驱动重跑）
-                this.previewImage(0, false, this.faceRev + this.srBadgeRev)
+                // 第二百九十四轮：单张同样「实际尺寸 + 绝对居中」（外层包一层同尺寸 Stack
+                //  只为了挂 position —— @Builder 的调用结果不能再链属性）。
+                Stack({ alignContent: Alignment.TopStart }) {
+                  this.previewImage(0, false, this.faceRev + this.srBadgeRev)
+                }
+                .width(this.pageWFitLeft(false))
+                .height(this.pageH(false))
+                .position({
+                  x: (this.frameW() - this.pageWFitLeft(false)) / 2,
+                  y: (this.frameH() - this.pageH(false)) / 2
+                })
               }
             }
             // 第二百九十三轮：内层 Column = 可平移 / 旋转的**内容层**（尺寸仍铺满画布，
             //  但子页框可超出）；外层的 Column 才是固定的裁切窗口（见下面的 .clip(true)）。
+            // 第二百九十四轮：**不再用 justifyContent / alignItems 居中**（溢出时不居中，
+            //  见上面注释）—— 内容居中改为各子项自己的 position 算好。
             .width('100%')
             .height('100%')
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
             .rotate({ angle: this.rot })
             .translate({ x: this.tx, y: this.ty })
             }
