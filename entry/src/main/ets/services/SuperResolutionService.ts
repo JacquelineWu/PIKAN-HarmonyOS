@@ -140,6 +140,40 @@ export class SuperResolutionService {
   /** 第二百一十九轮：最近一次初始化失败的描述（code + message），供诊断串显示。
    *  空串 = 从没失败过。 */
   private lastInitError: string = '';
+  /** ★★★ 第二百九十轮：**推理单飞**（进程级）。
+   *  实机症状：超分后的预览仍然出现方块伪影（tile 内容是另一个区域），且位置随机。
+   *  根因：`enhance()` 的超时闸门到点就 resolve(undefined)，但底层的
+   *        `analyzer.process(req)` **仍在飞**；调用方拿到 timeout 后 300/600ms
+   *        就会发起下一次 enhance ⇒ 两路 process 并发跑在一个 ImageSRAnalyzer 上
+   *        ⇒ SDK 内部分块 (tile) 缓冲被交叉 ⇒ 输出里出现「别人的一块」。
+   *  修：记 procRunning；上一次 process 未真正 settle（resolve/reject）之前，
+   *      新的 enhance 先排队等它。等的时候也会遵守调用方的预算。 */
+  private procRunning: boolean = false;
+  private procWaiters: Array<() => void> = [];
+
+  /** 等上一次 analyzer.process 真正结束（resolve / reject）。 */
+  private waitForProcessIdle(): Promise<void> {
+    if (!this.procRunning) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve: () => void): void => {
+      this.procWaiters.push(resolve);
+    });
+  }
+
+  /** process 已 settle：放行排队中的下一路 enhance（若有）。 */
+  private notifyProcessIdle(): void {
+    this.procRunning = false;
+    const ws: Array<() => void> = this.procWaiters;
+    this.procWaiters = [];
+    for (let i: number = 0; i < ws.length; i++) {
+      try {
+        ws[i]();
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
 
   /** 最近一次初始化失败原因（诊断用；成功过则为空串）。 */
   initErrorReason(): string {
@@ -233,6 +267,16 @@ export class SuperResolutionService {
     //  Request 的字段全是可选 / 简单赋值，因此用**对象字面量**满足类型即可。
     const req: visionBase.Request = { inputData: { pixelMap: src } };
 
+    // 第二百九十轮：**等上一次 process 真正收口**（哪怕调用方已因超时返回过）。
+    //  等待期间也看预算：等超了就快速失败，不让界面干等。
+    if (this.procRunning) {
+      await this.waitForProcessIdle();
+    }
+    if (Date.now() - started >= budget) {
+      return fail('busy');
+    }
+    this.procRunning = true;
+
     return new Promise<SuperResOutcome>((resolve: (v: SuperResOutcome) => void): void => {
       let done: boolean = false;
       const finish = (out: image.PixelMap | undefined, reason: string): void => {
@@ -256,9 +300,11 @@ export class SuperResolutionService {
       }, budget);
 
       analyzer.process(req).then((resp: imageSuperResolution.ISPResponse): void => {
+        this.notifyProcessIdle();
         const px: image.PixelMap | undefined = resp !== undefined ? resp.pixelMap : undefined;
         finish(px, px === undefined ? 'empty-result' : '');
       }).catch((e: BusinessError): void => {
+        this.notifyProcessIdle();
         const code: number = e !== undefined ? (e.code | 0) : -1;
         hilog.warn(DOMAIN, TAG, 'sr process failed code=%{public}d', code);
         // 第二百三十五轮：**服务异常也进冷却**。

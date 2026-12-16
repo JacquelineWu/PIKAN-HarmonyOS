@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R289';
+const ESC_BUILD_TAG: string = 'R290';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -13045,6 +13045,13 @@ struct Index {
       }
       if (this.srService === undefined) {
         this.srService = new SuperResolutionService();
+      }
+      // 第二百九十轮：**先看单飞闸门** —— 另一路（自动超分 / 预超分）正在跑，
+      //  这里不能再并发发起（R289 直接置 true 会把在飞的那路状态踩乱）。
+      if (this.srEnhanceInFlight) {
+        this.srBusyUri = '';
+        this.status = '正在超分其他图片，请稍候再试';
+        return;
       }
       const svc: SuperResolutionService = this.srService;
       // 第二百八十九轮：手动点击这条路径同样要保护输入 px（方块伪影根因）
