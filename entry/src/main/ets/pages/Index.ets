@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R288';
+const ESC_BUILD_TAG: string = 'R289';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -2182,6 +2182,19 @@ struct Index {
   private srEnhanceInFlight: boolean = false;
   /** 单飞挡住时的延后重试定时器（300ms 后再试）。 */
   private srRetryTimer: number = -1;
+  /** ★★★ 第二百八十九轮：**正在被超分当作输入的那张 PixelMap**。
+   *  实机症状：超分后的预览随机出现小方块 / 块状伪影，同一张图重复看位置还不固定。
+   *  根因：SR 在飞时，它的输入 px（预载缓存里的 hit.px）可能被
+   *        upgradePreview / pushPreview / evictOutside 的「同 uri 换高档位」逻辑
+   *        **release 掉**（这些保护名单里没有它）→ analyzer.process 读已释放内存 →
+   *        产物里出现别人的内容（方块）。
+   *  这里记下在飞的输入，三处淘汰 / 替换的 release 都要跳过它。 */
+  private srInFlightSrc: image.PixelMap | undefined = undefined;
+
+  /** 该 PixelMap 是否正被某条在飞的异步任务使用（当前显示 / 超分输入）—— 绝不能 release。 */
+  private isSrProtectedPx(px: image.PixelMap | undefined): boolean {
+    return px !== undefined && px === this.srInFlightSrc;
+  }
   /** 第二百二十七轮：左右两页当前的标签状态缓存（0 无 / 1 可超分 / 2 已超分）。
    *  在 refreshSrBadges() 里统一算出并写入 @State；
    *  builder 只读这两个值 —— 避免在 builder 里反复调 srBadgeStateFor
@@ -7243,6 +7256,9 @@ struct Index {
         return; // 缓存已接管：所有权归缓存，调用方不动
       }
     }
+    if (this.isSrProtectedPx(e.px)) {
+      return; // 第二百八十九轮：超分在飞的输入不 release（方块伪影根因）
+    }
     try {
       e.px.release();
     } catch (err) {
@@ -7311,9 +7327,11 @@ struct Index {
       // 正在显示的不能淘汰：主视图 / 过渡层 / 对开右页 / **幻灯片正在淡出的那两张**，
       // release 掉会让画面变黑 / 花屏（第九十七轮补上最后两项：淡化 420ms 内若被淘汰，
       // 上层还在画的就是已释放对象 —— 表现为「闪一下黑/花」）。
+      // 第二百八十九轮：**正在被超分当输入的那张也不能淘汰**（release 掉会让 NPU
+      // 读到复用内存 ⇒ 产物出现方块伪影）。
       if (old.px === this.viewPixelMap || old.px === this.lowPixelMap ||
         old.px === this.rightPixelMap || old.px === this.slideOutPx ||
-        old.px === this.slideOutRightPx) {
+        old.px === this.slideOutRightPx || this.isSrProtectedPx(old.px)) {
         break;
       }
       this.previews.splice(0, 1);
@@ -7354,7 +7372,11 @@ struct Index {
     }
     for (let j = 0; j < removed.length; j++) {
       const old: PreviewEntry = removed[j];
-      if (old.px === best.px || old.px === this.lowPixelMap || old.px === this.rightPixelMap) {
+      // 第二百八十九轮：**正在被超分当输入的那张不能 release** —— 实机「超分后随机
+      // 方块伪影」根因：showDecoded 用 hit.px 发起 SR，随即 loadViewNow 换更高档位，
+      // 这里把 hit.px 释放掉，NPU 读到复用内存 ⇒ 产物出现别人的内容（方块）。
+      if (old.px === best.px || old.px === this.lowPixelMap || old.px === this.rightPixelMap ||
+        this.isSrProtectedPx(old.px)) {
         continue; // 仍被过渡层 / 右页引用，或就是选中的那张 → 不 release
       }
       try {
@@ -7363,7 +7385,7 @@ struct Index {
         hilog.warn(DOMAIN, TAG, 'release replaced preview skipped');
       }
     }
-    if (e.px !== best.px) {
+    if (e.px !== best.px && !this.isSrProtectedPx(e.px)) {
       try {
         e.px.release(); // 缓存里已有更高档位 → 丢弃这次低档位解码结果
       } catch (err) {
@@ -7397,9 +7419,10 @@ struct Index {
       }
       // 正在显示 / 正在做过渡 / 对开右页 / 幻灯片淡出中的那两张不能 release，
       // 否则画面变黑或花屏（第九十七轮补上 slideOutPx / slideOutRightPx）。
+      // 第二百八十九轮：超分在飞的输入也不能 release（方块伪影根因）。
       if (e.px === this.viewPixelMap || e.px === this.lowPixelMap ||
         e.px === this.rightPixelMap || e.px === this.slideOutPx ||
-        e.px === this.slideOutRightPx) {
+        e.px === this.slideOutRightPx || this.isSrProtectedPx(e.px)) {
         continue;
       }
       this.previews.splice(i, 1);
@@ -8843,11 +8866,16 @@ struct Index {
     const svc: SuperResolutionService = this.srService;
     const myToken: number = ++this.viewSrToken;
     this.srEnhanceInFlight = true;
+    // 第二百八十九轮：登记在飞输入 px，防止被缓存淘汰 / 换档位 release（方块伪影根因）
+    this.srInFlightSrc = px;
     hilog.info(DOMAIN, TAG,
       'sr run src=%{public}d need=%{public}d target=%{public}d ratio=%{public}d/100',
       plan.srcEdge, plan.needEdge, plan.targetEdge, Math.round(plan.ratio * 100));
     svc.enhance(px, SR_TIMEOUT_MS).then((out: SuperResOutcome): void => {
       this.srEnhanceInFlight = false;
+      if (this.srInFlightSrc === px) {
+        this.srInFlightSrc = undefined;
+      }
       // 期间切了图 / 已释放 → 结果作废，**必须由这里负责释放**，否则每次迟到都漏一张大图
       if (myToken !== this.viewSrToken || token !== this.curToken) {
         if (out.pixelMap !== undefined) {
@@ -8935,6 +8963,9 @@ struct Index {
     }).catch((): void => {
       // 第二百八十二轮：异常也要复位单飞闸门（否则永久"在用"）
       this.srEnhanceInFlight = false;
+      if (this.srInFlightSrc === px) {
+        this.srInFlightSrc = undefined;
+      }
     });            // 收口 svc.enhance(...).then(...)
   }
 
@@ -9025,8 +9056,13 @@ struct Index {
       const svc: SuperResolutionService = this.srService;
       // 第二百八十二轮：预超分同样要占单飞闸门（否则和当前张并发 ⇒ 双双超时）
       this.srEnhanceInFlight = true;
+      // 第二百八十九轮：预超分的输入 e.px 同样要保护（缓存换档位时会 release 它）
+      this.srInFlightSrc = e.px;
       svc.enhance(e.px, SR_TIMEOUT_MS).then((out: SuperResOutcome): void => {
         this.srEnhanceInFlight = false;
+        if (this.srInFlightSrc === e.px) {
+          this.srInFlightSrc = undefined;
+        }
         this.preSrBusyUri = '';
         const op: image.PixelMap | undefined = out.pixelMap;
         if (op === undefined) {
@@ -9070,6 +9106,9 @@ struct Index {
           });
       }).catch((): void => {
         this.srEnhanceInFlight = false;
+        if (this.srInFlightSrc === e.px) {
+          this.srInFlightSrc = undefined;
+        }
         this.preSrBusyUri = '';
       });
     }).catch((): void => {
@@ -13008,7 +13047,14 @@ struct Index {
         this.srService = new SuperResolutionService();
       }
       const svc: SuperResolutionService = this.srService;
+      // 第二百八十九轮：手动点击这条路径同样要保护输入 px（方块伪影根因）
+      this.srEnhanceInFlight = true;
+      this.srInFlightSrc = e.px;
       svc.enhance(e.px, SR_TIMEOUT_MS).then((out: SuperResOutcome) => {
+        this.srEnhanceInFlight = false;
+        if (this.srInFlightSrc === e.px) {
+          this.srInFlightSrc = undefined;
+        }
         this.srBusyUri = '';
         const op: image.PixelMap | undefined = out.pixelMap;
         if (op === undefined) {
@@ -13070,6 +13116,10 @@ struct Index {
             this.status = '超分失败（产物处理异常）';
           });
       }).catch(() => {
+        this.srEnhanceInFlight = false;
+        if (this.srInFlightSrc === e.px) {
+          this.srInFlightSrc = undefined;
+        }
         this.srBusyUri = '';
         this.status = '超分失败（服务异常）';
       });
