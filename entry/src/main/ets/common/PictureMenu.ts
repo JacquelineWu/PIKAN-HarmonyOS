@@ -66,6 +66,11 @@ export const PM_LABEL_LOUPE: string = '放大镜';
  *  · 用户拨动立即生效（显示 / 隐藏绿框）；状态持久化，重启后保持上次选择。 */
 export const PM_ACT_FACEBOX: string = 'pmFaceBox';
 export const PM_LABEL_FACEBOX: string = '绿框';
+/** 第二百九十二轮：**「适配高度」拨动开关**（fit to height ↔ fit to width）。
+ *  · 开关「开」= 适配高度 PM_FIT_HEIGHT（默认）；「关」= 适配宽度 PM_FIT_WIDTH；
+ *  · 预览立即按所选模式重新适配；开关状态与当前预览模式（fitMode）保持同步。 */
+export const PM_ACT_FITMODE: string = 'pmFitMode';
+export const PM_LABEL_FITMODE: string = '适配高度';
 export const PM_LABEL_FIT: string = '预览适配方式';
 
 /** 适配方式（选择器三选一，顺序即展示顺序）。 */
@@ -191,11 +196,14 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
       checked: nameOn !== false, enabled: true, sw: true, kind: 'toggle' },
     // 第二百九十轮：绿框（人脸检测框）显示开关，预设关闭，排在最末。
     { act: PM_ACT_FACEBOX, label: PM_LABEL_FACEBOX,
-      checked: faceBoxOn === true, enabled: true, sw: true, kind: 'toggle' }
+      checked: faceBoxOn === true, enabled: true, sw: true, kind: 'toggle' },
+    // 第二百九十二轮：适配高度开关（开 = 适配高度 / 关 = 适配宽度）。状态由 fit 参数给出。
+    { act: PM_ACT_FITMODE, label: PM_LABEL_FITMODE,
+      checked: pmFitOf(fit) === PM_FIT_HEIGHT, enabled: true, sw: true, kind: 'toggle' }
   ];
 }
 
-/** 菜单项数（第二百九十轮起恒 8：全为开关）。 */
+/** 菜单项数（第二百九十二轮起恒 9：全为开关）。 */
 export function pmItemCountOf(): number {
   return pmItemsOf().length;
 }
@@ -205,7 +213,7 @@ export function pmSwitchActsOf(): Array<string> {
   // 第一百二十九轮：新增「显示档案名」开关（选择器不是开关，不进这里）。
   // 第二百八十七轮：显示 EXIF 资料框改为开关，排在最前；移除「导出人脸检测图」。
   return [PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_LOUPE, PM_ACT_NAME,
-    PM_ACT_FACEBOX];
+    PM_ACT_FACEBOX, PM_ACT_FITMODE];
 }
 
 /** 菜单顺序是否严格符合要求 —— 静态契约与 UI 共用的唯一判据。 */
@@ -213,7 +221,7 @@ export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
   // 第二百八十七轮：菜单 **7 项**（7 个开关，0 个纯动作）——
   //  移除「导出人脸检测图」；「显示 EXIF 资料框」改为与其他设置项一致的拨动开关。
   //  顺序不变：EXIF → 并排 → 超分辨 → 幻灯片 → 全屏 → 放大镜 → 显示档案名。
-  return items.length === 8 &&
+  return items.length === 9 &&
     items[0].act === PM_ACT_EXIF && items[0].sw === true && items[0].kind === 'toggle' &&
     items[1].act === PM_ACT_SPREAD && items[1].sw === true &&
     items[2].act === PM_ACT_SR && items[2].sw === true &&
@@ -221,7 +229,8 @@ export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
     items[4].act === PM_ACT_FULL && items[4].sw === true &&
     items[5].act === PM_ACT_LOUPE && items[5].sw === true && items[5].kind === 'toggle' &&
     items[6].act === PM_ACT_NAME && items[6].sw === true && items[6].kind === 'toggle' &&
-    items[7].act === PM_ACT_FACEBOX && items[7].sw === true && items[7].kind === 'toggle';
+    items[7].act === PM_ACT_FACEBOX && items[7].sw === true && items[7].kind === 'toggle' &&
+    items[8].act === PM_ACT_FITMODE && items[8].sw === true && items[8].kind === 'toggle';
 }
 
 /** 每个开关的默认状态（进入应用、未被用户拨动时的初始值）。
@@ -236,6 +245,10 @@ export function pmSwitchDefaultOf(act: string): boolean {
   // 第二百九十轮：绿框（人脸检测框）**默认关**（用户要求：预设关闭，拨动即生效）。
   if (act === PM_ACT_FACEBOX) {
     return false;
+  }
+  // 第二百九十二轮：适配高度开关**默认开**（= 预设 fit to height）。
+  if (act === PM_ACT_FITMODE) {
+    return true;
   }
   // 显示档案名：默认开（R128 起标签本来就在显示；开关只是给它一个总闸）。
   if (act === PM_ACT_NAME) {
@@ -275,6 +288,9 @@ export function pmLabelOf(act: string): string {
   }
   if (act === PM_ACT_FACEBOX) {
     return PM_LABEL_FACEBOX;
+  }
+  if (act === PM_ACT_FITMODE) {
+    return PM_LABEL_FITMODE;
   }
   if (act === PM_ACT_FIT) {
     return PM_LABEL_FIT;
@@ -662,6 +678,12 @@ export function pmSwitchStatusOf(act: string, on: boolean, tag: string): string 
   // 第二百九十轮：绿框开关的状态文案
   if (act === PM_ACT_FACEBOX) {
     return on === true ? '绿框：已开启（显示人脸检测框）' + tail : '绿框：已关闭' + tail;
+  }
+  // 第二百九十二轮：适配高度 / 适配宽度 切换的状态文案
+  if (act === PM_ACT_FITMODE) {
+    return on === true
+      ? '适配高度：已切换（按容器高度缩放，左右等量裁切）' + tail
+      : '适配宽度：已切换（按容器宽度缩放，上下等量裁切）' + tail;
   }
   return '';
 }

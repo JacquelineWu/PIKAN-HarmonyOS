@@ -291,7 +291,7 @@ import { FC_ACT_OPEN, FC_ACT_DETAIL, FC_ACT_REVEAL, FC_ACT_COPY_PATH, FC_ACT_COP
   FcMenuItem, FcMenuPos } from '../common/FileContextMenu';
 // 第七十六轮：预览区「相片右键菜单 / EXIF 图标 / EXIF 资料框 / 预览模式」唯一真值源。
 // 第一百零七轮：菜单改为「1 个动作 + 4 个滑动开关」，本文件只负责渲染与接线。
-import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_FACEBOX,
+import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_FACEBOX, PM_ACT_FITMODE,
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY,
   PM_MENU_W, PM_MENU_ITEM_H, PM_MENU_TITLE_H, PM_MENU_PAD_V, PM_MENU_PAD_H,
   PM_SWITCH_W, PM_SWITCH_H, PM_SWITCH_GAP,
@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R291';
+const ESC_BUILD_TAG: string = 'R292';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1489,8 +1489,10 @@ struct Index {
    *  三种模式的渲染框统一由 common/PreviewFit 计算，单张与并排**同一套判据**
    *  （见 paneBox / spreadPaneBox）。
    *  第一百三十二轮：按用户要求，相片菜单里的下拉菜单连同三个选项已整块移除；
-   *  该状态与全部适配几何**原样保留**，只是暂时没有界面入口。 */
-  @State fitMode: number = PM_FIT_CONTAIN;
+   *  该状态与全部适配几何**原样保留**。
+   *  ★★★ 第二百九十二轮：**默认改为适配高度（PM_FIT_HEIGHT）** —— 右键菜单新增
+   *  「适配高度」拨动开关（开=适配高度 / 关=适配宽度），开关状态读这个 @State。 */
+  @State fitMode: number = PM_FIT_HEIGHT;
   /** 第二百一十三轮：恢复出「按大小排序」但体积尚未探测时置 true，
    *  内容就位后由 resortItemsBySort 触发一次 fillSizes（否则排序退化成原始顺序）。 */
   private sortSizePendingFill: boolean = false;
@@ -16677,6 +16679,10 @@ struct Index {
     if (act === PM_ACT_FACEBOX) {
       return this.faceBoxOn;
     }
+    // 第二百九十二轮：适配高度开关读 fitMode 实时真值（开=适配高度 / 关=适配宽度）。
+    if (act === PM_ACT_FITMODE) {
+      return pmFitOf(this.fitMode) === PM_FIT_HEIGHT;
+    }
     return false;
   }
 
@@ -16750,6 +16756,15 @@ struct Index {
       this.saveUiStateNow();
       this.faceRev++;
       this.status = pmSwitchStatusOf(PM_ACT_FACEBOX, on, ESC_BUILD_TAG);
+    } else if (act === PM_ACT_FITMODE) {
+      // 第二百九十二轮：适配高度 ↔ 适配宽度 切换。
+      //  写 @State fitMode（页面框几何 paneBoxOf / spreadBoxOf 由它派生，下一帧立即重新适配）；
+      //  faceRev++ 让预览 @Builder 的参数变化、确保重跑（@Builder 按值参数不自动跟 @State）；
+      //  同时按新的可见绘制框重解一次（与画布 resize 同一条收口）。
+      this.fitMode = on ? PM_FIT_HEIGHT : PM_FIT_WIDTH;
+      this.faceRev++;
+      this.status = pmSwitchStatusOf(PM_ACT_FITMODE, on, ESC_BUILD_TAG);
+      this.refreshForCanvasResize();
     }
     this.clampPmMenu();
   }
