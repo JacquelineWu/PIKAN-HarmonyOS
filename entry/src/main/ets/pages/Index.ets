@@ -310,7 +310,8 @@ import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_AC
 import {
   PaneBox, SpreadBox, paneBoxOf, spreadBoxOf,
   fitPaintWOf, fitPaintHOf,
-  LabelSpot, labelSpotOf, labelFitsOf, LABEL_MIN_VISIBLE_H
+  LabelSpot, labelSpotOf, labelFitsOf, LABEL_MIN_VISIBLE_H,
+  PanLimit, panLimitOf, panClampOf
 } from '../common/PreviewFit';
 // 第一百零六轮：底部状态栏「快捷键总表」唯一真值源（纯常量 + 拼串）。
 import { shortcutHintsTextOf } from '../common/Shortcuts';
@@ -323,7 +324,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R292';
+const ESC_BUILD_TAG: string = 'R293';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -5150,6 +5151,35 @@ struct Index {
       this.paneAspectOf(LOUPE_PANE_LEFT), this.paneAspectOf(LOUPE_PANE_RIGHT));
   }
 
+  /** 第二百九十三轮：当前允许的平移边界（适配高度 / 适配宽度溢出时才能拖，拖到边缘即止）。
+   *  · 并排 → 用 spread 框（合计宽、统一高）；
+   *  · 单张 → 用左页 pane 框；
+   *  再乘 zoom（内层 Image 以自身中心等比缩放）→ 视觉内容尺寸。 */
+  private panLimit(): PanLimit {
+    if (this.textMode) {
+      return { x: 0, y: 0 };
+    }
+    if (this.spreadB >= 0 && this.spreadB < this.items.length) {
+      // 与 build 里的并排分支同判据（不经过 spreadShown 的播放门控）
+      const sp: SpreadBox = this.fitSpreadBox();
+      return panLimitOf(sp.totalW, sp.h, this.frameW(), this.frameH(), this.zoom);
+    }
+    const b: PaneBox = this.fitPaneBoxOf(LOUPE_PANE_LEFT);
+    return panLimitOf(b.w, b.h, this.frameW(), this.frameH(), this.zoom);
+  }
+
+  /** 把当前 tx/ty 夹进边界（切换适配模式 / 缩放 / 窗口变化后调用）。 */
+  private clampPan(): void {
+    const lim: PanLimit = this.panLimit();
+    const c: PanLimit = panClampOf(this.tx, this.ty, lim);
+    if (c.x !== this.tx) {
+      this.tx = c.x;
+    }
+    if (c.y !== this.ty) {
+      this.ty = c.y;
+    }
+  }
+
   /** 该页渲染框宽（适配方式已计入）。并排 → 取 spread 结果；单张 → 取 pane 结果。 */
   private fitBoxWOf(pane: number, half: boolean): number {
     if (!half) {
@@ -5718,11 +5748,13 @@ struct Index {
 
   private zoomBy(factor: number): void {
     this.zoom = clamp(this.zoom * factor, MIN_SCALE, MAX_SCALE);
+    this.clampPan();
     this.status = '缩放 ' + this.zoomPercentText();
   }
 
   private setZoomTo(v: number): void {
     this.zoom = clamp(v, MIN_SCALE, MAX_SCALE);
+    this.clampPan();
   }
 
   /** 以某个点为锚缩放：factor 为相对当前倍率的比例（1.5 = 放大 50%，2.0 = 放大 100%）。
@@ -5751,6 +5783,8 @@ struct Index {
       this.ty = 0;
     }
     this.zoom = next;
+    // 第二百九十三轮：缩放后平移量不得超出新边界（放大可拖更多、缩回会被夹回原位）
+    this.clampPan();
     this.status = '缩放 ' + this.zoomPercentText();
   }
 
@@ -14188,6 +14222,14 @@ struct Index {
             //   · 高度受限 → 只在左右留白；宽度受限 → 只在上下留白（只空一个轴）。
             // Row 不设宽度：让它按两页实际宽度收缩，居中交给外层 Column，
             // 这样「中间零间隙」不依赖任何空格 / padding 常量。
+            // ★★★ 第二百九十三轮：**把「裁切窗口」与「可平移内容」拆成两层**。
+            //  旧结构：同一个 Column 上既有 `.clip(true)` 又有 `.translate(tx,ty)`/`.rotate` ——
+            //    translate 是把「已被 clip 好的那张画布窗口」整体挪走，被裁掉的隐藏部分
+            //    根本不在窗口里 ⇒ 拖拽只能看到那块局部截图，永远看不到被裁的部分。
+            //  新结构：外层 Column（画布 = 固定裁切窗口，不 translate / 不 rotate）
+            //          → 内层 Column（内容层，负责 translate + rotate）→ 页框（可超出画布）。
+            //  于是拖拽 = 在固定窗口里移动完整内容，被裁部分可以被拖进视野。
+            Column() {
             Column() {
               if (this.spreadB >= 0 && this.spreadB < this.items.length) {
                 Row() {
@@ -14213,6 +14255,15 @@ struct Index {
                 this.previewImage(0, false, this.faceRev + this.srBadgeRev)
               }
             }
+            // 第二百九十三轮：内层 Column = 可平移 / 旋转的**内容层**（尺寸仍铺满画布，
+            //  但子页框可超出）；外层的 Column 才是固定的裁切窗口（见下面的 .clip(true)）。
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .rotate({ angle: this.rot })
+            .translate({ x: this.tx, y: this.ty })
+            }
             // 第一百三十轮：外层固定铺满画布（不再按适配方式改高度）。
             //  三种适配的差异已全部落在**页面框**上（见 PreviewFit），外层只负责给它们
             //  一个可裁切的容器：单张时上下溢出 → 垂直居中后再 clip；
@@ -14222,10 +14273,6 @@ struct Index {
             .width('100%')
             .height('100%')
             .clip(true)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .rotate({ angle: this.rot })
-            .translate({ x: this.tx, y: this.ty })
           } else {
             Column() {
               Text('🖼')
@@ -14583,6 +14630,8 @@ struct Index {
             }
             this.canvasW = w;
             this.canvasH = h;
+            // 第二百九十三轮：画布尺寸变了 → 平移边界跟着变，把 tx/ty 夹进新范围。
+            this.clampPan();
             // ② 第五十八轮：固定栏偏移改走 chromeSampleOf 自洽采样。
             //    旧写法 `chrome = lastRootW - w` 用「上一帧根尺寸」减「本帧画布」，
             //    PC 拖窗口 / 缩小视窗时两个 onAreaChange 异步交错，会把窗口缩小量
@@ -14637,6 +14686,7 @@ struct Index {
             })
             .onActionUpdate((event: GestureEvent) => {
               this.zoom = clamp(this.baseZoom * event.scale, MIN_SCALE, MAX_SCALE);
+              this.clampPan();   // R293：缩放后平移不得越界
             })
             .onActionEnd(() => {
               this.status = '缩放 ' + this.zoomPercentText();
@@ -14659,8 +14709,13 @@ struct Index {
                 this.baseTy = this.ty - event.offsetY;
                 return;
               }
-              this.tx = this.baseTx + event.offsetX;
-              this.ty = this.baseTy + event.offsetY;
+              // 第二百九十三轮：拖拽有边界 —— 恰好拖到图像边缘即止（适配高度横向 / 适配宽度纵向）。
+              //  适配模式下被裁的隐藏部分由此可以被拖进视野。
+              const lim: PanLimit = this.panLimit();
+              const c: PanLimit = panClampOf(this.baseTx + event.offsetX,
+                this.baseTy + event.offsetY, lim);
+              this.tx = c.x;
+              this.ty = c.y;
             })
         )
         .gesture(
@@ -16762,6 +16817,9 @@ struct Index {
       //  faceRev++ 让预览 @Builder 的参数变化、确保重跑（@Builder 按值参数不自动跟 @State）；
       //  同时按新的可见绘制框重解一次（与画布 resize 同一条收口）。
       this.fitMode = on ? PM_FIT_HEIGHT : PM_FIT_WIDTH;
+      // 第二百九十三轮：切换适配模式后平移量归零（从居中开始），再按新框重解。
+      this.tx = 0;
+      this.ty = 0;
       this.faceRev++;
       this.status = pmSwitchStatusOf(PM_ACT_FITMODE, on, ESC_BUILD_TAG);
       this.refreshForCanvasResize();

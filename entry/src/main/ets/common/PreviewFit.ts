@@ -297,6 +297,67 @@ export function fitStatusOf(fit: number, spread: boolean, tag: string): string {
 }
 
 // ==================================================================
+// 第二百九十三轮：拖拽平移的**边界**（适配高度 / 适配宽度溢出时可见被裁部分）
+// ==================================================================
+
+/** 可平移的最大位移（vp）：图像边缘刚好贴到画布边缘的位置。 */
+export interface PanLimit {
+  /** 横向最大位移（≥0） */
+  x: number;
+  /** 纵向最大位移（≥0） */
+  y: number;
+}
+
+/**
+ * 预览内容允许平移的最大位移。
+ *
+ *  视觉内容尺寸 = 框 × zoom（内层 Image 以自身中心等比缩放）：
+ *    · 适配高度：框高 = 画布高，zoom=1 → 纵向 0；框宽 > 画布宽 → 横向可拖到边缘；
+ *    · 适配宽度：框宽 = 画布宽，zoom=1 → 横向 0；框高 > 画布高 → 纵向可拖到边缘；
+ *    · 按比例 / 没溢出：两者都是 0（整图可见，没有隐藏部分）。
+ *  脏值（NaN / ≤0）一律按 0 处理，绝不产生负位移上限。
+ */
+export function panLimitOf(frameW: number, frameH: number, contW: number, contH: number,
+  zoom: number): PanLimit {
+  const fw: number = safeLen(frameW);
+  const fh: number = safeLen(frameH);
+  const cw: number = safeLen(contW);
+  const ch: number = safeLen(contH);
+  const zRaw: number = Number(zoom);
+  const z: number = (Number.isFinite(zRaw) && zRaw > 0) ? zRaw : 1;
+  const w: number = fw * z;
+  const h: number = fh * z;
+  const x: number = (cw > 0 && w > cw) ? (w - cw) / 2 : 0;
+  const y: number = (ch > 0 && h > ch) ? (h - ch) / 2 : 0;
+  return { x: x, y: y };
+}
+
+/** 把平移量夹进边界（NaN → 0）。 */
+export function panClampOf(tx: number, ty: number, lim: PanLimit): PanLimit {
+  const limX: number = (lim !== undefined && safeLen(lim.x) > 0) ? lim.x : 0;
+  const limY: number = (lim !== undefined && safeLen(lim.y) > 0) ? lim.y : 0;
+  let x: number = Number(tx);
+  let y: number = Number(ty);
+  if (!Number.isFinite(x)) {
+    x = 0;
+  }
+  if (!Number.isFinite(y)) {
+    y = 0;
+  }
+  if (x > limX) {
+    x = limX;
+  } else if (x < -limX) {
+    x = -limX;
+  }
+  if (y > limY) {
+    y = limY;
+  } else if (y < -limY) {
+    y = -limY;
+  }
+  return { x: x, y: y };
+}
+
+// ==================================================================
 // 第一百三十六轮：档案名标签在**可见绘制区**里的落点（并排 / 单张共用）
 // ==================================================================
 
