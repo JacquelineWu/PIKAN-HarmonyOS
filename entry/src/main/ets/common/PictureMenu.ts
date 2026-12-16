@@ -61,6 +61,11 @@ export const PM_LABEL_NAME: string = '显示档案名';
  *  用户要求「预设关闭，且改由功能菜单显式开关」。左键切换已同步移除。 */
 export const PM_ACT_LOUPE: string = 'pmLoupe';
 export const PM_LABEL_LOUPE: string = '放大镜';
+/** 第二百九十轮：**「绿框」开关**（人脸检测绿框的显示总闸）。
+ *  · 预设关闭（pmSwitchDefaultOf 返回 false）；
+ *  · 用户拨动立即生效（显示 / 隐藏绿框）；状态持久化，重启后保持上次选择。 */
+export const PM_ACT_FACEBOX: string = 'pmFaceBox';
+export const PM_LABEL_FACEBOX: string = '绿框';
 export const PM_LABEL_FIT: string = '预览适配方式';
 
 /** 适配方式（选择器三选一，顺序即展示顺序）。 */
@@ -160,7 +165,7 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
   srEnabled: boolean = true, nameOn: boolean = true,
   fit: number = PM_FIT_CONTAIN, probeReady: boolean = true,
   loupeOn: boolean = false, batchReady: boolean = true,
-  exifOn: boolean = false): Array<PmMenuItem> {
+  exifOn: boolean = false, faceBoxOn: boolean = false): Array<PmMenuItem> {
   return [
     // 第二百八十七轮：**「显示 EXIF 资料框」改为与其他设置项一致的拨动开关**（sw=true / kind=toggle）。
     //  状态由复选框 `exifOn` 传入（= this.exifPanelOn，真值源），与「显示档案名」等同款。
@@ -183,11 +188,14 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
     { act: PM_ACT_LOUPE, label: PM_LABEL_LOUPE,
       checked: loupeOn === true, enabled: true, sw: true, kind: 'toggle' },
     { act: PM_ACT_NAME, label: PM_LABEL_NAME,
-      checked: nameOn !== false, enabled: true, sw: true, kind: 'toggle' }
+      checked: nameOn !== false, enabled: true, sw: true, kind: 'toggle' },
+    // 第二百九十轮：绿框（人脸检测框）显示开关，预设关闭，排在最末。
+    { act: PM_ACT_FACEBOX, label: PM_LABEL_FACEBOX,
+      checked: faceBoxOn === true, enabled: true, sw: true, kind: 'toggle' }
   ];
 }
 
-/** 菜单项数（第二百八十七轮起恒 7：全为开关）。 */
+/** 菜单项数（第二百九十轮起恒 8：全为开关）。 */
 export function pmItemCountOf(): number {
   return pmItemsOf().length;
 }
@@ -196,7 +204,8 @@ export function pmItemCountOf(): number {
 export function pmSwitchActsOf(): Array<string> {
   // 第一百二十九轮：新增「显示档案名」开关（选择器不是开关，不进这里）。
   // 第二百八十七轮：显示 EXIF 资料框改为开关，排在最前；移除「导出人脸检测图」。
-  return [PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_LOUPE, PM_ACT_NAME];
+  return [PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_LOUPE, PM_ACT_NAME,
+    PM_ACT_FACEBOX];
 }
 
 /** 菜单顺序是否严格符合要求 —— 静态契约与 UI 共用的唯一判据。 */
@@ -204,14 +213,15 @@ export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
   // 第二百八十七轮：菜单 **7 项**（7 个开关，0 个纯动作）——
   //  移除「导出人脸检测图」；「显示 EXIF 资料框」改为与其他设置项一致的拨动开关。
   //  顺序不变：EXIF → 并排 → 超分辨 → 幻灯片 → 全屏 → 放大镜 → 显示档案名。
-  return items.length === 7 &&
+  return items.length === 8 &&
     items[0].act === PM_ACT_EXIF && items[0].sw === true && items[0].kind === 'toggle' &&
     items[1].act === PM_ACT_SPREAD && items[1].sw === true &&
     items[2].act === PM_ACT_SR && items[2].sw === true &&
     items[3].act === PM_ACT_SLIDE && items[3].sw === true &&
     items[4].act === PM_ACT_FULL && items[4].sw === true &&
     items[5].act === PM_ACT_LOUPE && items[5].sw === true && items[5].kind === 'toggle' &&
-    items[6].act === PM_ACT_NAME && items[6].sw === true && items[6].kind === 'toggle';
+    items[6].act === PM_ACT_NAME && items[6].sw === true && items[6].kind === 'toggle' &&
+    items[7].act === PM_ACT_FACEBOX && items[7].sw === true && items[7].kind === 'toggle';
 }
 
 /** 每个开关的默认状态（进入应用、未被用户拨动时的初始值）。
@@ -221,6 +231,10 @@ export function pmSwitchDefaultOf(act: string): boolean {
   if (act === PM_ACT_LOUPE) {
     // 与 InteractionPlan.LOUPE_DEFAULT_ENABLED 保持同值（这里不 import，
     // 避免两个纯常量模块互相依赖；静态契约测试会断言两者一致）。
+    return false;
+  }
+  // 第二百九十轮：绿框（人脸检测框）**默认关**（用户要求：预设关闭，拨动即生效）。
+  if (act === PM_ACT_FACEBOX) {
     return false;
   }
   // 显示档案名：默认开（R128 起标签本来就在显示；开关只是给它一个总闸）。
@@ -258,6 +272,9 @@ export function pmLabelOf(act: string): string {
   }
   if (act === PM_ACT_NAME) {
     return PM_LABEL_NAME;
+  }
+  if (act === PM_ACT_FACEBOX) {
+    return PM_LABEL_FACEBOX;
   }
   if (act === PM_ACT_FIT) {
     return PM_LABEL_FIT;
@@ -641,6 +658,10 @@ export function pmSwitchStatusOf(act: string, on: boolean, tag: string): string 
   }
   if (act === PM_ACT_FULL) {
     return on === true ? '全屏模式：已开启（Esc 退出）' + tail : '全屏模式：已关闭' + tail;
+  }
+  // 第二百九十轮：绿框开关的状态文案
+  if (act === PM_ACT_FACEBOX) {
+    return on === true ? '绿框：已开启（显示人脸检测框）' + tail : '绿框：已关闭' + tail;
   }
   return '';
 }

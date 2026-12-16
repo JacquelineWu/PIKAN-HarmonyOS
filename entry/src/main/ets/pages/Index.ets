@@ -291,7 +291,7 @@ import { FC_ACT_OPEN, FC_ACT_DETAIL, FC_ACT_REVEAL, FC_ACT_COPY_PATH, FC_ACT_COP
   FcMenuItem, FcMenuPos } from '../common/FileContextMenu';
 // 第七十六轮：预览区「相片右键菜单 / EXIF 图标 / EXIF 资料框 / 预览模式」唯一真值源。
 // 第一百零七轮：菜单改为「1 个动作 + 4 个滑动开关」，本文件只负责渲染与接线。
-import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
+import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_FACEBOX,
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY,
   PM_MENU_W, PM_MENU_ITEM_H, PM_MENU_TITLE_H, PM_MENU_PAD_V, PM_MENU_PAD_H,
   PM_SWITCH_W, PM_SWITCH_H, PM_SWITCH_GAP,
@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R290';
+const ESC_BUILD_TAG: string = 'R291';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1175,6 +1175,8 @@ const POS_KEY_UI_SR: string = 'uiSrMode';
  *  换 key 后：旧记录一律忽略，升级后从"开启"开始；
  *  此后用户手动关闭才会写进新 key，被如实尊重。 */
 const POS_KEY_UI_SR2: string = 'uiSrMode2';
+/** 第二百九十轮：**「绿框」显示开关**的持久化 key（预设关；无记录 = false）。 */
+const POS_KEY_UI_FACEBOX: string = 'uiFaceBox';
 /** 上次用 picker 选过的**原始目录 URI**（持久授权的根）。
  *  重开时先 fileShare.activatePermission(它)，再恢复快照 → 直接出图。
  *  老版本没有这个 key → 没有持久授权，退回「探测 + 只读名单态」。 */
@@ -1517,6 +1519,11 @@ struct Index {
    *  关闭时仍照常维护 loupePane / loupeHover / 坐标，只是不绘制浮层，
    *  因此右键开启后无需重新移入即可立即显示当前页放大内容。 */
   @State loupeEnabled: boolean = LOUPE_DEFAULT_ENABLED;
+  /** ★★★ 第二百九十轮：**绿框（人脸检测框）显示总开关**，预设关闭。
+   *  · 右键菜单「绿框」拨动开关的唯一真值源（pmSwitchOnOf / onPmSwitch 都读写它）；
+   *  · 关闭时 faceBoxLayer / rightFaceBoxLayer 不画框（检测照常，只是不显示）；
+   *  · 状态持久化：putUiStateSync 写、restoreUiState 读（重启后保持上次选择）。 */
+  @State faceBoxOn: boolean = false;
   /** 第十四轮：预览图放大镜状态。loupePane = 当前鼠标所在预览页
    *  （NONE 无 / LEFT 单页或并排左页 / RIGHT 并排右页）；坐标是相对「该页显示框」
    *  的局部坐标，两页各自解释自己的坐标，故互不影响。
@@ -4466,6 +4473,8 @@ struct Index {
       store.putSync(POS_KEY_UI_SORT_ASC, bits);
       // 第二百三十四轮：超分辨开关也落盘（用户最后一次选择优先）。
       store.putSync(POS_KEY_UI_SR2, this.srMode);
+      // 第二百九十轮：绿框开关也落盘（重启保持上次选择）。
+      store.putSync(POS_KEY_UI_FACEBOX, this.faceBoxOn);
       store.flushSync();
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'putUiStateSync failed: %{public}s', JSON.stringify(e));
@@ -4503,6 +4512,13 @@ struct Index {
       this.srMode = sr === true;
     } catch (e) {
       this.srMode = true;
+    }
+    // 第二百九十轮：恢复「绿框」开关（默认 false = 关闭；无记录也落回 false）。
+    try {
+      const fb: boolean = store.getSync(POS_KEY_UI_FACEBOX, false) as boolean;
+      this.faceBoxOn = fb === true;
+    } catch (e) {
+      this.faceBoxOn = false;
     }
     try {
       const bits: number = store.getSync(POS_KEY_UI_SORT_ASC, 3) as number;
@@ -13444,7 +13460,8 @@ struct Index {
     //  这个读取没有参与任何组件属性，ArkUI 不把它记为依赖，
     //  于是检测落地后这一层根本不重建（实机：只有切模式才刷新）。
     //  现在 faceRev 走**显式参数**：调用点传 this.faceRev，值一变 builder 必然重跑。
-    if (rev >= 0 && this.faceBoxesFor(uri).length > 0) {
+    // 第二百九十轮：绿框总开关 —— 关闭时不画（检测结果照常保留，打开立刻可见）。
+    if (this.faceBoxOn && rev >= 0 && this.faceBoxesFor(uri).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         // 第一百六十七轮：**渲染自检锚点** —— 在页框左上角画一个 8vp 的圆点。
         //  用来区分「这一层没被渲染」（看不到点）与「框画到别处了」（有点没框）。
@@ -13502,7 +13519,7 @@ struct Index {
     //    rightFaceBoxLayer 的 uri 参数还是上一张的（右页翻页后没换），于是 bound=false ⇒ 不画框。
     //  左页 faceBoxLayer(this.pageUriNow(side), …) 之所以正常，是因为它**每次 build 现读** pageUriNow。
     //  这里同样：现读 pageUriNow(1)（= items[spreadB].uri），uri 与 rightFaceIdx 同源。
-    if (rev >= 0 && this.rightFaceBoxesFor(this.pageUriNow(1)).length > 0) {
+    if (this.faceBoxOn && rev >= 0 && this.rightFaceBoxesFor(this.pageUriNow(1)).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         ForEach(this.rightFaceBoxesFor(this.pageUriNow(1)), (b: FaceBox) => {
           ForEach(faceEdgesOf(b, FACE_EDGE_MIN_VP), (e: FaceEdge) => {
@@ -16613,7 +16630,8 @@ struct Index {
     // AUTO 下竖图自动对开时开关同样显示「开」，用户看到的就是实际形态。
     const items: Array<PmMenuItem> = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
-      this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn);
+      this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn,
+      this.faceBoxOn);
     const w: number = pmMenuWidthOf(this.lastRootW);
     // 选择器每次打开都是收起态 ⇒ 高度按 7 项算。
     const h: number = pmMenuHeightOf(items.length);
@@ -16654,6 +16672,10 @@ struct Index {
     // 第二百三十二轮：放大镜开关读实时状态（左键切换已移除，这是唯一的开关入口）。
     if (act === PM_ACT_LOUPE) {
       return this.loupeEnabled;
+    }
+    // 第二百九十轮：绿框开关读实时状态。
+    if (act === PM_ACT_FACEBOX) {
+      return this.faceBoxOn;
     }
     return false;
   }
@@ -16721,6 +16743,13 @@ struct Index {
       this.setLoupeEnabled(on);
       this.status = (on ? '放大镜已开启（移入相片显示）' : '放大镜已关闭') +
         ' · ' + ESC_BUILD_TAG;
+    } else if (act === PM_ACT_FACEBOX) {
+      // 第二百九十轮：绿框开关 —— 拨动立即生效（faceRev++ 驱动框层重建）；
+      //  状态立即落盘（重启后保持上次选择）。
+      this.faceBoxOn = on;
+      this.saveUiStateNow();
+      this.faceRev++;
+      this.status = pmSwitchStatusOf(PM_ACT_FACEBOX, on, ESC_BUILD_TAG);
     }
     this.clampPmMenu();
   }
@@ -16729,7 +16758,8 @@ struct Index {
   private refreshPmItems(): void {
     this.pmMenuItems = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
-      this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn);
+      this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn,
+      this.faceBoxOn);
   }
 
   /** 第一百零七轮：点「功能名称」文字 = 拨同一个开关（第二处大热区）。 */
