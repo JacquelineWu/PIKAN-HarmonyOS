@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R287';
+const ESC_BUILD_TAG: string = 'R288';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -436,7 +436,9 @@ const SPREAD_NAME_INSET_MM: number = 0.5;
 const SPREAD_NAME_MAX_LINES: number = 2;
 /** 第一百三十六轮：标签宽度上限（vp）。原来「页宽 − 内缩 − 右留白」在竖图并排时
  *  几乎等于整页宽，长名字会横跨整张图；改为「页宽上限」与「按字号估算的一行
- *  文字宽度」两者取小 —— 既能换行，又不会盖住大半个画面。 */
+ *  文字宽度」两者取小 —— 既能换行，又不会盖住大半个画面。
+ *  第二百八十八轮：**不再参与宽度计算**（估算宽偏小导致过早换行，见 nameSpotOf）；
+ *  仅保留常量与 nameTextWOf 供回归引用。 */
 const SPREAD_NAME_MAX_W_VP: number = 220;
 /** 每个字符的宽度估算系数（中文 ≈ 1em、西文 ≈ 0.55em；取偏大值宁可早换行）。 */
 const SPREAD_NAME_CHAR_EM: number = 0.92;
@@ -13683,9 +13685,16 @@ struct Index {
   private nameSpotOf(side: number, pageW: number, half: boolean): LabelSpot {
     // 第二百一十六轮：入参由 uri 改为 side —— 与 spreadNameBar 同源，
     // 保证「量宽度用的名字」和「画出来的名字」永远是同一张图的。
+    // ★★★ 第二百八十八轮：**宽度上限不再用「按字数估算的一行宽」**。
+    //  实机症状（截图）：`09_[好会穿] 三年前…` 这种名字刚到 14 个字就折到第二行，
+    //  明明离图片右边缘还有一大截 —— 因为 labelSpotOf 的 maxLabelW 传的是
+    //  nameTextWOf(name)（em×字号×0.92×1.05，且硬封顶 220vp），估算偏小 ⇒ 过早换行。
+    //  需求：**优先同一行完整显示**，只有超出「图像可见宽度」、到达图像边缘时才换行。
+    //  所以宽度上限只由可见区给出（labelSpotOf 的 avail = visW − 两侧内缩 − 右侧留白，
+    //  即图像可见宽度），文字超了才自然折行（maxLines=2 仍保留，再到就省略号）。
+    //  nameTextWOf 保留（测试引用），但不再参与宽度计算。
     return labelSpotOf(pageW, this.pageH(half), this.frameW(), this.frameH(),
-      SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP,
-      this.nameTextWOf(this.nameOnPageOf(this.pageUriNow(side))));
+      SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP, 0);
   }
 
   /** 容器高（两页同高；单张 = 整幅画布高）。用于「标签是否还有可见高度」的判定。 */
