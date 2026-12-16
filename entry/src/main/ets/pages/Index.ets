@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R285';
+const ESC_BUILD_TAG: string = 'R286';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -13434,11 +13434,18 @@ struct Index {
    *  与左页同一套绘制口径（position + 单框自缩放 + Transparent），只是取
    *  rightFaceBoxesFor(uri)（右页自己的扫描、右页自己的页框换算）。 */
   @Builder
-  rightFaceBoxLayer(uri: string, rev: number) {
+  rightFaceBoxLayer(rev: number) {
     // 第一百八十六轮：与左页同口径 —— **faceRev 走显式参数**才能真正驱动重建。
-    if (rev >= 0 && this.rightFaceBoxesFor(uri).length > 0) {
+    // ★★★ 第二百八十六轮：**uri 不再走参数（嵌套 @Builder 的按值参数会滞留旧值）**。
+    //  实机诊断（R285）：
+    //    faceR: why=unbound rIdx=3 rIdxB=4 scan=1 idx=4 spB=4 scan=1 ruri=[05] curU=[04]
+    //  ⇒ indexOfItemUri(uri)=3（旧图 04）而 rightFaceIdx=4（新图 05）——
+    //    rightFaceBoxLayer 的 uri 参数还是上一张的（右页翻页后没换），于是 bound=false ⇒ 不画框。
+    //  左页 faceBoxLayer(this.pageUriNow(side), …) 之所以正常，是因为它**每次 build 现读** pageUriNow。
+    //  这里同样：现读 pageUriNow(1)（= items[spreadB].uri），uri 与 rightFaceIdx 同源。
+    if (rev >= 0 && this.rightFaceBoxesFor(this.pageUriNow(1)).length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
-        ForEach(this.rightFaceBoxesFor(uri), (b: FaceBox) => {
+        ForEach(this.rightFaceBoxesFor(this.pageUriNow(1)), (b: FaceBox) => {
           ForEach(faceEdgesOf(b, FACE_EDGE_MIN_VP), (e: FaceEdge) => {
             Row()
               .width(e.w)
@@ -13795,7 +13802,7 @@ struct Index {
     //  之前这里在 builder 内部读 `this.faceRev`，右页图（uri）没换、只有 faceRev 变时
     //  builder 不重跑 ⇒ rightFaceBoxLayer 拿到的 rev 永远是旧值 ⇒ **右页框不显示**。
     //  调用处传 `this.faceRev`（@State），值一变 builder 重跑、rev 随之更新。
-    this.rightFaceBoxLayer(uri, faceRev);
+    this.rightFaceBoxLayer(faceRev);
     // 第一百三十轮：与左页同构 —— 内层铺满容器那一轴、居中，溢出由外层页面代裁。
     Stack({ alignContent: this.paneAlignOf() }) {
       if (this.rightPixelMap !== undefined) {
