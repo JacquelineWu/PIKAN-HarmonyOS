@@ -291,7 +291,7 @@ import { FC_ACT_OPEN, FC_ACT_DETAIL, FC_ACT_REVEAL, FC_ACT_COPY_PATH, FC_ACT_COP
   FcMenuItem, FcMenuPos } from '../common/FileContextMenu';
 // 第七十六轮：预览区「相片右键菜单 / EXIF 图标 / EXIF 资料框 / 预览模式」唯一真值源。
 // 第一百零七轮：菜单改为「1 个动作 + 4 个滑动开关」，本文件只负责渲染与接线。
-import { PM_ACT_EXIF, PM_ACT_PROBE, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
+import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL,
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY,
   PM_MENU_W, PM_MENU_ITEM_H, PM_MENU_TITLE_H, PM_MENU_PAD_V, PM_MENU_PAD_H,
   PM_SWITCH_W, PM_SWITCH_H, PM_SWITCH_GAP,
@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R286';
+const ESC_BUILD_TAG: string = 'R287';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -16547,7 +16547,7 @@ struct Index {
     // AUTO 下竖图自动对开时开关同样显示「开」，用户看到的就是实际形态。
     const items: Array<PmMenuItem> = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
-      this.showImageName, this.fitMode, true, this.loupeEnabled);
+      this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn);
     const w: number = pmMenuWidthOf(this.lastRootW);
     // 选择器每次打开都是收起态 ⇒ 高度按 7 项算。
     const h: number = pmMenuHeightOf(items.length);
@@ -16566,6 +16566,10 @@ struct Index {
   /** 第一百零七轮：开关的真实状态 —— 开关行渲染、无障碍描述、读屏朗读都取这里。
    *  全部读实时状态（@State），菜单项快照不参与，杜绝「勾着却没生效」。 */
   private pmSwitchOnOf(act: string): boolean {
+    // 第二百八十七轮：显示 EXIF 资料框改为拨动开关 → 读面板当前是否在显示。
+    if (act === PM_ACT_EXIF) {
+      return this.exifPanelOn;
+    }
     if (act === PM_ACT_SPREAD) {
       return this.spreadShown();
     }
@@ -16597,6 +16601,29 @@ struct Index {
    *  拨完菜单**不关闭**：开关要有可见的状态变化，也方便连续拨几项。 */
   private onPmSwitch(act: string, on: boolean): void {
     this.markUserActive();
+    if (act === PM_ACT_EXIF) {
+      // 第二百八十七轮：EXIF 资料框改走开关（原来在 onPictureMenuAction 里）。
+      //  开：填充目标那张图的 EXIF 资料 → exifPanelOn=true；关：直接隐藏。
+      if (on) {
+        let idx: number = this.pmTargetIdx;
+        if (idx < 0 || idx >= this.items.length) {
+          idx = this.cur;
+        }
+        const it: ImageItem | undefined = (idx >= 0 && idx < this.items.length)
+          ? this.items[idx] : undefined;
+        const name: string = it !== undefined ? it.name : '';
+        // 字段取「目标那张」：并排时右键右页 → 展示右页的 EXIF，而不是主视图那张。
+        this.exifPanelTitle = pmExifPanelTitleOf(name);
+        this.exifPanelFields = this.exifFieldsAt(idx);
+        this.exifPanelOn = true;
+        this.status = pmSwitchStatusOf(PM_ACT_EXIF, true, ESC_BUILD_TAG);
+      } else {
+        this.exifPanelOn = false;
+        this.status = pmSwitchStatusOf(PM_ACT_EXIF, false, ESC_BUILD_TAG);
+      }
+      this.clampPmMenu();
+      return;
+    }
     if (act === PM_ACT_SPREAD) {
       this.previewMode = pmSpreadModeOf(on);
     // 第二百一十三轮：显示模式（单张 / 并排）也是"排列选项"，变更即存。
@@ -16636,7 +16663,7 @@ struct Index {
   private refreshPmItems(): void {
     this.pmMenuItems = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
-      this.showImageName, this.fitMode, true, this.loupeEnabled);
+      this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn);
   }
 
   /** 第一百零七轮：点「功能名称」文字 = 拨同一个开关（第二处大热区）。 */
@@ -16688,29 +16715,12 @@ struct Index {
    *  「菜单关掉后状态被改两次」这类隐蔽 bug。越权动作由 pmHasActOf 拒绝。 */
   private onPictureMenuAction(act: string): void {
     this.markUserActive();
+    // 第二百八十七轮：菜单里已没有纯动作行（EXIF 改为开关、导出人脸检测图已移除）。
+    //  本函数保留为**兜底入口**（越权动作由 pmHasActOf 拒绝）；
+    //  如果想保留「非开关的旧动作」扩展位，也只剩这一条空通道。
     if (!pmHasActOf(act)) {
       return;
     }
-    // 第一百六十一轮：两个纯动作（EXIF / 导出送检图）从这里分发，开关项仍走 onPmSwitch。
-    if (act === PM_ACT_PROBE) {
-      this.exportFaceProbe();
-      return;
-    }
-    if (act !== PM_ACT_EXIF) {
-      return;                                  // 开关项不从这里分发
-    }
-    let idx: number = this.pmTargetIdx;
-    if (idx < 0 || idx >= this.items.length) {
-      idx = this.cur;
-    }
-    const it: ImageItem | undefined = (idx >= 0 && idx < this.items.length)
-      ? this.items[idx] : undefined;
-    const name: string = it !== undefined ? it.name : '';
-    // 字段取「目标那张」：并排时右键右页 → 展示右页的 EXIF，而不是主视图那张。
-    this.exifPanelTitle = pmExifPanelTitleOf(name);
-    this.exifPanelFields = this.exifFieldsAt(idx);
-    this.exifPanelOn = true;
-    this.status = pmStatusOf(act, name, this.previewMode, ESC_BUILD_TAG);
   }
 
   /** 第一百零七轮：超分辨模式开关（原 toggleSuperResMode 的**显式状态版**）。

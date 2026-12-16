@@ -30,9 +30,8 @@
 // ==================================================================
 /** 纯动作：点一下弹 EXIF 资料框，不表示任何持续状态。 */
 export const PM_ACT_EXIF: string = 'pmExif';
-/** 第一百六十一轮：纯动作 —— 把「人脸检测送检图」导出到用户选的目录（实机排查用）。
- *  本机没有可用的 hdc，只能靠这个把它取出来；只在已有送检图时可用。 */
-export const PM_ACT_PROBE: string = 'pmProbe';
+/** 第二百八十七轮：**「导出人脸检测图」入口已移除**（用户要求：不再显示该入口）。
+ *  常量与菜单项一并删除；Index 里的 exportFaceProbe 实现保留为死代码。 */
 /** 第二百八十一轮：**「批量超分本目录」已取消**（改为只预超分下一张）。
  *  常量与菜单项一并删除；批量服务 BatchSuperResService 保留供回归测试，
  *  但界面不再有任何入口。 */
@@ -45,8 +44,6 @@ export const PM_ACT_SLIDE: string = 'pmSlide';
 export const PM_ACT_FULL: string = 'pmFull';
 
 export const PM_LABEL_EXIF: string = '显示exif资料框';
-/** 第一百六十一轮：导出人脸检测送检图（排查用）。 */
-export const PM_LABEL_PROBE: string = '导出人脸检测图';
 export const PM_LABEL_SPREAD: string = '左右并排预览';
 export const PM_LABEL_SR: string = '超分辨模式';
 /** 第一百零七轮：开关项的文案是**固定功能名**，不再随状态改名
@@ -162,12 +159,14 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
   fullscreen: boolean = false, srMode: boolean = true,
   srEnabled: boolean = true, nameOn: boolean = true,
   fit: number = PM_FIT_CONTAIN, probeReady: boolean = true,
-  loupeOn: boolean = false, batchReady: boolean = true): Array<PmMenuItem> {
+  loupeOn: boolean = false, batchReady: boolean = true,
+  exifOn: boolean = false): Array<PmMenuItem> {
   return [
+    // 第二百八十七轮：**「显示 EXIF 资料框」改为与其他设置项一致的拨动开关**（sw=true / kind=toggle）。
+    //  状态由复选框 `exifOn` 传入（= this.exifPanelOn，真值源），与「显示档案名」等同款。
+    //  「导出人脸检测图」入口已按用户要求移除（不再显示）。
     { act: PM_ACT_EXIF, label: PM_LABEL_EXIF,
-      checked: false, enabled: true, sw: false, kind: 'action' },
-    { act: PM_ACT_PROBE, label: PM_LABEL_PROBE,
-      checked: false, enabled: probeReady, sw: false, kind: 'action' },
+      checked: exifOn === true, enabled: true, sw: true, kind: 'toggle' },
     { act: PM_ACT_SPREAD, label: PM_LABEL_SPREAD,
       checked: spreadOn === true, enabled: true, sw: true, kind: 'toggle' },
     { act: PM_ACT_SR, label: PM_LABEL_SR,
@@ -188,7 +187,7 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
   ];
 }
 
-/** 菜单项数（第二百八十一轮起恒 8：2 动作 + 6 开关）。 */
+/** 菜单项数（第二百八十七轮起恒 7：全为开关）。 */
 export function pmItemCountOf(): number {
   return pmItemsOf().length;
 }
@@ -196,23 +195,23 @@ export function pmItemCountOf(): number {
 /** 开关项的动作码（顺序即展示顺序）—— 「三个新功能 + 并排」共四项，全是开关。 */
 export function pmSwitchActsOf(): Array<string> {
   // 第一百二十九轮：新增「显示档案名」开关（选择器不是开关，不进这里）。
-  return [PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_LOUPE, PM_ACT_NAME];
+  // 第二百八十七轮：显示 EXIF 资料框改为开关，排在最前；移除「导出人脸检测图」。
+  return [PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_LOUPE, PM_ACT_NAME];
 }
 
 /** 菜单顺序是否严格符合要求 —— 静态契约与 UI 共用的唯一判据。 */
 export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
-  // 第二百八十一轮：菜单 **8 项**（2 动作 + 6 开关）——「批量超分本目录」已取消。
-  //  两个动作项集中在顶部，后面是六个开关，符合"先命令、后状态"的阅读顺序。
-  //  「放大镜」仍插在「全屏模式」与「显示档案名」之间（影响预览交互，排在纯显示项之前）。
-  return items.length === 8 &&
-    items[0].act === PM_ACT_EXIF && items[0].sw === false &&
-    items[1].act === PM_ACT_PROBE && items[1].sw === false &&
-    items[2].act === PM_ACT_SPREAD && items[2].sw === true &&
-    items[3].act === PM_ACT_SR && items[3].sw === true &&
-    items[4].act === PM_ACT_SLIDE && items[4].sw === true &&
-    items[5].act === PM_ACT_FULL && items[5].sw === true &&
-    items[6].act === PM_ACT_LOUPE && items[6].sw === true && items[6].kind === 'toggle' &&
-    items[7].act === PM_ACT_NAME && items[7].sw === true && items[7].kind === 'toggle';
+  // 第二百八十七轮：菜单 **7 项**（7 个开关，0 个纯动作）——
+  //  移除「导出人脸检测图」；「显示 EXIF 资料框」改为与其他设置项一致的拨动开关。
+  //  顺序不变：EXIF → 并排 → 超分辨 → 幻灯片 → 全屏 → 放大镜 → 显示档案名。
+  return items.length === 7 &&
+    items[0].act === PM_ACT_EXIF && items[0].sw === true && items[0].kind === 'toggle' &&
+    items[1].act === PM_ACT_SPREAD && items[1].sw === true &&
+    items[2].act === PM_ACT_SR && items[2].sw === true &&
+    items[3].act === PM_ACT_SLIDE && items[3].sw === true &&
+    items[4].act === PM_ACT_FULL && items[4].sw === true &&
+    items[5].act === PM_ACT_LOUPE && items[5].sw === true && items[5].kind === 'toggle' &&
+    items[6].act === PM_ACT_NAME && items[6].sw === true && items[6].kind === 'toggle';
 }
 
 /** 每个开关的默认状态（进入应用、未被用户拨动时的初始值）。
@@ -244,9 +243,6 @@ export function pmSwitchDefaultOf(act: string): boolean {
 export function pmLabelOf(act: string): string {
   if (act === PM_ACT_EXIF) {
     return PM_LABEL_EXIF;
-  }
-  if (act === PM_ACT_PROBE) {
-    return PM_LABEL_PROBE;
   }
   if (act === PM_ACT_SPREAD) {
     return PM_LABEL_SPREAD;
@@ -624,6 +620,10 @@ export function pmStatusOf(act: string, name: string, mode: number, tag: string)
  *  纯字符串，零 IO。 */
 export function pmSwitchStatusOf(act: string, on: boolean, tag: string): string {
   const tail: string = tag.length > 0 ? ' · ' + tag : '';
+  // 第二百八十七轮：显示 EXIF 资料框改为拨动开关后的状态文案。
+  if (act === PM_ACT_EXIF) {
+    return on === true ? 'EXIF 资料框：已显示' + tail : 'EXIF 资料框：已隐藏' + tail;
+  }
   if (act === PM_ACT_SPREAD) {
     return on === true
       ? '左右并排预览：已开启（有可配对的一张就并排）' + tail
