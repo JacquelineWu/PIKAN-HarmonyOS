@@ -323,7 +323,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R284';
+const ESC_BUILD_TAG: string = 'R285';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -14315,12 +14315,24 @@ struct Index {
             if (this.diagOverlayOn) {
               // 第二百八十四轮：并排右页的诊断也拼进来 ——
               //  R = 右页：why(ok/aspect-drift/…) / idx(绑定下标) / spB(配对下标) / scan 有无。
-              Text(this.faceDiag + ' | draw=' + this.faceDrawWhy + ' used=' + this.faceUsedPane +
-                ' | R why=' + (this.rightFaceWhy.length > 0 ? this.rightFaceWhy : '-') +
-                ' idx=' + this.rightFaceIdx + ' spB=' + this.spreadB +
-                ' scan=' + (this.rightFaceScan !== undefined ? 1 : 0))
+              Text(this.faceDiag + ' | draw=' + this.faceDrawWhy + ' used=' + this.faceUsedPane)
                 .fontSize(10)
                 .fontColor('#7fd4a8')
+                .maxLines(2)
+                .constraintSize({ maxWidth: 420 })
+                .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                .backgroundColor('#CC111318')
+                .borderRadius(4)
+                .hitTestBehavior(HitTestMode.Transparent)
+              // 第二百八十五轮：**右页诊断单独一行**（之前拼在 faceDiag 后面被 maxLines(2) 截掉了）。
+              //  R = 右页：why(ok / unbound… / norects / aspect-drift) idx(绑定下标) spB(配对下标) scan(有无)
+              Text('faceR: why=' + (this.rightFaceWhy.length > 0 ? this.rightFaceWhy : '-') +
+                ' idx=' + this.rightFaceIdx + ' spB=' + this.spreadB +
+                ' scan=' + (this.rightFaceScan !== undefined ? 1 : 0) +
+                ' ruri=[' + (this.rightFaceUri.length > 0 ? this.shortNameOf(this.rightFaceUri) : '') + ']' +
+                ' curU=[' + this.shortNameOf(this.curItemUri()) + ']')
+                .fontSize(10)
+                .fontColor('#ffd28a')
                 .maxLines(2)
                 .constraintSize({ maxWidth: 420 })
                 .padding({ left: 8, right: 8, top: 2, bottom: 2 })
