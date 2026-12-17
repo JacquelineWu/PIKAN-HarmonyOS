@@ -291,7 +291,8 @@ import { FC_ACT_OPEN, FC_ACT_DETAIL, FC_ACT_REVEAL, FC_ACT_COPY_PATH, FC_ACT_COP
   FcMenuItem, FcMenuPos } from '../common/FileContextMenu';
 // 第七十六轮：预览区「相片右键菜单 / EXIF 图标 / EXIF 资料框 / 预览模式」唯一真值源。
 // 第一百零七轮：菜单改为「1 个动作 + 4 个滑动开关」，本文件只负责渲染与接线。
-import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_FACEBOX, PM_ACT_FITMODE,
+import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_FACEBOX,
+  PM_ACT_FITW, PM_ACT_FITH, PM_ACT_FITAUTO, PM_ACT_FITONE, pmFitActOf,
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY,
   PM_MENU_W, PM_MENU_ITEM_H, PM_MENU_TITLE_H, PM_MENU_PAD_V, PM_MENU_PAD_H,
   PM_SWITCH_W, PM_SWITCH_H, PM_SWITCH_GAP,
@@ -324,7 +325,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R294';
+const ESC_BUILD_TAG: string = 'R295';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -1538,6 +1539,16 @@ struct Index {
 
   // ---- 视图变换状态 ----
   @State zoom: number = 1;
+  /** ★★★ 第二百九十五轮：**缩放选项（单选）**：4 选 1，任何时刻恰有一项「开」。
+   *  · 取值只有 PM_ACT_FITW / PM_ACT_FITH / PM_ACT_FITAUTO / PM_ACT_FITONE；
+   *  · 默认 PM_ACT_FITH（= 预设 fit to height，沿用 R292）；
+   *  · 菜单 4 个缩放开关的 checked 直接读它（pmSwitchOnOf → this.zoomSel === act）。 */
+  @State zoomSel: string = PM_ACT_FITH;
+  /** 第二百九十五轮：缩放选项的**重建信号**（只对 4 个缩放选项的 ForEach key 起作用）。
+   *  单选语义下「点当前已选中的项」不会改变 zoomSel（值没变）→ Toggle 的 isOn 不会变 →
+   *  ArkUI 里 Toggle 被用户点后本地状态可能翻到「关」。这里让每次选择都使 4 个缩放
+   *  选项的 ForEach key 变化、整块重建，isOn 重新按 zoomSel 读取 ⇒ 永远只有选中项为「开」。 */
+  @State zoomRev: number = 0;
   @State tx: number = 0;
   @State ty: number = 0;
   @State rot: number = 0;
@@ -5660,6 +5671,8 @@ struct Index {
     this.rot = 0;
     this.flipH = false;
     this.flipV = false;
+    // 第二百九十五轮：zoom 回到 1× ⇒ 单选回到当前 fitMode 对应的那项
+    this.zoomSel = pmFitActOf(this.fitMode);
   }
 
   /** 全屏切换：把缩放 / 平移复位到「适应窗口」，让 objectFit(Contain) 按放大后的
@@ -5669,6 +5682,7 @@ struct Index {
     this.zoom = 1;
     this.tx = 0;
     this.ty = 0;
+    this.zoomSel = pmFitActOf(this.fitMode);
   }
 
   /** 对外显示的缩放百分比（Win64 a1d7bca / 38f2093 口径）。
@@ -5749,12 +5763,14 @@ struct Index {
   private zoomBy(factor: number): void {
     this.zoom = clamp(this.zoom * factor, MIN_SCALE, MAX_SCALE);
     this.clampPan();
+    this.syncZoomSel();
     this.status = '缩放 ' + this.zoomPercentText();
   }
 
   private setZoomTo(v: number): void {
     this.zoom = clamp(v, MIN_SCALE, MAX_SCALE);
     this.clampPan();
+    this.syncZoomSel();
   }
 
   /** 以某个点为锚缩放：factor 为相对当前倍率的比例（1.5 = 放大 50%，2.0 = 放大 100%）。
@@ -5785,6 +5801,8 @@ struct Index {
     this.zoom = next;
     // 第二百九十三轮：缩放后平移量不得超出新边界（放大可拖更多、缩回会被夹回原位）
     this.clampPan();
+    // 第二百九十五轮：缩放选项（单选）与实际倍率对齐：回到 1× → fit 项；到 1:1 → 1:1 项
+    this.syncZoomSel();
     this.status = '缩放 ' + this.zoomPercentText();
   }
 
@@ -5907,6 +5925,8 @@ struct Index {
       return;
     }
     this.zoom = clamp(1 / f, MIN_SCALE, MAX_SCALE);
+    // 第二百九十五轮：1:1 键 = 选「1:1缩放」这一项（单选）
+    this.zoomSel = PM_ACT_FITONE;
     this.status = '1:1 原始像素（' + this.imgW + ' × ' + this.imgH + '）';
   }
 
@@ -11604,6 +11624,8 @@ struct Index {
         this.zoom = view.zoom;
         this.tx = view.tx;
         this.ty = view.ty;
+        // 第二百九十五轮：退出全屏恢复倍率后，把缩放选项（单选）与实际倍率对齐
+        this.syncZoomSel();
         // 记下「本次退出要恢复到的视图」，供 260ms 后布局落定时再确认一次。
         this.exitViewZoom = view.zoom;
         this.exitViewTx = view.tx;
@@ -14705,6 +14727,7 @@ struct Index {
             .onActionUpdate((event: GestureEvent) => {
               this.zoom = clamp(this.baseZoom * event.scale, MIN_SCALE, MAX_SCALE);
               this.clampPan();   // R293：缩放后平移不得越界
+              this.syncZoomSel(); // R295：缩放选项（单选）与倍率对齐
             })
             .onActionEnd(() => {
               this.status = '缩放 ' + this.zoomPercentText();
@@ -15102,7 +15125,7 @@ struct Index {
               })
 
               }
-            }, (it: PmMenuItem) => it.act)
+            }, (it: PmMenuItem) => this.pmRowKeyOf(it))
           }
           .width(this.pmMenuW)
           .padding({ top: PM_MENU_PAD_V, bottom: PM_MENU_PAD_V })
@@ -16706,7 +16729,7 @@ struct Index {
     const items: Array<PmMenuItem> = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
       this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn,
-      this.faceBoxOn);
+      this.faceBoxOn, this.zoomSel === PM_ACT_FITONE);
     const w: number = pmMenuWidthOf(this.lastRootW);
     // 选择器每次打开都是收起态 ⇒ 高度按 7 项算。
     const h: number = pmMenuHeightOf(items.length);
@@ -16752,11 +16775,59 @@ struct Index {
     if (act === PM_ACT_FACEBOX) {
       return this.faceBoxOn;
     }
-    // 第二百九十二轮：适配高度开关读 fitMode 实时真值（开=适配高度 / 关=适配宽度）。
-    if (act === PM_ACT_FITMODE) {
-      return pmFitOf(this.fitMode) === PM_FIT_HEIGHT;
+    // 第二百九十五轮：缩放选项（互斥 4 选 1）—— 唯一真值 zoomSel。
+    if (act === PM_ACT_FITW || act === PM_ACT_FITH || act === PM_ACT_FITAUTO || act === PM_ACT_FITONE) {
+      return this.zoomSel === act;
     }
     return false;
+  }
+
+  /** 选择某个缩放选项：**单选**（其余 3 个自然熄灭），立即应用到预览。
+   *  · 适配宽度 → fitMode=WIDTH, zoom=1（按容器宽度缩放，上下可拖）
+   *  · 适配高度 → fitMode=HEIGHT, zoom=1（按容器高度缩放，左右可拖）
+   *  · 自动适配 → fitMode=CONTAIN, zoom=1（整图完整显示）
+   *  · 1:1缩放 → zoom = 1/fitFactor（1 图像像素 = 1vp），fitMode 保持原样（只决定框）
+   *  每次切换都把平移量归零（从居中开始），再按新框重解。 */
+  private selectZoomMode(act: string): void {
+    if (act !== PM_ACT_FITW && act !== PM_ACT_FITH && act !== PM_ACT_FITAUTO && act !== PM_ACT_FITONE) {
+      return;
+    }
+    this.zoomSel = act;
+    this.tx = 0;
+    this.ty = 0;
+    if (act === PM_ACT_FITW) {
+      this.fitMode = PM_FIT_WIDTH;
+      this.zoom = 1;
+    } else if (act === PM_ACT_FITH) {
+      this.fitMode = PM_FIT_HEIGHT;
+      this.zoom = 1;
+    } else if (act === PM_ACT_FITAUTO) {
+      this.fitMode = PM_FIT_CONTAIN;
+      this.zoom = 1;
+    } else {
+      // 1:1：fitFactor 是「当前 fit 框相对原图」的缩放倍率 ⇒ zoom 取倒数即 1:1
+      const f: number = this.fitFactor();
+      this.zoom = f > 0 ? clamp(1 / f, MIN_SCALE, MAX_SCALE) : 1;
+    }
+    this.faceRev++;
+    this.zoomRev++;
+    this.status = pmSwitchStatusOf(act, true, ESC_BUILD_TAG);
+    this.refreshForCanvasResize();
+  }
+
+  /** 缩放倍率变了（Ctrl+滚轮 / 双指 / 键盘 0 1 / 全屏复位）后，把「单选」对齐到实际状态：
+   *  · zoom≈1 → 当前 fitMode 对应的那一个（WIDTH/HEIGHT/CONTAIN）；
+   *  · zoom≈1/fitFactor（1:1）→ PM_ACT_FITONE；
+   *  · 其余自由倍率 → 保持原选择不变（始终恰有一项开）。 */
+  private syncZoomSel(): void {
+    if (Math.abs(this.zoom - 1) < 1e-4) {
+      this.zoomSel = pmFitActOf(this.fitMode);
+      return;
+    }
+    const f: number = this.fitFactor();
+    if (f > 0 && Math.abs(this.zoom * f - 1) < 0.005) {
+      this.zoomSel = PM_ACT_FITONE;
+    }
   }
 
   /** 第一百零七轮：开关被拨动 —— **每个分支都复用该功能原有的开启 / 关闭逻辑**，
@@ -16829,20 +16900,24 @@ struct Index {
       this.saveUiStateNow();
       this.faceRev++;
       this.status = pmSwitchStatusOf(PM_ACT_FACEBOX, on, ESC_BUILD_TAG);
-    } else if (act === PM_ACT_FITMODE) {
-      // 第二百九十二轮：适配高度 ↔ 适配宽度 切换。
-      //  写 @State fitMode（页面框几何 paneBoxOf / spreadBoxOf 由它派生，下一帧立即重新适配）；
-      //  faceRev++ 让预览 @Builder 的参数变化、确保重跑（@Builder 按值参数不自动跟 @State）；
-      //  同时按新的可见绘制框重解一次（与画布 resize 同一条收口）。
-      this.fitMode = on ? PM_FIT_HEIGHT : PM_FIT_WIDTH;
-      // 第二百九十三轮：切换适配模式后平移量归零（从居中开始），再按新框重解。
-      this.tx = 0;
-      this.ty = 0;
-      this.faceRev++;
-      this.status = pmSwitchStatusOf(PM_ACT_FITMODE, on, ESC_BUILD_TAG);
-      this.refreshForCanvasResize();
+    } else if (act === PM_ACT_FITW || act === PM_ACT_FITH || act === PM_ACT_FITAUTO ||
+      act === PM_ACT_FITONE) {
+      // 第二百九十五轮：**缩放选项（互斥 4 选 1）** —— 单选语义：
+      //  无论 Toggle 给的是 on 还是 off（点当前项 = 重新应用该选项，点别的项 = 切换），
+      //  一律「选中它」，其余 3 个自动熄灭（zoomSel 单字段 → 天然互斥）。
+      this.selectZoomMode(act);
     }
     this.clampPmMenu();
+  }
+
+  /** 第二百九十五轮：菜单行的 ForEach key —— 缩放选项 4 项带上 zoomRev，
+   *  使单选每次「重新选择」都重建 Toggle，把 isOn 重新读回 zoomSel（见 zoomRev 注释）。 */
+  private pmRowKeyOf(it: PmMenuItem): string {
+    if (it.act === PM_ACT_FITW || it.act === PM_ACT_FITH || it.act === PM_ACT_FITAUTO ||
+      it.act === PM_ACT_FITONE) {
+      return it.act + '#' + this.zoomRev;
+    }
+    return it.act;
   }
 
   /** 复用开菜单时的构造逻辑，把菜单项快照刷新到最新状态（选择器文案 / 开关状态）。 */
@@ -16850,7 +16925,7 @@ struct Index {
     this.pmMenuItems = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
       this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn,
-      this.faceBoxOn);
+      this.faceBoxOn, this.zoomSel === PM_ACT_FITONE);
   }
 
   /** 第一百零七轮：点「功能名称」文字 = 拨同一个开关（第二处大热区）。 */
