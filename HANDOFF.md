@@ -1,6 +1,7 @@
 # PIKAN-HarmonyOS · 上下文交接摘要（HANDOFF）
 
-> v3 · 2026-12-17 · 依据 `README.md`（截至 R150）、`git log`（截至 R296）、`build.sh`、本机 `build-profile.json5` 整理
+> v4 · 2026-12-17 · 依据 `README.md`（截至 R150）、`git log`（截至 R296）、`build.sh`、本机 `build-profile.json5` 整理
+> v4 变更：第二步执行包已落地 `docs/TASK-SPLIT-KIT.md`（分组参数、功能域任务、首轮话术、验收清单）；状态、约束与断言答案不变。
 > v3 变更（冷启动验证发现的事实漂移）：SDK 字段当前为 `"26.0.1"`（README 的 `"26.0.0"` 是历史口径）；bundleName 当前为 `com.workbuddy.heicviewer`（"包名 pikan" 是早期提交历史）；指针表补两个配置文件。
 > v2 变更：R289–R294 调试链已由用户确认完成（不再 proceed），状态由「未收敛」改为「已收口」；HEAD 更新至 R296。
 > **用途：新任务 / 新会话首轮唯一输入。** 只放稳定事实、当前状态与指针，不放过程细节。
@@ -47,6 +48,7 @@
 | 真机步骤 | `tests/dirname.test.mjs`（1.4 MB，勿整读） |
 | 稳定知识 | `docs/SPEC.md`（README 稳定章节原文） |
 | 拆分方案 | `docs/README-SPLIT-PLAN.md` |
+| 切任务执行包 | `docs/TASK-SPLIT-KIT.md`（分组参数、5 个功能域任务名与首轮话术） |
 | 轮次归档 | `docs/archive/R001-R055.md`、`R056-R098.md`、`R099-R136.md`、`R137-R178.md`、`R151-R294-gitlog.md` |
 
 ## 5. 已否决方案（防重走老路）
@@ -60,7 +62,7 @@
 ## 6. 下一步（建议，非既成事实）
 
 1. **R289–R294 已收口**（用户 2026-12-17 确认完成，不再 proceed）→ **当前处于自然断点，可以切任务**。
-2. 按**功能域**切分新任务，归入同一分组并关联项目文件夹；旧任务**归档不删除**，新任务首轮只给 `HANDOFF.md`。
+2. 按**功能域**切分新任务：分组参数、5 个任务名与首轮话术见 `docs/TASK-SPLIT-KIT.md`；归入同一分组并关联项目文件夹，旧任务**归档不删除**，新任务首轮只给本文件。客户端侧建分组 / 建任务 / 归档由用户执行。
 3. 把 1.0 MB `README.md` 换成 `docs/README.slim.md`（执行与回滚见 `docs/README-SPLIT-PLAN.md`），旧内容已按域归档，不丢失。
 4. 每完成一个里程碑更新本文件并升版本（v4…），状态变更时同步改断言表答案，保持常量级篇幅。
 
