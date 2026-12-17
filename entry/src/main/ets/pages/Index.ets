@@ -325,7 +325,7 @@ const ROOT_FOCUS_ID: string = 'heicRootKeys';
  *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
 const ESC_REFOCUS_DELAY_MS: number = 120;
 /** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R295';
+const ESC_BUILD_TAG: string = 'R296';
 /** 第二十三轮订正：**恢复 true**。
  *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
  *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
@@ -13549,6 +13549,15 @@ struct Index {
       // 显式占满页框：Stack 没有自身尺寸时，子节点 position 的落点不稳定。
       .width(this.pageWFitLeft(this.spreadShown()))
       .height(this.pageH(this.spreadShown()))
+      // ★★★ 第二百九十六轮：**与图片层完全相同的变换**。
+      //  图片：Image(width=pageWFitLeft × height=pageH).scale(zoom × 镜像) —— ArkUI 的
+      //  scale 以**组件中心**为锚点；框层尺寸 / 位置与图片完全一致（同一页框、同一中心），
+      //  所以只要套上同一个 scale，框坐标就与像素一一对应（任意 zoom，含 1:1）。
+      //  历史：R140 曾把「整层 scale」误判为框不显示的原因并改成「单框自缩放」（以框自身
+      //  中心放大，只有框恰在页面中心才对）；R143 改 4 条实色边条时连单框 scale 也丢了
+      //  ⇒ 之后任何 zoom≠1（尤其 1:1 的 zoom≈1/fitFactor 很大）框都停在未缩放位置 → 错位。
+      //  R142 已把框层挂回外层（正确坐标系），这里补回与图片同源的 scale 即可。
+      .scale({ x: this.zoomFacing() * (this.flipH ? -1 : 1), y: this.zoomFacing() * (this.flipV ? -1 : 1) })
       // 第一百八十六轮：把 rev 也**落到一个真实属性**上（zIndex 加极小数），
       //  双保险 —— 即使某个 ArkUI 版本对「仅用于条件的参数」不敏感，
       //  属性值变化也必然触发这一层的重新布局。
@@ -13557,8 +13566,10 @@ struct Index {
     }
   }
 
-  /** 框与图片共用同一套缩放（只取 zoom，不含镜像 —— 镜像会把内容翻出页框）。
-   *  每个框各自以**自身中心**缩放，因此位置仍由 position 决定，不会绕容器中心漂移。 */
+  /** 框与图片共用同一套缩放（zoom；镜像在调用处以 ±1 乘进来）。
+   *  第二百九十六轮：改为**整层**与图片同 scale（与图片同尺寸同中心，绕中心缩放）；
+   *  此前「每个框各自以自身中心缩放」只在框恰位于页面中心时才对，已废弃。
+   *  这里仍保留脏值回落（NaN / ≤0 → 1），绝不让 NaN 进 .scale。 */
   private zoomFacing(): number {
     const z: number = this.zoom;
     return (z > 0 && Number.isFinite(z)) ? z : 1;
@@ -13591,6 +13602,9 @@ struct Index {
       }
       .width(this.pageWFitRight(true))
       .height(this.pageH(true))
+      // 第二百九十六轮：右页与左页 / 图片同一套变换（zoom × 镜像，绕页框中心）——
+      //  右页图片层也是 .width(pageWFitRight).height(pageH).scale(同) ⇒ 框与像素对齐。
+      .scale({ x: this.zoomFacing() * (this.flipH ? -1 : 1), y: this.zoomFacing() * (this.flipV ? -1 : 1) })
       // 第一百八十六轮：与左页同口径，rev 落到真实属性上做双保险。
       .zIndex(2 + (rev % 1000) * 0.0001)
       .hitTestBehavior(HitTestMode.Transparent)
