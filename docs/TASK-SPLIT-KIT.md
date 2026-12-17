@@ -1,6 +1,6 @@
 # 切任务执行包（第二步）
 
-> 2026-12-17 · 配套 `HANDOFF.md` v4 与 `docs/README-SPLIT-PLAN.md`。
+> 2026-12-17 · 配套 `HANDOFF.md` v6 与 `docs/README-SPLIT-PLAN.md`。
 > **边界**：新建分组 / 新建任务 / 关联文件夹 / 归档旧任务是 WorkBuddy 客户端界面操作，Agent 无对应接口，本文件把参数与首轮话术备齐，做到复制粘贴即可执行。
 > 界面入口依据官方文档「任务管理」：分组新建、关联文件夹、组内新建任务、归档与删除。
 
@@ -25,16 +25,16 @@
 
 ## 2. 五个功能域任务（按域切，不按轮次切）
 
-每个任务**首轮只给 `HANDOFF.md`（v4）**，需要细节再按第 4 节指针按需读取；**不要整读 `README.md` / `Index.ets` / `dirname.test.mjs`**。
+每个任务**首轮只给 `HANDOFF.md`（v6）**，需要细节再按第 4 节指针按需读取；**不要整读 `README.md` / `Index.ets` / `dirname.test.mjs`**。
 
 ### 通用首轮消息模板
 
 ```
-读 /storage/Users/currentUser/WorkBuddy/Project/Pikan_HMOS/HANDOFF.md（v4，首轮唯一输入）。
+读 /storage/Users/currentUser/WorkBuddy/Project/Pikan_HMOS/HANDOFF.md（v6，首轮唯一输入）。
 先复述：当前状态、硬性约束、下一步；然后开始【<本轮目标>】。
 需要细节再按第 4 节指针按需查 docs/SPEC.md 或 docs/archive/ 的单个文件/片段，
 不要整体读取 README.md、Index.ets、tests/dirname.test.mjs。
-摘要只在首轮给一次；状态或事实变更时更新 HANDOFF 并升版本号（v5…），同步改断言表答案。
+摘要只在首轮给一次；状态或事实变更时更新 HANDOFF 并升版本号（v7…），同步改断言表答案。
 ```
 
 ### 任务清单
