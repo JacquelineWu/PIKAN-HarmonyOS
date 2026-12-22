@@ -163,7 +163,7 @@ import { BM_LONG_SET, BM_LONG_CLEAR, BM_LONG_NOOP,
   BM_SHORT_GO, BM_SHORT_NONE, BM_COUNT, bmSameDirOf, bmLongActionResultOf,
   bmShortActionResultOf, bmSetOf, bmActIdxOf, bmIdxValidOf, bmLabelOf,
   bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf,
-  bmFormsOf, bmJumpFailStatusOf } from '../common/Bookmark';
+  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf } from '../common/Bookmark';
 // 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
 import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnMoveWrapOf, tnSelAfterRemoveOf,
   tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
@@ -9671,7 +9671,16 @@ struct Index {
       // 这样一次遍历就能拿到这一层全部资料夹目录；自动重扫 / 选文件夹 /
       // 点子目录都不传 extraForms，保持 R35 行为零回归。
       const wantFull: boolean = upFullExploreWanted(fullExplore === true, isRescan === true);
-      if (extraForms !== undefined && extraForms.length > 0) {
+      // R321：extraForms 未指定时默认补「同授权形态 + 编码形态」候选（authFormsOf →
+      //  bmFormsOf）。书签跳转 / 点行进入子目录 / 排序重列都因此受保护：
+      //  base 若选成没授权的 plain 形态 → 子项 URI 不可读（图档不能预览）→
+      //  再点子目录全报 13900002。browseUp 自带 extraForms，仍按其既有路径。
+      let ef: Array<string> = extraForms !== undefined ? extraForms : [];
+      if (ef.length === 0) {
+        ef = this.authFormsOf(dirUri);
+      }
+      if (ef.length > 0) {
+        extraForms = ef;
         candidates = upExploreFormsOf([candidates, extraForms]);
       }
       const cap: number = wantFull
@@ -9753,8 +9762,16 @@ struct Index {
       this.lastUpExploreNames = names.length;
       if (base.length === 0) {
         // 没有「子文件可读」的命中形态：用列得最全的形态拼子项 URI，命中率最高。
+        // R321：但**同授权形态优先**（extraForms 里的写法 = bmFormsOf 产出的
+        //  file://docs 授权形态）。重启后只有授权根的持久授权被激活；若平局时
+        // 按「先出现的」选了没授权的 plain 形态 → 子项 URI 都不可读（图档不能
+        // 预览）→ 点子目录 openFolder(plain/子名) 全报 13900002。
         const best: string = exploreBaseOf(exploreForms, exploreGroups);
         base = best.length > 0 ? best : fallbackBase;
+        const authBase: string = bmPreferAuthBaseOf(exploreForms, exploreGroups, ef);
+        if (authBase.length > 0) {
+          base = authBase;
+        }
         if (base.length > 0) {
           // 目录能列、但子文件一个都打不开：列表照样显示，日志里说清楚是授权问题。
           hilog.error(DOMAIN, TAG,
@@ -10777,6 +10794,25 @@ struct Index {
     }
   }
 
+  /** R321：给 openFolder 生成「同授权形态 + 编码形态」的额外候选（extraForms）。
+   *  roots = pickRootUri / browseDir / savedDirUri —— 他们是 picker 授权根或同形态
+   *  写法；`bmFormsOf(target, roots)` 会用 rawBrowseFormOf（根是 target 祖先）/
+   *  rootFormParentOf（根是 target 自身或子孙）/ encodePathForm 生成候选。
+   *  这些形态会被 openFolder 的 bmPreferAuthBaseOf 优先选中为 base。 */
+  private authFormsOf(target: string): Array<string> {
+    const roots: Array<string> = [];
+    if (this.pickRootUri.length > 0) {
+      roots.push(this.pickRootUri);
+    }
+    if (this.browseDir.length > 0) {
+      roots.push(this.browseDir);
+    }
+    if (this.savedDirUri.length > 0) {
+      roots.push(this.savedDirUri);
+    }
+    return bmFormsOf(target, roots);
+  }
+
   /** 第 idx 个书签：**短按**（未超过 1 秒）。
    *  · 已设置 → 跳转到该书签目录（真实路径，走 openFolder 的正常导航链）；
    *  · 未设置 → 不跳转，仅状态栏提示（短按永不设置书签）。 */
@@ -10796,24 +10832,10 @@ struct Index {
       return;
     }
     this.status = bmShortStatusIdxOf(BM_SHORT_GO, idx, baseName(target));
-    // R320：带上「同授权形态 + 编码形态」的额外候选（与 browseUp 同一套思路）：
-    //  书签里存的是当时 browseBase 的某一种形态，多次往返后它可能是不带授权的形态
-    //  （纯路径 / 编码 / APP 内清单态）；只拿 dirCandidates(target) 列会全报 13900002。
-    //  这里把 picker 原始授权 URI（pickRootUri / savedDirUri / browseDir）能推出的同形态
-    //  写法 + encodePathForm(target) 一起并入候选集，由 openFolder 逐个真实 listFile。
-    //  第 3 参 false = 不弹「目录内多选」：书签跳转绝不应该弹系统选择器。
-    const roots: Array<string> = [];
-    if (this.pickRootUri.length > 0) {
-      roots.push(this.pickRootUri);
-    }
-    if (this.browseDir.length > 0) {
-      roots.push(this.browseDir);
-    }
-    if (this.savedDirUri.length > 0) {
-      roots.push(this.savedDirUri);
-    }
-    const forms: Array<string> = bmFormsOf(target, roots);
-    this.openFolder(target, false, false, undefined, forms.length > 0 ? forms : undefined)
+    // R320/R321：同授权形态 + 编码形态的额外候选由 openFolder 内部默认补齐
+    //  （authFormsOf → bmFormsOf；R321 起对**所有** openFolder 生效，子目录点击
+    //  同受保护）。第 3 参 false = 不弹「目录内多选」：书签跳转绝不该弹选择器。
+    this.openFolder(target, false, false)
       .then((ok: boolean) => {
         if (!ok) {
           this.status = bmJumpFailStatusOf(idx, target);

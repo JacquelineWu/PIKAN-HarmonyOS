@@ -28,7 +28,7 @@
  *   · 「当前目录」为空（图片列表态 / 未选目录）→ 长按 NOOP、短按 NONE：不报错、不抛。
  *   · 脏时长（NaN / 负数 / 非数字）按短按处理，绝不误触发「取消书签」这种破坏性动作。
  */
-import { sameDirPath, rootFormParentOf, encodePathForm } from './DirName.ts';
+import { sameDirPath, rootFormParentOf, encodePathForm, rawBrowseFormOf } from './DirName.ts';
 
 /** 长按阈值（ms）：按住**超过**这个时长才算长按。 */
 export const BM_LONG_PRESS_MS: number = 1000;
@@ -263,14 +263,20 @@ export function bmPathsPatchOf(paths: Array<string>, idx: number, next: string):
 //  编码形态兜底）；书签跳转当时没带这套候选。这里补上，纯字符串零 IO。
 // --------------------------------------------------------------------
 
-/** 书签跳转的额外候选写法（交给 openFolder 的 extraForms 参数）：
- *  · `rootFormParentOf(root, target)`：把 target 还原成与 root **同 scheme / 同编码**
- *    的写法（root 是 picker 授权根 / 当前 browseDir / savedDirUri）；
- *    授权是按 URI 字符串逐项发的，同形态写法命中率最高。
- *  · `encodePathForm(target)`：百分号编码写法（中文 + 空格 + 特殊字符的目录名
- *    在 fs.listFile 的某些形态下必须编码才认得，未编码写法直接 13900002）。
- *  任何候选都用 `canonicalLevelKeyOf` 卡死「必须落在同一层」—— 不产生越级 /
- *  旁支目录写法；空串 / 重复一律剔除。 roots 里的空串自动跳过。 */
+/** 书签跳转的额外候选写法（交给 openFolder 的 extraForms 参数）。
+ *
+ *  R321 修正：R320 只用了 `rootFormParentOf(root, target)` —— 它只在 root 是
+ *  target **自身或子孙**时给得出写法（往上层用）；可书签更像「target 是授权根
+ *  的子目录」，那种 **正向** 形态得用 `rawBrowseFormOf(root, target)` 生成
+ *  （授权根同 scheme / 同编码习惯 + 相对路径）。这正是 R320 没修好的缺口。
+ *  所以现在两类都收，且**授权形态排在最前**（openFolder 的 base 选择在
+ *  probeChild 全失败时会取「条目最多 / 最先列出的形态」——授权形态必须先到）：
+ *   · `rawBrowseFormOf(root, target)`：root（picker 授权根 `savedDirUri` /
+ *     `pickRootUri` / `browseDir`）为 target 的祖先 → 生成同形态深层 URI；
+ *   · `rootFormParentOf(root, target)`：root 为 target 自身或子孙 → 同形态写法；
+ *   · `encodePathForm(target)`：百分号编码写法（中文 + 空格 + 特殊字符目录名
+ *     在 fs.listFile 的某些形态下必须编码才认得，未编码写法直接 13900002）。
+ *  空串 / 重复一律剔除；roots 里的空串自动跳过。纯字符串、零 IO。 */
 export function bmFormsOf(target: string, roots: Array<string>): Array<string> {
   const out: Array<string> = [];
   const seen: Set<string> = new Set<string>();
@@ -284,7 +290,20 @@ export function bmFormsOf(target: string, roots: Array<string>): Array<string> {
   if (typeof target !== 'string' || target.length === 0) {
     return out;
   }
-  add(encodePathForm(target));
+  // ① 与授权根同形态的**正向**深层写法（最高优先：children 也在同一授权树里）
+  if (Array.isArray(roots)) {
+    for (let i: number = 0; i < roots.length; i++) {
+      const r: string = roots[i];
+      if (typeof r !== 'string' || r.length === 0) {
+        continue;
+      }
+      const desc: string = rawBrowseFormOf(r, target);
+      if (desc.length > 0) {
+        add(desc);
+      }
+    }
+  }
+  // ② 反向（root 是 target 自身或子孙）的同形态写法
   if (Array.isArray(roots)) {
     for (let i: number = 0; i < roots.length; i++) {
       const r: string = roots[i];
@@ -297,6 +316,8 @@ export function bmFormsOf(target: string, roots: Array<string>): Array<string> {
       }
     }
   }
+  // ③ 编码形态兜底
+  add(encodePathForm(target));
   return out;
 }
 
@@ -325,4 +346,62 @@ function baseNameLiteOf(p: string): string {
   } catch (e) {
     return tail;
   }
+}
+
+/** R321：openFolder 在「probeChild 全失败（目录里没图 / 图都打不开）」时挑 base 的
+ *  优先级偏好 —— **同授权形态（authForms）优先**。
+ *
+ *  实机症状（R320 之后仍复现）：重启后点书签 → 能列出目录 → 图档不能预览 →
+ *  点任一子目录 → 13900002。根因：
+ *   · 重启后只有 picker 授权根（`savedDirUri`，`file://docs/...` 形态）的持久
+ *     授权被激活；书签存的若是 plain 路径形态，listFile 能成功（系统宽松），
+ *     但 probeChild 打不开子图（无授权）；
+ *   · `exploreBaseOf` 取「条目最多」的形态、平局取**先出现的**（= 书签里的
+ *     plain 形态）→ 选中的 base 是没授权的 plain 形态 → 后面 rows 的
+ *     子项 URI = plain + '/名' → 点子目录 openFolder(plain/子名) → 全失败 13900002。
+ *  把同授权形态（`bmFormsOf` 产出的）排到「条目数相当」时的优先位：base 变成
+ *  授权形态 → children 也在同一授权树里 → 图档能打开、子目录能进。
+ *
+ *  · authForms 里任一写法出现在 forms（即真正列成功过）且其有效条目数 >= 最佳数
+ *    → 返回该授权形态（最先把条目数列出来的一笔）；
+ *  · 否则回退 exploreBaseOf 的原结果（找不到时返回 ''. 调用方再有 fallback）。
+ *  纯函数，零 IO。 */
+export function bmPreferAuthBaseOf(forms: Array<string>, groups: Array<Array<string>>,
+  authForms: Array<string>): string {
+  const n: number = forms.length < groups.length ? forms.length : groups.length;
+  // ① 先把每个 form 的有效条目数算出来（与 exploreBaseOf 同口径：滤掉伪行 / 点文件）
+  const counts: Array<number> = [];
+  let bestCount: number = 0;
+  let bestIdx: number = -1;
+  for (let i: number = 0; i < n; i++) {
+    const list: Array<string> = groups[i];
+    let c: number = 0;
+    for (let j: number = 0; j < list.length; j++) {
+      const nm: string = list[j];
+      if (nm.length === 0 || nm === '.' || nm === '..' || nm.charAt(0) === '.') {
+        continue;
+      }
+      c++;
+    }
+    counts.push(c);
+    if (c > bestCount) {
+      bestCount = c;
+      bestIdx = i;
+    }
+  }
+  // ② 授权形态里找「列成功过 且 条目数不低于最佳」的，按 authForms 顺序优先
+  if (Array.isArray(authForms)) {
+    for (let a: number = 0; a < authForms.length; a++) {
+      const af: string = authForms[a];
+      if (typeof af !== 'string' || af.length === 0) {
+        continue;
+      }
+      for (let i: number = 0; i < n; i++) {
+        if (forms[i] === af && counts[i] >= bestCount) {
+          return af;
+        }
+      }
+    }
+  }
+  return bestIdx >= 0 ? forms[bestIdx] : '';
 }

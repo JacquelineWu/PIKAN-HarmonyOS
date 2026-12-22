@@ -17,7 +17,7 @@ import {
   bmShortActionResultOf, bmSetOf, bmDescOf, bmLongStatusOf, bmShortStatusOf,
   bmIdxValidOf, bmLabelOf, bmActOf, bmActIdxOf, bmBgOf, bmFgOf,
   bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf, bmPathsPatchOf,
-  bmFormsOf, bmJumpFailStatusOf
+  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf
 } from '../entry/src/main/ets/common/Bookmark.ts';
 
 let passed = 0;
@@ -37,6 +37,7 @@ const SIDEBAR = readFileSync(new URL('../entry/src/main/ets/components/SidebarVi
 const BUTTON = readFileSync(new URL('../entry/src/main/ets/components/SideToolButton.ets', import.meta.url), 'utf8');
 const INDEX = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
 const SUPPORT = readFileSync(new URL('../entry/src/main/ets/model/IndexSupport.ets', import.meta.url), 'utf8');
+const BOOKMARK_SRC = readFileSync(new URL('../entry/src/main/ets/common/Bookmark.ts', import.meta.url), 'utf8');
 
 console.log('\n--- ① 长按阈值：超过 1 秒才算长按（恰好 1 秒 = 短按）---');
 {
@@ -250,12 +251,52 @@ console.log('\n--- ⑨ R320：书签跳转候选扩展（13900002 修复）---')
       return s.indexOf('书签2') >= 0 && s.indexOf('小红书笔记') >= 0 &&
         s.indexOf('重新长按') >= 0;
     })(), true);
-  check('Index.bookmarkShortPress：带 extraForms（bmFormsOf）+ allowFileFallback=false（不弹选择器）',
-    /private bookmarkShortPress[\s\S]{0,2200}bmFormsOf\(target, roots\)/.test(INDEX) &&
-    /private bookmarkShortPress[\s\S]{0,2600}this\.openFolder\(target, false, false, undefined, forms\.length > 0 \? forms : undefined\)/.test(INDEX) &&
-    /private bookmarkShortPress[\s\S]{0,2600}bmJumpFailStatusOf\(idx, target\)/.test(INDEX) &&
-    /private bookmarkShortPress[\s\S]{0,1400}this\.pickRootUri/.test(INDEX) &&
-    /private bookmarkShortPress[\s\S]{0,1400}this\.savedDirUri/.test(INDEX), true);
+  // R321：授权根是 target 的祖先 → 正向同形态 URI（书签大多在授权根的子目录里）
+  check('R321 bmFormsOf：授权根是 target 祖先时，rawBrowseFormOf 生成同形态 URI 并排在最前',
+    (() => {
+      const f = bmFormsOf(T, ['file://docs/storage/Users/currentUser/Download']);
+      return f.length >= 2 && f[0] === 'file://docs/storage/Users/currentUser/Download/小红书笔记';
+    })(), true);
+  check('R321 bmFormsOf：授权根就是 target 本身 / 是 target 子孙（反向上层）都能生成同形态',
+    bmFormsOf(T, ['file://docs/storage/Users/currentUser/Download/小红书笔记'])[0] ===
+      'file://docs/storage/Users/currentUser/Download/小红书笔记' &&
+    bmFormsOf('/storage/Users/currentUser/Download',
+      ['file://docs/storage/Users/currentUser/Download/小红书笔记']).indexOf(
+      'file://docs/storage/Users/currentUser/Download') >= 0, true);
+  check('R321 bmPreferAuthBaseOf：授权形态条目数相当 / 更多时优先授权形态；未列出 / 无 authForms 回退原 best',
+    (() => {
+      const A = 'file://docs/storage/Users/currentUser/Download/小红书笔记';
+      const P = T;
+      return bmPreferAuthBaseOf([P, A], [['a', 'b', 'c'], ['a', 'b', 'c']], [A]) === A &&
+        bmPreferAuthBaseOf([P, A], [['a'], ['a', 'b', 'c']], [A]) === A &&
+        bmPreferAuthBaseOf([P, '/x'], [['a', 'b'], ['a']], [A]) === P &&
+        bmPreferAuthBaseOf([P, '/x'], [['a', 'b'], ['a']], []) === P &&
+        bmPreferAuthBaseOf([], [], [A]) === '';
+    })(), true);
+  check('R321 bmPreferAuthBaseOf：授权形态条目数更少时不占便宜（仍取条目最多的形态）',
+    (() => {
+      const A = 'file://docs/storage/Users/currentUser/Download/小红书笔记';
+      return bmPreferAuthBaseOf([T, A], [['a', 'b', 'c'], ['a']], [A]) === T;
+    })(), true);
+  check('Index.bookmarkShortPress：openFolder(target,false,false)（不弹选择器）+ 失败提示 bmJumpFailStatusOf',
+    /private bookmarkShortPress[\s\S]{0,1600}this\.openFolder\(target, false, false\)/.test(INDEX) &&
+    /private bookmarkShortPress[\s\S]{0,2600}bmJumpFailStatusOf\(idx, target\)/.test(INDEX), true);
+  check('R321：openFolder 默认补 authFormsOf（同授权形态 + 编码形态）候选；authFormsOf 收 pickRootUri/browseDir/savedDirUri',
+    /private authFormsOf\(target: string\): Array<string>[\s\S]{0,1200}bmFormsOf\(target, roots\)/.test(INDEX) &&
+    /private authFormsOf\(target: string\): Array<string>[\s\S]{0,600}this\.pickRootUri/.test(INDEX) &&
+    /private authFormsOf\(target: string\): Array<string>[\s\S]{0,600}this\.browseDir/.test(INDEX) &&
+    /private authFormsOf\(target: string\): Array<string>[\s\S]{0,600}this\.savedDirUri/.test(INDEX) &&
+    /ef = this\.authFormsOf\(dirUri\);/.test(INDEX) &&
+    /extraForms = ef;/.test(INDEX) &&
+    /candidates = upExploreFormsOf\(\[candidates, extraForms\]\);/.test(INDEX), true);
+  check('R321：openFolder 选 base 时同授权形态优先（bmPreferAuthBaseOf 在 exploreBaseOf 之后覆盖 base）',
+    /const best: string = exploreBaseOf\(exploreForms, exploreGroups\);/.test(INDEX) &&
+    /const authBase: string = bmPreferAuthBaseOf\(exploreForms, exploreGroups, ef\);/.test(INDEX) &&
+    /if \(authBase\.length > 0\) \{\s*base = authBase;/.test(INDEX), true);
+  check('R321：bmFormsOf 用 rawBrowseFormOf 正向生成「授权根 → 目标」同形态写法（书签落在授权根子目录）',
+    /bmFormsOf[\s\S]{0,1600}rawBrowseFormOf\(r, target\)/.test(BOOKMARK_SRC) &&
+    /bmFormsOf[\s\S]{0,1600}rootFormParentOf\(r, target\)/.test(BOOKMARK_SRC) &&
+    /bmFormsOf[\s\S]{0,2000}add\(encodePathForm\(target\)\)/.test(BOOKMARK_SRC), true);
 }
 
 console.log('\n--- 真机验证要点 ---');
