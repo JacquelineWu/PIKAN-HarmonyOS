@@ -158,10 +158,12 @@ import { SF_NAME, SF_DATE, SF_SIZE, SortState, sortFieldOf, sortAscFor,
   SORT_ASC_BITS_DEFAULT } from '../common/SortFields';
 // 第三百一十七轮：左栏「书签1」按钮的短按 / 长按决策真值源（零 SDK / 零 IO）。
 // 第三百一十八轮：扩充为三个独立书签（书签1 / 书签2 / 书签3）。
+// 第三百二十轮：书签跳转的候选写法扩展（修 13900002）与失败提示。
 import { BM_LONG_SET, BM_LONG_CLEAR, BM_LONG_NOOP,
   BM_SHORT_GO, BM_SHORT_NONE, BM_COUNT, bmSameDirOf, bmLongActionResultOf,
   bmShortActionResultOf, bmSetOf, bmActIdxOf, bmIdxValidOf, bmLabelOf,
-  bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf } from '../common/Bookmark';
+  bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf,
+  bmFormsOf, bmJumpFailStatusOf } from '../common/Bookmark';
 // 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
 import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnMoveWrapOf, tnSelAfterRemoveOf,
   tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
@@ -10794,13 +10796,31 @@ struct Index {
       return;
     }
     this.status = bmShortStatusIdxOf(BM_SHORT_GO, idx, baseName(target));
-    this.openFolder(target, false).then((ok: boolean) => {
-      if (!ok) {
-        this.status = '无法进入' + bmLabelOf(idx) + ' 目录：' + baseName(target);
-      }
-    }).catch(() => {
-      this.status = '无法进入' + bmLabelOf(idx) + ' 目录：' + baseName(target);
-    });
+    // R320：带上「同授权形态 + 编码形态」的额外候选（与 browseUp 同一套思路）：
+    //  书签里存的是当时 browseBase 的某一种形态，多次往返后它可能是不带授权的形态
+    //  （纯路径 / 编码 / APP 内清单态）；只拿 dirCandidates(target) 列会全报 13900002。
+    //  这里把 picker 原始授权 URI（pickRootUri / savedDirUri / browseDir）能推出的同形态
+    //  写法 + encodePathForm(target) 一起并入候选集，由 openFolder 逐个真实 listFile。
+    //  第 3 参 false = 不弹「目录内多选」：书签跳转绝不应该弹系统选择器。
+    const roots: Array<string> = [];
+    if (this.pickRootUri.length > 0) {
+      roots.push(this.pickRootUri);
+    }
+    if (this.browseDir.length > 0) {
+      roots.push(this.browseDir);
+    }
+    if (this.savedDirUri.length > 0) {
+      roots.push(this.savedDirUri);
+    }
+    const forms: Array<string> = bmFormsOf(target, roots);
+    this.openFolder(target, false, false, undefined, forms.length > 0 ? forms : undefined)
+      .then((ok: boolean) => {
+        if (!ok) {
+          this.status = bmJumpFailStatusOf(idx, target);
+        }
+      }).catch(() => {
+        this.status = bmJumpFailStatusOf(idx, target);
+      });
   }
 
   /** 第 idx 个书签：**长按**（按住超过 1 秒；由 SideToolButton 的 longPressMs 定时器触发）。

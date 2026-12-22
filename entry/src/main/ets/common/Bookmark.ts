@@ -28,7 +28,7 @@
  *   · 「当前目录」为空（图片列表态 / 未选目录）→ 长按 NOOP、短按 NONE：不报错、不抛。
  *   · 脏时长（NaN / 负数 / 非数字）按短按处理，绝不误触发「取消书签」这种破坏性动作。
  */
-import { sameDirPath } from './DirName.ts';
+import { sameDirPath, rootFormParentOf, encodePathForm } from './DirName.ts';
 
 /** 长按阈值（ms）：按住**超过**这个时长才算长按。 */
 export const BM_LONG_PRESS_MS: number = 1000;
@@ -250,4 +250,79 @@ export function bmPathsPatchOf(paths: Array<string>, idx: number, next: string):
     out[idx - 1] = typeof next === 'string' ? next : '';
   }
   return out;
+}
+
+// --------------------------------------------------------------------
+// 第三百二十轮（R320）：书签跳转的**候选写法扩展**（修复「多次往返书签后
+//  无法列出该目录 · 13900002」）。
+//  症状：短按书签时 openFolder(target) 只拿 dirCandidates(target) —— 书签里
+//  存的是当时 browseBase 的某一种形态；多次往返（往上层 / 书签互跳）后
+//  browseBase 可能是**没授权 / 不可列**的形态（如 APP 内上层清单态、纯路径、
+//  编码形态），于是所有候选 fs.listFile 都报 13900002 直接失败。
+//  往上层早就靠 upParentCandidates 解决过同一类问题（同 scheme 授权形态 +
+//  编码形态兜底）；书签跳转当时没带这套候选。这里补上，纯字符串零 IO。
+// --------------------------------------------------------------------
+
+/** 书签跳转的额外候选写法（交给 openFolder 的 extraForms 参数）：
+ *  · `rootFormParentOf(root, target)`：把 target 还原成与 root **同 scheme / 同编码**
+ *    的写法（root 是 picker 授权根 / 当前 browseDir / savedDirUri）；
+ *    授权是按 URI 字符串逐项发的，同形态写法命中率最高。
+ *  · `encodePathForm(target)`：百分号编码写法（中文 + 空格 + 特殊字符的目录名
+ *    在 fs.listFile 的某些形态下必须编码才认得，未编码写法直接 13900002）。
+ *  任何候选都用 `canonicalLevelKeyOf` 卡死「必须落在同一层」—— 不产生越级 /
+ *  旁支目录写法；空串 / 重复一律剔除。 roots 里的空串自动跳过。 */
+export function bmFormsOf(target: string, roots: Array<string>): Array<string> {
+  const out: Array<string> = [];
+  const seen: Set<string> = new Set<string>();
+  const add = (s: string): void => {
+    if (s.length === 0 || seen.has(s)) {
+      return;
+    }
+    seen.add(s);
+    out.push(s);
+  };
+  if (typeof target !== 'string' || target.length === 0) {
+    return out;
+  }
+  add(encodePathForm(target));
+  if (Array.isArray(roots)) {
+    for (let i: number = 0; i < roots.length; i++) {
+      const r: string = roots[i];
+      if (typeof r !== 'string' || r.length === 0) {
+        continue;
+      }
+      const f: string = rootFormParentOf(r, target);
+      if (f.length > 0) {
+        add(f);
+      }
+    }
+  }
+  return out;
+}
+
+/** 书签跳转失败后的用户提示（比直接透出 openFolder 的 13900002 更可操作）：
+ *  保留原错误摘要 + 给一步「重新长按该书签」的指引（用户可在可达目录重新设定）。 */
+export function bmJumpFailStatusOf(idx: number, target: string): string {
+  const name: string = bmLabelOf(idx);
+  const nm: string = baseNameLiteOf(target);
+  return '无法进入' + name + ' 目录：' + (nm.length > 0 ? nm : '（未命名）') +
+    '（目录不可访问；请到可达目录重新长按' + name + ' 设定）';
+}
+
+/** 取路径末段名（轻量版，绝不依赖 SDK；空 / 尾斜杠 / 编码形态都尽量给出可读名字）。 */
+function baseNameLiteOf(p: string): string {
+  if (typeof p !== 'string' || p.length === 0) {
+    return '';
+  }
+  let s: string = p;
+  while (s.length > 1 && s.charAt(s.length - 1) === '/') {
+    s = s.substring(0, s.length - 1);
+  }
+  const i: number = s.lastIndexOf('/');
+  const tail: string = i >= 0 ? s.substring(i + 1) : s;
+  try {
+    return decodeURIComponent(tail);
+  } catch (e) {
+    return tail;
+  }
 }

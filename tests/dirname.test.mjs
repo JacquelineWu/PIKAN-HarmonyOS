@@ -2469,6 +2469,8 @@ check('NAS：dirCandidates 兜底改用 realPathOf / hierPathOf 纯函数',
   /add\(hierPathOf\(raw\)\);/.test(INDEX) &&
   /保留 NAS 主机段/.test(INDEX) &&
   /raw\.substring\('file:\/\/'\.length\)/.test(INDEX) === false, true);
+check('R320：dirCandidates 追加百分号编码写法兜底（中文 + 特殊字符目录名 13900002 防线）',
+  /const real: string = realPathOf\(raw\);[\s\S]{0,400}add\(encodePathForm\(real\)\);/.test(INDEX), true);
 check('DirName 有 NAS 主机识别与网络卷根判定',
   /export function isNetworkHost\(seg: string\): boolean/.test(DIRNAME_SRC) &&
   /export function nasHostOf\(p: string\): string/.test(DIRNAME_SRC) &&

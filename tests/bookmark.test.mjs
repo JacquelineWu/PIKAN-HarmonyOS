@@ -16,7 +16,8 @@ import {
   bmPressKindOf, bmClickKindOf, bmSameDirOf, bmLongActionResultOf,
   bmShortActionResultOf, bmSetOf, bmDescOf, bmLongStatusOf, bmShortStatusOf,
   bmIdxValidOf, bmLabelOf, bmActOf, bmActIdxOf, bmBgOf, bmFgOf,
-  bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf, bmPathsPatchOf
+  bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf, bmPathsPatchOf,
+  bmFormsOf, bmJumpFailStatusOf
 } from '../entry/src/main/ets/common/Bookmark.ts';
 
 let passed = 0;
@@ -228,6 +229,35 @@ console.log('\n--- ⑧ R318：三个书签独立（编号化纯函数）---');
     onCount === 3 && paths[0] === '/a' && paths[1] === '/b' && paths[2] === '/c', true);
 }
 
+console.log('\n--- ⑨ R320：书签跳转候选扩展（13900002 修复）---');
+{
+  const T = '/storage/Users/currentUser/Download/小红书笔记';
+  const T_ENC = '/storage/Users/currentUser/Download/%E5%B0%8F%E7%BA%A2%E4%B9%A6%E7%AC%94%E8%AE%B0';
+  const forms = bmFormsOf(T, ['file://docs/storage/Users/currentUser/Download/小红书笔记',
+    'file://docs/storage/Users/currentUser/Download']);
+  check('bmFormsOf：编码形态 + 同授权形态（file://docs）都进候选，且去重、无空串',
+    forms.indexOf(T_ENC) >= 0 &&
+    forms.indexOf('file://docs/storage/Users/currentUser/Download/小红书笔记') >= 0 &&
+    forms.every(s => s.length > 0) &&
+    new Set(forms).size === forms.length, true);
+  check('bmFormsOf：无 roots 时仍有编码形态兜底；空 target 返回空数组',
+    bmFormsOf(T, []).join('|') === T_ENC && bmFormsOf('', ['/x']).length === 0, true);
+  check('bmFormsOf：旁支 root 不会生成越级 / 错层写法（只留编码形态）',
+    bmFormsOf(T, ['file://docs/storage/Users/currentUser/Download/其他']).join('|') === T_ENC, true);
+  check('bmJumpFailStatusOf：含书签编号、目录名与重新设定指引（非空）',
+    (() => {
+      const s = bmJumpFailStatusOf(2, T);
+      return s.indexOf('书签2') >= 0 && s.indexOf('小红书笔记') >= 0 &&
+        s.indexOf('重新长按') >= 0;
+    })(), true);
+  check('Index.bookmarkShortPress：带 extraForms（bmFormsOf）+ allowFileFallback=false（不弹选择器）',
+    /private bookmarkShortPress[\s\S]{0,2200}bmFormsOf\(target, roots\)/.test(INDEX) &&
+    /private bookmarkShortPress[\s\S]{0,2600}this\.openFolder\(target, false, false, undefined, forms\.length > 0 \? forms : undefined\)/.test(INDEX) &&
+    /private bookmarkShortPress[\s\S]{0,2600}bmJumpFailStatusOf\(idx, target\)/.test(INDEX) &&
+    /private bookmarkShortPress[\s\S]{0,1400}this\.pickRootUri/.test(INDEX) &&
+    /private bookmarkShortPress[\s\S]{0,1400}this\.savedDirUri/.test(INDEX), true);
+}
+
 console.log('\n--- 真机验证要点 ---');
 console.log('  ① 左栏工具行依次是「返回 / 选择 / 书签1 / 书签2 / 书签3」五个文字按钮，靠左、42vp 高；');
 console.log('  ② 未设置时短按任一书签 → 不跳转，状态栏提示该书签未设置；');
@@ -237,6 +267,8 @@ console.log('  ⑤ 短按已设定的书签 → 跳回对应目录；长按当�
 console.log('  ⑥ 取消任一书签不影响另外两个按钮的状态；');
 console.log('  ⑦ 同目录不同写法（尾斜杠 / file://docs / NAS 形态）仍判为同一目录；');
 console.log('  ⑧ 退出重开 → 三个书签各自保留（独立 key bookmark1Dir/2Dir/3Dir）。');
+console.log('  ⑨ R320：多次往返书签 / 往上层后再短按书签 → 不再报 13900002（同授权形态 + 编码形态候选兜底）；');
+console.log('     进入含中文 / 空格 / 特殊字符的子目录也走编码形态候选兜底。');
 
 console.log(`\n${failed === 0 ? 'ALL PASS' : 'FAILED'}  ${passed} passed, ${failed} failed`);
 if (failed > 0) { process.exitCode = 1; }

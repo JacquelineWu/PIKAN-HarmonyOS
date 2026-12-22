@@ -8,7 +8,7 @@
 import util from '@ohos.util';
 import hilog from '@ohos.hilog';
 import fileUri from '@ohos.file.fileuri';
-import { realPathOf, hierPathOf } from '../common/DirName';
+import { realPathOf, hierPathOf, encodePathForm } from '../common/DirName';
 import { textSuffixListOf } from '../common/TextDoc';
 import { DOMAIN, TAG } from './Preview';
 import { ImageItem } from './GalleryData';
@@ -156,6 +156,10 @@ export function dirCandidates(raw: string): string[] {
   if (real.length > 0) {
     add(real);
     add(hierPathOf(raw));
+    // R320：百分号编码写法兜底（中文 + 空格 + 特殊字符的目录名在 fs.listFile
+    //  的某些形态下必须编码才认得，未编码写法直接 13900002）。与 upParentCandidates /
+    //  rootReenterFormsOf 同一口径；已含 %XX 的串 encodePathForm 返回空串，add 会忽略。
+    add(encodePathForm(real));
   }
   return out;
 }
