@@ -185,13 +185,14 @@ console.log('\n--- ⑥ SidebarView 源码契约：表头固定、三列可点、
     SIDEBAR.includes('private headerState(): SortState {') &&
     SIDEBAR.includes('field: this.sortField, nameAsc: this.nameAsc,') &&
     SIDEBAR.includes('dateAsc: this.dateAsc, sizeAsc: this.sizeAsc }'), true);
-  check('R308 工具行 2 个文字按钮靠左、42vp 高度；三个排序图案按钮已移除',
-    (SIDEBAR.match(/SideToolButton\(\{/g) || []).length === 2 &&
-    SIDEBAR.includes("label: '返回上层'") && SIDEBAR.includes("label: '选择目录'") &&
+  check('R317 工具行 3 个文字按钮（返回 / 选择 / 书签1）靠左、42vp 高度；三个排序图案按钮已移除',
+    (SIDEBAR.match(/SideToolButton\(\{/g) || []).length === 3 &&
+    SIDEBAR.includes("label: '返回'") && SIDEBAR.includes("label: '选择'") &&
+    SIDEBAR.includes("label: '书签1'") &&
     SIDEBAR.includes('justifyContent(FlexAlign.Start)') &&
     SIDEBAR.includes('glyph: sortGlyphOf(SF_NAME)') === false &&
     SIDEBAR.includes('.height(42)') && SIDEBAR.includes("act: 'up'") &&
-    SIDEBAR.includes("act: 'folder'"), true);
+    SIDEBAR.includes("act: 'folder'") && SIDEBAR.includes("act: 'bookmark1'"), true);
   check('文字态由 SideToolButton.label 提供，宽度自适应 / 文字靠左；图案态几何零回归',
     (() => {
       const b = stripComments(readFileSync(new URL(
@@ -201,7 +202,8 @@ console.log('\n--- ⑥ SidebarView 源码契约：表头固定、三列可点、
         b.includes('.textAlign(TextAlign.Start)') &&
         b.includes('.constraintSize({ minWidth: sideToolLabelWidthOf(this.label) })') &&
         b.includes('.width(this.side)') && b.includes('.height(this.side)') &&
-        b.includes('.margin(3)') && b.includes('.onClick(() => this.onAction(this.act))');
+        b.includes('.margin(3)') && b.includes('private fireAction(): void {') &&
+        b.includes('this.onAction(this.act);');
     })(), true);
   check('Index.ets 零改动：不新增 @Prop / 不新增动作分支',
     INDEX.includes('sortHeaderActOf') === false &&

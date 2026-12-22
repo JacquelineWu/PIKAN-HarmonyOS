@@ -50,8 +50,88 @@ export struct SideToolButton {
   /** 第三百零七轮：文字标签（非空时按钮显示文字，不再画图案）。
    *  默认空串 = 原纯图案按钮，零回归。 */
   @Prop label: string = '';
+  /** 第三百一十七轮（R317）：可选「按住超过 longPressMs 触发长按」。
+   *  · `longPressMs <= 0`（默认 0）→ 不启用长按，行为与既有按钮逐字一致：
+   *    `onClick` 一律调 `onAction(act)`（既有「返回 / 选择」零回归）；
+   *  · `longPressMs > 0` → 按下开始计时，到点触发一次 `onLongPress()` 并置
+   *    `longFired`；抬起 / 点击时若 `longFired` 为真只清标志、**绝不再调短按**
+   *    （用户要求「长按触发后不要同时执行短按切换」）；未到点则松开走短按。 */
+  @Prop longPressMs: number = 0;
   onAction: (act: string) => void = (act: string): void => {
   };
+  onLongPress: () => void = (): void => {
+  };
+  /** R317：按下计时定时器句柄（-1 = 未按住）。 */
+  private pressTimer: number = -1;
+  /** R317：本次按压是否已触发长按（触发后抬起不再走短按）。 */
+  private longFired: boolean = false;
+  /** R317：按下时刻（ms）。 */
+  private pressAt: number = 0;
+
+  aboutToDisappear(): void {
+    this.clearPressTimer();
+  }
+
+  /** 清掉按住定时器（释放 / 离开页面都调）。 */
+  private clearPressTimer(): void {
+    if (this.pressTimer !== -1) {
+      clearTimeout(this.pressTimer);
+      this.pressTimer = -1;
+    }
+  }
+
+  /** 按下：开始计时（仅启用长按的按钮）。
+   *  计时到点后再用 `Date.now() - pressAt > longPressMs` 复核一次：
+   *  「按住**超过** 1 秒」才长按（恰好 1000ms 仍算短按），与
+   *  common/Bookmark.ts 的 bmPressKindOf 同口径；若到点那一刻还差 1ms
+   *  （定时器提前触发），补一个短延时重试，绝不提前判成长按。 */
+  private onPressBegin(): void {
+    if (this.longPressMs <= 0) {
+      return;
+    }
+    this.clearPressTimer();
+    this.longFired = false;
+    this.pressAt = Date.now();
+    this.armLongPressTimer();
+  }
+
+  /** R317：安排「到点复核」定时器（按住未松手期间）。
+   *  · 到点时已超过阈值（>`longPressMs`）→ 置 longFired 并触发 onLongPress；
+   *  · 恰好等于阈值（差 1ms 提前）→ 再等 50ms 复核，直到严格超过才算长按。 */
+  private armLongPressTimer(): void {
+    const remain: number = this.longPressMs - (Date.now() - this.pressAt);
+    const wait: number = remain > 0 ? remain + 50 : 50;
+    this.pressTimer = setTimeout(() => {
+      this.pressTimer = -1;
+      if (this.longPressMs <= 0) {
+        return;
+      }
+      if (Date.now() - this.pressAt > this.longPressMs) {
+        this.longFired = true;
+        this.onLongPress();
+        return;
+      }
+      this.armLongPressTimer();
+    }, wait);
+  }
+
+  /** 松开：只清定时器，**不**在这里判短按（短按统一走 onClick，避免双击式重复）。 */
+  private onPressEnd(): void {
+    this.clearPressTimer();
+  }
+
+  /** 点击（= 短按，仅在「已启用长按且本次按压未触发长按」时生效）。
+   *  返回 true 表示本次 click 已被处理（长按消费掉），false = 交给原 `onAction`。 */
+  private longPressConsumedClick(): boolean {
+    if (this.longPressMs <= 0) {
+      return false;
+    }
+    if (this.longFired) {
+      this.longFired = false;
+      return true;   // 长按已触发：这次抬起绝不再执行短按切换
+    }
+    return false;
+  }
 
   build() {
     Button() {
@@ -98,7 +178,28 @@ export struct SideToolButton {
     .accessibilityLevel('yes')
     .onMouse((event: MouseEvent) => {
       this.down = event.action === MouseAction.Press;
+      // R317：仅启用长按的按钮才起 / 停计时；既有按钮 longPressMs=0 走原路零回归。
+      if (this.longPressMs > 0) {
+        if (event.action === MouseAction.Press) {
+          this.onPressBegin();
+        } else if (event.action === MouseAction.Release) {
+          this.onPressEnd();
+        }
+      }
     })
-    .onClick(() => this.onAction(this.act))
+    .onClick(() => {
+      // R317：长按已触发过 → 本次抬起被消费，绝不再执行短按切换。
+      if (this.longPressConsumedClick()) {
+        return;
+      }
+      this.fireAction();
+    })
+  }
+
+  /** R317：短按真正落到 `onAction(act)` 的唯一出口。
+   *  独立成方法是为了让「长按已消费本次点击」的短路与「既有按钮的 onClick」互不干扰；
+   *  既有按钮（longPressMs=0）恒走这里，等价于原来的 `onAction(this.act)`。 */
+  private fireAction(): void {
+    this.onAction(this.act);
   }
 }

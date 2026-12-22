@@ -38,6 +38,8 @@ import { SH_SIZE_GAP_VP, SH_DATE_GAP_VP, sortHeaderActOf, sortHeaderActiveOf,
 import { fcHitOf, fcStopPropagationOf } from '../common/FileContextMenu';
 // 第一百二十三轮：单击 / 双击的时间窗判定（放在列表层：行会被 LazyForEach 重建，行内状态存不住）。
 import { RowClickPlan, rowClickPlanOf } from '../common/RowClick';
+// 第三百一十七轮：书签1 的长按阈值（按住超过 1 秒才算长按）。
+import { BM_LONG_PRESS_MS } from '../common/Bookmark';
 
 /** 第七十七轮：收起态宽度不再是固定 224vp，改由 Index 侧 acLayoutOf 按容器尺寸
  *  动态下传（@Prop collapsedW）；展开宽 / 三列宽同样全部 adaptive，零预设固定宽度。 */
@@ -111,6 +113,11 @@ export struct SidebarView {
    *  @Prop 数组每次整份换新引用；读它的方法同时读 dirCountVersion 建立 V1 依赖。 */
   @Prop dirCountLabels: Array<string> = [];
   @Prop dirCountVersion: number = 0;
+  /** R317：书签1 是否已设置（驱动按钮高亮 active 态）与读屏文案。
+   *  文案只描述「已设置 / 未设置」与两种按法的行为（不依赖当前目录，
+   *  所以不需要随 browseBase 同步刷新 —— browseBase 不是 @State）。 */
+  @Prop bookmark1On: boolean = false;
+  @Prop bookmark1Desc: string = '';
   // ---- 共享对象引用（非状态：scroller 供翻页滚动判定，dataSource 供 LazyForEach）----
   scroller: Scroller = new Scroller();
   dataSource: GalleryDataSource = new GalleryDataSource();
@@ -121,6 +128,9 @@ export struct SidebarView {
   onDblTap: (uri: string) => void = (uri: string): void => {
   };
   onAction: (act: string) => void = (act: string): void => {
+  };
+  /** R317：书签1 长按（按住 > 1s）回调，由 Index 统一决策「设 / 清书签」。 */
+  onBookmark1Long: () => void = (): void => {
   };
   onScrollIndex: (first: number, last: number) => void = (first: number, last: number): void => {
   };
@@ -285,8 +295,19 @@ export struct SidebarView {
           // 「往上层」恒亮恒可点（2026-11-11：不要 grey out、不能禁用）。
           // canGoUp 只用于状态栏 / 诊断串 / browseUp 行为判据，不传进按钮。
           // R308：label 加长 + 靠左，act=up / act=folder 与几何接口一字未改。
-          SideToolButton({ glyph: '←', act: 'up', label: '返回上层', onAction: this.onAction })
-          SideToolButton({ glyph: '▣', act: 'folder', label: '选择目录', onAction: this.onAction })
+          // R317：文案缩短为「返回 / 选择」（用户要求），并在「选择」右侧新增「书签1」。
+          //   书签1 是**带长按**的按钮：短按切到书签目录，长按设 / 清书签；
+          //   长按阈值 1 秒由 common/Bookmark.ts 的 BM_LONG_PRESS_MS 唯一定义。
+          SideToolButton({ glyph: '←', act: 'up', label: '返回', onAction: this.onAction })
+          SideToolButton({ glyph: '▣', act: 'folder', label: '选择', onAction: this.onAction })
+          SideToolButton({
+            glyph: '☆', act: 'bookmark1', label: '书签1',
+            active: this.bookmark1On,
+            longPressMs: BM_LONG_PRESS_MS,
+            desc: this.bookmark1Desc,
+            onAction: this.onAction,
+            onLongPress: this.onBookmark1Long
+          })
         }
         .constraintSize({ minWidth: '100%' })
         .justifyContent(FlexAlign.Start)

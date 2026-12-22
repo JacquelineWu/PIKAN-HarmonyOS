@@ -156,6 +156,11 @@ import { SPLIT_DIVIDER_W,
 import { SF_NAME, SF_DATE, SF_SIZE, SortState, sortFieldOf, sortAscFor,
   sortAfterTapOf, sortStatusOf, sortAscBitsOf, sortStateFromBits,
   SORT_ASC_BITS_DEFAULT } from '../common/SortFields';
+// 第三百一十七轮：左栏「书签1」按钮的短按 / 长按决策真值源（零 SDK / 零 IO）。
+import { BM_LONG_PRESS_MS, BM_LONG_SET, BM_LONG_CLEAR, BM_LONG_NOOP,
+  BM_SHORT_GO, BM_SHORT_NONE, bmSameDirOf, bmLongActionResultOf,
+  bmShortActionResultOf, bmSetOf, bmDescOf, bmLongStatusOf,
+  bmShortStatusOf } from '../common/Bookmark';
 // 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
 import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnMoveWrapOf, tnSelAfterRemoveOf,
   tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
@@ -396,6 +401,7 @@ import {
   POS_KEY_UI_SR2, POS_KEY_UI_FACEBOX, POS_KEY_UI_ZOOM, POS_KEY_UI_GAZE, POS_KEY_UPCACHE_META,
   POS_KEY_DIRCOUNT_CACHE, POS_KEY_APP_CACHE,
   POS_KEY_DIR, POS_KEY_DEAD, POS_KEY_BROWSE, POS_KEY_UPCACHE, POS_KEY_DIRCTX, POS_KEY_DC_TTL,
+  POS_KEY_BOOKMARK1,
   DC_TTL_PRESETS, UP_EXPLORE_MAX_FORMS, UP_CACHE_SAVE_LEVELS, UP_CACHE_SAVE_NAMES, UP_CACHE_SAVE_CHARS, POS_SAVE_MS, WARM_DELAY_MS, SNAP_MAX,
   SNAP_CHUNK, AUTO_RESUME_ON_START, AUTO_SHOW_LAST_ON_START, RESUME_DELAY_MS, RESTORE_HEAL_DELAY_MS, READONLY_RELIST_DELAY_MS, RELIST_CAND_MAX, RELIST_TAG,
   RESUME_MIN_SAFE_MS, SNAP_KEY_COUNT, SNAP_KEY_PREFIX, OLD_SNAP_CHUNKS, META_KEY_PREFIX, WIN_KEY_RECT, WIN_KEY_COLLAPSED, WIN_KEY_MAXIMIZED,
@@ -493,6 +499,10 @@ struct Index {
   @State dirCountVersion: number = 0;
   /** Ctrl+D 诊断层显示的当前 TTL 文案（@State，设置变更即时刷新）。 */
   @State dirCountTtlLabel: string = dcTtlLabelOf(DC_TTL_DEFAULT_MS);
+  /** 第三百一十七轮：书签1 保存的**目录路径**（空串 = 未设置）。
+   *  @State 是为了让按钮 active 态 / 读屏文案跟着变；
+   *  取值与比较一律走 common/Bookmark.ts 真值源（以目录路径为准，不看目录名）。 */
+  @State bookmark1Path: string = '';
   /** 第八十四轮：`source` 一变就把目录名同步到**系统窗口标题栏**（见 syncWindowTitle）。
    *  用 @Watch 一处收口，5 个 source 赋值点（恢复 / applyItems ×2 / 文本态 / 上层清单）
    *  全部自动跟随，不需要在业务分支里手写调用。 */
@@ -4043,6 +4053,14 @@ struct Index {
     // 第二百三十四轮：srMode 可能刚从磁盘恢复过来，标签状态跟着重算一次
     //  （幂等；此时 items 可能还空，pageUriNow 返回空串 → 直接落 SR_BADGE_NONE）。
     this.refreshSrBadges();
+    // 第三百一十七轮：**书签1** 的目录路径（独立小 key，空串 = 未设置）。
+    //  读失败 / 脏值 / 缺 key 一律回退空串，绝不把未设置误判成已设置。
+    try {
+      const bm: string = store.getSync(POS_KEY_BOOKMARK1, '') as string;
+      this.bookmark1Path = typeof bm === 'string' ? bm : '';
+    } catch (e) {
+      this.bookmark1Path = '';
+    }
     this.uiStateRestored = true;
     // 2026-12-21：若这次恢复是「异步兜底晚到」（列表已经就位），
     //  @State 变化不会自动重排列表，必须显式补一次，否则看到的仍是默认顺序。
@@ -10137,6 +10155,10 @@ struct Index {
         // URI 层级判不出的兜底），结论一致。
         this.browseUp();
         break;
+      // 第三百一十七轮：书签1 的**短按**（长按由 onBookmark1Long 单独收口，绝不混走这里）。
+      case 'bookmark1':
+        this.bookmark1ShortPress();
+        break;
       // 第一百一十九轮：原来的单个「排列」拆成三个按钮，各管一列。
       // 点不同的列 = 只切字段（保留该列上次的方向）；点同一列 = 只翻它自己的方向。
       case 'sortName':
@@ -10677,6 +10699,75 @@ struct Index {
    *    · 连续点击逐级 L4→L3→L2→L1→L0，到卷根后不再上移；
    *    · 成功后 openFolder → applyItems 统一刷新当前路径 / 目录展示 / 按钮状态，
    *      并清掉 pickRootUri 这个与层级无关的旧锚点，三者不可能各说各话。 */
+  // ------------------------------------------------------------------
+  // 第三百一十七轮：左栏「书签1」—— 短按切到书签目录，长按设 / 清书签
+  //  决策全走 common/Bookmark.ts 纯函数（阈值 1 秒、以目录路径为准）；
+  //  这里只做落盘 + 跳转，绝不自己判断「是不是同一个目录」。
+  // ------------------------------------------------------------------
+
+  /** 读 / 写 preferences 里的书签1 路径（独立小 key，同步写入 flushSync，切后台不丢）。 */
+  private saveBookmark1(path: string): void {
+    try {
+      const store: preferences.Preferences | undefined = this.prefs;
+      if (store === undefined) {
+        return;
+      }
+      store.putSync(POS_KEY_BOOKMARK1, path);
+      store.flushSync();
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'bookmark1: persist failed (kept in memory): %{public}s',
+        JSON.stringify(e));
+    }
+  }
+
+  /** 书签1：**短按**（未超过 1 秒）。
+   *  · 已设置书签 → 跳转到该书签目录（真实路径，走 openFolder 的正常导航链）；
+   *  · 未设置 → 不跳转，仅状态栏提示（短按永不设置书签）。 */
+  private bookmark1ShortPress(): void {
+    const act: number = bmShortActionResultOf(this.bookmark1Path);
+    if (act !== BM_SHORT_GO) {
+      this.status = bmShortStatusOf(BM_SHORT_NONE, '');
+      return;
+    }
+    const target: string = this.bookmark1Path;
+    if (bmSameDirOf(target, this.browseBase)) {
+      this.status = '已在书签1 目录：' + baseName(target);
+      return;
+    }
+    this.status = bmShortStatusOf(BM_SHORT_GO, baseName(target));
+    this.openFolder(target, false).then((ok: boolean) => {
+      if (!ok) {
+        this.status = '无法进入书签1 目录：' + baseName(target);
+      }
+    }).catch(() => {
+      this.status = '无法进入书签1 目录：' + baseName(target);
+    });
+  }
+
+  /** 书签1：**长按**（按住超过 1 秒；由 SideToolButton 的 longPressMs 定时器触发）。
+   *  · 未设置 或 当前目录与已保存目录不同 → 把当前目录设为书签1；
+   *  · 已设置 且 当前目录与已保存目录相同 → 取消书签1。
+   *  ⚠️ 长按触发后 Button 的 onClick 会被 SideToolButton 消费掉，不会同时走短按切换。 */
+  private onBookmark1Long(): void {
+    this.markUserActive();
+    const curr: string = this.browseBase;
+    const act: number = bmLongActionResultOf(this.bookmark1Path, curr);
+    if (act === BM_LONG_NOOP) {
+      this.status = bmLongStatusOf(BM_LONG_NOOP, '');
+      return;
+    }
+    if (act === BM_LONG_SET) {
+      this.bookmark1Path = curr;
+      this.saveBookmark1(curr);
+      this.status = bmLongStatusOf(BM_LONG_SET, baseName(curr));
+      return;
+    }
+    // BM_LONG_CLEAR
+    this.bookmark1Path = '';
+    this.saveBookmark1('');
+    this.status = bmLongStatusOf(BM_LONG_CLEAR, '');
+  }
+
   private async browseUp(): Promise<void> {
     // 第五十九轮：一次「往上层」开始 —— 先清掉上一次的反色标记，保证失败 / 早退 /
     // 只读名单态 / 层级校验不过时绝不残留陈旧高亮；每个真正落地分支再按本次
@@ -14193,6 +14284,12 @@ struct Index {
             // 第六十四轮：目录内容量文案 + 版本号下传（@Prop，统计落地即刷新可见行）。
             dirCountLabels: this.dirCountLabels,
             dirCountVersion: this.dirCountVersion,
+            // 第三百一十七轮：书签1 的已设置态（按钮高亮）+ 读屏文案 + 长按回调。
+            bookmark1On: bmSetOf(this.bookmark1Path),
+            bookmark1Desc: bmDescOf(this.bookmark1Path),
+            onBookmark1Long: (): void => {
+              this.onBookmark1Long();
+            },
             scroller: this.scroller,
             dataSource: this.dataSource,
             // 第七十七轮：悬停缩略图不再被恢复模式一刀切禁用（用户反馈「重启后缩略图丢失」）。

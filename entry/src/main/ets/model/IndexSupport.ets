@@ -435,6 +435,10 @@ export const POS_KEY_DIRCTX: string = 'lastDirCtx';
  *  读回后经 dcTtlClampOf 夹界；缺省 / 脏值一律用 DC_TTL_DEFAULT_MS。
  *  ⚠️ 只存一个整数，不碰既有位置记忆 / 快照 key，启动读 prefs 的量不变。 */
 export const POS_KEY_DC_TTL: string = 'dirCountTtlMs';
+/** 第三百一十七轮：左栏「书签1」保存的目录路径（独立小 key，空串 = 未设置）。
+ *  · 只存一条目录路径原文（与「当前目录」同源 = browseBase），重启后书签还在；
+ *  · 缺 key / 读失败一律回退空串（未设置），绝不把未设置误判成已设置。 */
+export const POS_KEY_BOOKMARK1: string = 'bookmark1Dir';
 /** Ctrl+D 诊断层里循环切换的 TTL 预设档（毫秒）：1 分 / 5 分 / 15 分 / 1 小时。 */
 export const DC_TTL_PRESETS: number[] = [60000, 300000, 900000, 3600000];
 /** 用户主动「往上层」时最多真实列举多少个同层 URI 写法。

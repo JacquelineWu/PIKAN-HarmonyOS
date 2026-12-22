@@ -553,11 +553,13 @@ const SIDEBAR = src('components/SidebarView.ets');
 // 两个文字按钮；排序入口改由固定排序表头（名称 / 大小 / 日期）承接。
 // 第三百零八轮（R308）：文案改「返回上层 / 选择目录」，按钮组与按钮内文字一律靠左对齐，
 //  文字态按钮按文案长度自适应加宽；表头下方「排序：…」状态行整行移除。
+// 第三百一十七轮（R317）：文案缩短为「返回 / 选择」，并新增「书签1」按钮（3 个文字按钮）。
 // 历史各轮「三按钮 / 五按钮零回归」契约统一改用此判据：既确认新界面事实，
-// 也确认三个排序图案按钮确已移除，动作码与两个文字按钮仍在。
+// 也确认三个排序图案按钮确已移除，动作码与三个文字按钮仍在。
 const R308_TOOLBAR = (sb) =>
-  (sb.match(/SideToolButton\(\{/g) || []).length === 2 &&
-  sb.includes("label: '返回上层'") && sb.includes("label: '选择目录'") &&
+  (sb.match(/SideToolButton\(\{/g) || []).length === 3 &&
+  sb.includes("label: '返回'") && sb.includes("label: '选择'") &&
+  sb.includes("label: '书签1'") &&
   sb.includes('justifyContent(FlexAlign.Start)') &&
   sb.includes('glyph: sortGlyphOf(SF_NAME)') === false &&
   sb.includes("glyph: '←', act: 'up'") && sb.includes("glyph: '▣', act: 'folder'") &&
@@ -10473,14 +10475,15 @@ check('② Index 四个 @State 动态宽 + refreshAdaptiveLayout 单点收口零
   (INDEX78.match(/this\.refreshAdaptiveLayout\(/g) || []).length === 7, true);
 
 console.log('--- 第七十八轮 ③：三个按钮仅图案标识、零文字标签 + 按下/未按下反馈（R78）---');
-check('③ R308：工具行只剩「返回上层 / 选择目录」两个文字按钮，三个排序图案按钮已移除',
+check('③ R317：工具行只剩「返回 / 选择 / 书签1」三个文字按钮，三个排序图案按钮已移除',
   R308_TOOLBAR(SIDEBAR78) &&
   SIDEBAR78.includes("ToolButton({ label: '往上层'") === false &&
   SIDEBAR78.includes("ToolButton({ label: '选择文件夹'") === false &&
   SIDEBAR78.includes('排序 ↑') === false &&
   SIDEBAR78.includes('glyph: sortGlyphOf(SF_NAME)') === false &&
-  SIDEBAR78.includes("label: '返回上层', onAction: this.onAction") &&
-  SIDEBAR78.includes("label: '选择目录', onAction: this.onAction") &&
+  SIDEBAR78.includes("label: '返回', onAction: this.onAction") &&
+  SIDEBAR78.includes("label: '选择', onAction: this.onAction") &&
+  SIDEBAR78.includes("label: '书签1'") &&
   // 排序入口由固定表头承接（名称 / 大小 / 日期三列可点）。
   SIDEBAR78.includes('sortHeaderTextOf(this.headerState(), SF_NAME)'), true);
 check('③ 原有功能 / 点击区域 / 位置逐字保留：act 三动作 + height(30) + padding + margin + layoutWeight',
@@ -10489,11 +10492,13 @@ check('③ 原有功能 / 点击区域 / 位置逐字保留：act 三动作 + he
   SIDE78_CODE.includes('.padding(0)') &&
   SIDE78_CODE.includes('.margin(3)') &&
   SIDE78_CODE.includes('.margin(3)') &&
-  SIDE78_CODE.includes('.onClick(() => this.onAction(this.act))') &&
+  SIDE78_CODE.includes('private fireAction(): void {') &&
+  SIDE78_CODE.includes('this.onAction(this.act);') &&
   SIDEBAR78.includes("act: 'up'") && SIDEBAR78.includes("act: 'folder'") &&
+  SIDEBAR78.includes("act: 'bookmark1'") &&
   SIDEBAR78.includes('sortHeaderActOf(SF_NAME)') && SIDEBAR78.includes('sortHeaderActOf(SF_DATE)') &&
   SIDEBAR78.includes('sortHeaderActOf(SF_SIZE)') &&
-  // R307：三个排序图案按钮移除，工具行只剩 2 个文字按钮（动作码由表头纯函数产出）。
+  // R307：三个排序图案按钮移除，工具行只剩 3 个文字按钮（动作码由表头纯函数产出）。
   R308_TOOLBAR(SIDEBAR78), true);
 check('③ 按下 / 未按下两态清晰：down 瞬时 + active 持续，常态与旧 ToolButton 同色',
   SIDE78_CODE.includes('@State down: boolean = false;') &&
@@ -12393,12 +12398,13 @@ const BTN105 = stripComments(SRC_FILES === undefined ? '' : readFileSync(
   new URL('../entry/src/main/ets/components/SideToolButton.ets', import.meta.url), 'utf8'));
 
 console.log('\n--- 第一百零五轮 ①：中间那枚按钮的图案是 ← ---');
-check('① R308 两个文字按钮顺序：返回上层 → 选择目录，且排序图案按钮已退场',
+check('① R317 三个文字按钮顺序：返回 → 选择 → 书签1，且排序图案按钮已退场',
   (() => {
     const sb = SIDEBAR105;
-    const a = sb.indexOf("label: '返回上层'");
-    const b = sb.indexOf("label: '选择目录'");
-    return a > 0 && b > a && sb.includes('glyph: sortGlyphOf(SF_NAME)') === false;
+    const a = sb.indexOf("label: '返回'");
+    const b = sb.indexOf("label: '选择'");
+    const c = sb.indexOf("label: '书签1'");
+    return a > 0 && b > a && c > b && sb.includes('glyph: sortGlyphOf(SF_NAME)') === false;
   })(), true);
 check('① 全工程再无 ⇧ 图案（旧图标彻底退场，不留第二套入口）',
   SIDEBAR105.includes("⇧") === false, true);
@@ -12414,9 +12420,10 @@ check('② 仍走同一组件与同一批属性：height(30) / padding(10) / mar
   BTN105.includes('.padding(0)') &&
   BTN105.includes('.margin(3)') && BTN105.includes('.borderRadius(6)') &&
   BTN105.includes('.margin(3)'), true);
-check('② R308 返回按钮改为文字标签「返回上层」，act=up → doAction(\'up\') 不变',
-  SIDEBAR105.includes("SideToolButton({ glyph: '←', act: 'up', label: '返回上层', onAction: this.onAction })") &&
-  SIDEBAR105.includes("label: '选择目录'") &&
+check('② R317 返回按钮为文字标签「返回」，act=up → doAction(\'up\') 不变；选择 → 选择目录',
+  SIDEBAR105.includes("SideToolButton({ glyph: '←', act: 'up', label: '返回', onAction: this.onAction })") &&
+  SIDEBAR105.includes("label: '选择'") &&
+  SIDEBAR105.includes("label: '书签1'") &&
   SIDEBAR105.includes("onAction: (act: string): void => {") === false &&
   INDEX.includes("case 'up':"), true);
 check('② 状态反馈（按下 / 激活反色）仍由组件内部同一套逻辑提供，未因换图而改动',
