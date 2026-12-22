@@ -405,3 +405,32 @@ export function bmPreferAuthBaseOf(forms: Array<string>, groups: Array<Array<str
   }
   return bestIdx >= 0 ? forms[bestIdx] : '';
 }
+
+/** R321b：把「同授权形态」（authForms）挪到候选列表**最前面**（相对顺序保持，其余原样跟后）。
+ *  为什么：openFolder 在 wantFull=false 时**遇到第一个 probeChild 成功的候选就 break**
+ *  并选它为 base。若 plain 形态排在最前、恰巧 probeChild 成功（部分图片可读），
+ *  就轮不到后面的 docs 授权形态 —— base 落回 plain → 子项 URI 没有授权。
+ *  授权形态前置后：第一候选就是授权形态，probeChild 成功即选它；
+ *  listFile / probeChild 失败也会继续试其余候选，不丢任何原有写法。
+ *  纯函数、零 IO。 */
+export function bmAuthFirstOf(list: Array<string>, authForms: Array<string>): Array<string> {
+  if (!Array.isArray(list) || list.length === 0) {
+    return [];
+  }
+  if (!Array.isArray(authForms) || authForms.length === 0) {
+    return list;
+  }
+  const isAuth = (s: string): boolean => authForms.indexOf(s) >= 0;
+  const out: Array<string> = [];
+  for (let i: number = 0; i < list.length; i++) {
+    if (isAuth(list[i])) {
+      out.push(list[i]);
+    }
+  }
+  for (let i: number = 0; i < list.length; i++) {
+    if (!isAuth(list[i])) {
+      out.push(list[i]);
+    }
+  }
+  return out;
+}

@@ -1320,10 +1320,11 @@ check('一次只带 1 个 policy、超时 1500ms 且不超过 3000ms 硬上限',
   persistTimeoutSafe(1500, 3000), true);
 check('只有「选择文件夹」持久化 picker 原始 URI（往上层不再弹选择器）',
   (INDEX.match(/this\.persistFolderUri\(picked\);/g) || []).length, 1);
-check('persistPermission 一次 / activatePermission 两次（启动激活 + R44 NAS 重试静默重推），且只用 READ_MODE',
+check('persistPermission 一次 / activatePermission(policies) 两次（启动激活 + R44 NAS 重试静默重推）；R321c 另有书签 URI 逐条静默激活；只用 READ_MODE',
   (INDEX.match(/fileShare\.persistPermission\(policies\)/g) || []).length === 1 &&
   (INDEX.match(/fileShare\.activatePermission\(policies\)/g) || []).length === 2 &&
-  (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 3, true);
+  (INDEX.match(/fileShare\.activatePermission\(\[policy\]\)/g) || []).length === 1 &&
+  (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 4, true);
 check('PolicyInfo 显式类型、SDK 调用都包在 try/catch 内',
   (INDEX.match(/Array<fileShare\.PolicyInfo>/g) || []).length === 3 &&
   /try \{\s*\n\s*await fileShare\.activatePermission\(policies\);/.test(PERSIST_FNS) &&

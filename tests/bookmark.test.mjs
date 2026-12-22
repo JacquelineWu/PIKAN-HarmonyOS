@@ -17,7 +17,7 @@ import {
   bmShortActionResultOf, bmSetOf, bmDescOf, bmLongStatusOf, bmShortStatusOf,
   bmIdxValidOf, bmLabelOf, bmActOf, bmActIdxOf, bmBgOf, bmFgOf,
   bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf, bmPathsPatchOf,
-  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf
+  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf, bmAuthFirstOf
 } from '../entry/src/main/ets/common/Bookmark.ts';
 
 let passed = 0;
@@ -273,6 +273,23 @@ console.log('\n--- ⑨ R320：书签跳转候选扩展（13900002 修复）---')
         bmPreferAuthBaseOf([P, '/x'], [['a', 'b'], ['a']], []) === P &&
         bmPreferAuthBaseOf([], [], [A]) === '';
     })(), true);
+  check('R321b bmAuthFirstOf：授权形态挪到最前（相对顺序不变），其余跟后；空输入 / 无 authForms 原样',
+    (() => {
+      const A = 'file://docs/x/小红书笔记';
+      const E = '/storage/x/%E5%B0%8F';
+      const out = bmAuthFirstOf([T, E, A, '/z'], [A, E]);
+      return out[0] === E && out[1] === A && out[2] === T && out[3] === '/z' &&
+        bmAuthFirstOf([T, '/z'], []).join('|') === T + '|/z' &&
+        bmAuthFirstOf([], [A]).length === 0;
+    })(), true);
+  check('Index：openFolder 合并候选后调用 bmAuthFirstOf（授权形态前置，probeChild 首个成功即授权形态）',
+    /candidates = upExploreFormsOf\(\[candidates, extraForms\]\);/.test(INDEX) &&
+    /candidates = bmAuthFirstOf\(candidates, ef\);/.test(INDEX), true);
+  check('R321c：启动 activatePersistedUri 之后静默逐条激活书签 URI（只对 scheme:// 形态；逐条 try）',
+    /await this\.activateBookmarkUrisQuiet\(\);/.test(INDEX) &&
+    /private async activateBookmarkUrisQuiet\(\): Promise<void>/.test(INDEX) &&
+    /u\.indexOf\(':\/\/'\) < 0/.test(INDEX) &&
+    /await fileShare\.activatePermission\(\[policy\]\);/.test(INDEX), true);
   check('R321 bmPreferAuthBaseOf：授权形态条目数更少时不占便宜（仍取条目最多的形态）',
     (() => {
       const A = 'file://docs/storage/Users/currentUser/Download/小红书笔记';

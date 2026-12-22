@@ -163,7 +163,7 @@ import { BM_LONG_SET, BM_LONG_CLEAR, BM_LONG_NOOP,
   BM_SHORT_GO, BM_SHORT_NONE, BM_COUNT, bmSameDirOf, bmLongActionResultOf,
   bmShortActionResultOf, bmSetOf, bmActIdxOf, bmIdxValidOf, bmLabelOf,
   bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf,
-  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf } from '../common/Bookmark';
+  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf, bmAuthFirstOf } from '../common/Bookmark';
 // 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
 import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnMoveWrapOf, tnSelAfterRemoveOf,
   tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
@@ -2604,6 +2604,39 @@ struct Index {
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'persist: activate failed: %{public}s', JSON.stringify(e));
       this.finishPersistActivate(false);
+    }
+    // R321c：书签目录也要激活 —— 重启后只激活了 savedDirUri（上次 picker 授权的根）。
+    //  书签若是之前另一次「选择」授予的目录（或同根的 URI 形态），不激活就没有授权：
+    //  listFile 能列出但图档读不了、点子目录报 13900002。
+    //  逐条单独 try（平台可能对非原始根 URI 返回错误），失败静默 —— 绝不拖垮主激活。
+    await this.activateBookmarkUrisQuiet();
+  }
+
+  /** R321c：静默激活 3 个书签 URI 的持久授权（仅 `scheme://` 形态；逐条 try 吞错）。
+   *  · 书签是 plain 路径时跳过（没有可 activate 的 URI；其 docs 同形态候选由
+   *    authFormsOf 在跳转时生成）；
+   *  · 每条单独激活：一条失败（如 PERSISTENCE_FORBIDDEN）不影响另外两条；
+   *  · 不调 finishPersistActivate（那只属于启动恢复链的一次性收口）。 */
+  private async activateBookmarkUrisQuiet(): Promise<void> {
+    if (this.bookmarkPaths.length === 0) {
+      return;
+    }
+    for (let i: number = 0; i < this.bookmarkPaths.length; i++) {
+      const u: string = this.bookmarkPaths[i];
+      if (typeof u !== 'string' || u.length === 0 || u.indexOf('://') < 0) {
+        continue;
+      }
+      try {
+        const policy: fileShare.PolicyInfo = {
+          uri: u,
+          operationMode: fileShare.OperationMode.READ_MODE
+        };
+        await fileShare.activatePermission([policy]);
+        hilog.info(DOMAIN, TAG, 'persist: bookmark%{public}d activated', i + 1);
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'persist: bookmark%{public}d activate failed (ignored): %{public}s',
+          i + 1, JSON.stringify(e));
+      }
     }
   }
 
@@ -9682,6 +9715,9 @@ struct Index {
       if (ef.length > 0) {
         extraForms = ef;
         candidates = upExploreFormsOf([candidates, extraForms]);
+        // R321b：同授权形态前置 —— 否则第一候选(plain) probeChild 成功后立即 break，
+        //  base 落回没授权的 plain 形态（子项 URI 仍不可读）。授权形态排最前即可。
+        candidates = bmAuthFirstOf(candidates, ef);
       }
       const cap: number = wantFull
         ? upExploreCapOf(candidates.length, UP_EXPLORE_MAX_FORMS) : candidates.length;
