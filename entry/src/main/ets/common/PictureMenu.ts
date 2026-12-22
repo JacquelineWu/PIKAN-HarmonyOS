@@ -4,7 +4,7 @@
  *  第一百零七轮（R107）改版：菜单从「一堆勾选项」变成「一个动作 + 四个滑动开关」。
  *    · 每一项都是「左侧滑动开关 + 右侧功能名称」的横向行，开关与文字垂直居中；
  *    · 恒 5 项，顺序固定：
- *        ① 显示exif资料框（纯动作，无开关）
+ *        ① 显示EXIF（纯动作，无开关）
  *        ② 左右并排预览（开关，默认关 = 单页；原「单张预览」项已移除）
  *        ③ 超分辨模式（开关，默认开）
  *        ④ 播放幻灯片（开关，默认关）
@@ -25,6 +25,9 @@
  *  严格零 SDK / 零 IO / 零异步 / 零 throw / 零定时器 / 零 Promise / 零全局可变状态。
  */
 
+// 第三百一十轮：浏览统计总开关的状态文案唯一真值源（纯函数模块，无循环依赖）。
+import { gazeStatsStatusOf } from './GazeToggle.ts';
+
 // ==================================================================
 // ① 菜单动作码与文案（顺序即用户指定顺序，恒 5 项）
 // ==================================================================
@@ -43,7 +46,7 @@ export const PM_ACT_SLIDE: string = 'pmSlide';
 /** 第一百零六轮：全屏模式。 */
 export const PM_ACT_FULL: string = 'pmFull';
 
-export const PM_LABEL_EXIF: string = '显示exif资料框';
+export const PM_LABEL_EXIF: string = '显示EXIF';
 export const PM_LABEL_SPREAD: string = '左右并排预览';
 export const PM_LABEL_SR: string = '超分辨模式';
 /** 第一百零七轮：开关项的文案是**固定功能名**，不再随状态改名
@@ -63,9 +66,10 @@ export const PM_ACT_LOUPE: string = 'pmLoupe';
 export const PM_LABEL_LOUPE: string = '放大镜';
 /** 第二百九十轮：**「绿框」开关**（人脸检测绿框的显示总闸）。
  *  · 预设关闭（pmSwitchDefaultOf 返回 false）；
- *  · 用户拨动立即生效（显示 / 隐藏绿框）；状态持久化，重启后保持上次选择。 */
+ *  · 用户拨动立即生效（显示 / 隐藏绿框）；状态持久化，重启后保持上次选择。
+ *  ★ 第二百九十九轮：菜单**文字改为「人脸识别」**（动作码 pmFaceBox 不变、状态照旧持久化）。 */
 export const PM_ACT_FACEBOX: string = 'pmFaceBox';
-export const PM_LABEL_FACEBOX: string = '绿框';
+export const PM_LABEL_FACEBOX: string = '人脸识别';
 /** 第二百九十五轮：**缩放选项（单选 / 互斥，4 项）**。
  *  · 适配宽度 / 适配高度 / 自动适配 / 1:1 缩放 —— 任何一个「开」都会自动关掉其余三个；
  *  · 任何时刻恰有且只有一项开：状态由 Index 的 zoomSel 单一字段给出；
@@ -78,8 +82,42 @@ export const PM_LABEL_FITW: string = '适配宽度';
 export const PM_LABEL_FITH: string = '适配高度';
 export const PM_LABEL_FITAUTO: string = '自动适配';
 export const PM_LABEL_FITONE: string = '1:1缩放';
+/** 图案资料库（眼睛停留时长）—— 纯动作行：点一下弹「图案资料库」面板，
+ *  查看当前累计停留排行 / 最近更新 / 删除 / 清空（基础管理入口）。
+ *  不表示任何持续状态，所以 sw=false、kind='action'、恒 enabled。 */
+export const PM_ACT_GAZELIB: string = 'pmGazeLib';
+export const PM_LABEL_GAZELIB: string = '图案资料库';
+/** 第三百一十轮：**「浏览统计」总开关**（启用 / 停用整套浏览时长统计功能）。
+ *  · 预设关闭（pmSwitchDefaultOf 返回 false，与 GazeToggle.GAZE_STATS_DEFAULT 同源）；
+ *  · 用户拨动立即生效并变更即存（POS_KEY_UI_GAZE），重开由 restoreUiStateFrom 读回并
+ *    同步功能运行状态；读取失败 / 配置缺失 / 脏值一律回退关闭。
+ *  · 排在纯动作行「图案资料库」之后：前 12 个开关与动作行的既有顺序一字未动。 */
+export const PM_ACT_GAZE: string = 'pmGazeStats';
+export const PM_LABEL_GAZE: string = '浏览统计';
 /** 四个缩放选项的动作码（顺序即展示顺序）。 */
 export const PM_FIT_ACTS: Array<string> = [PM_ACT_FITW, PM_ACT_FITH, PM_ACT_FITAUTO, PM_ACT_FITONE];
+/** 第二百九十九轮：缩放选项动作码的脏值护栏 —— 非法值一律回落到默认「自动适配」。
+ *  这是「用户最后一次开关状态」落盘 / 恢复时唯一的合法性判据（纯函数、零 IO）。 */
+export function pmZoomSelOf(act: string): string {
+  if (act === PM_ACT_FITW || act === PM_ACT_FITH ||
+    act === PM_ACT_FITAUTO || act === PM_ACT_FITONE) {
+    return act;
+  }
+  return PM_ACT_FITAUTO;
+}
+/** 缩放选项动作码 → fitMode（PM_FIT_*）；1:1 不改 fitMode，返回 -1 让调用方沿用。 */
+export function pmFitOfAct(act: string): number {
+  if (act === PM_ACT_FITW) {
+    return PM_FIT_WIDTH;
+  }
+  if (act === PM_ACT_FITH) {
+    return PM_FIT_HEIGHT;
+  }
+  if (act === PM_ACT_FITAUTO) {
+    return PM_FIT_CONTAIN;
+  }
+  return -1;
+}
 /** fitMode（PM_FIT_*）→ 对应的缩放选项动作码。 */
 export function pmFitActOf(fit: number): string {
   const f: number = pmFitOf(fit);
@@ -191,7 +229,7 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
   fit: number = PM_FIT_CONTAIN, probeReady: boolean = true,
   loupeOn: boolean = false, batchReady: boolean = true,
   exifOn: boolean = false, faceBoxOn: boolean = false,
-  fitOneOn: boolean = false): Array<PmMenuItem> {
+  fitOneOn: boolean = false, gazeOn: boolean = false): Array<PmMenuItem> {
   return [
     // 第二百八十七轮：**「显示 EXIF 资料框」改为与其他设置项一致的拨动开关**（sw=true / kind=toggle）。
     //  状态由复选框 `exifOn` 传入（= this.exifPanelOn，真值源），与「显示档案名」等同款。
@@ -232,21 +270,36 @@ export function pmItemsOf(playing: boolean = false, spreadOn: boolean = false,
       checked: fitOneOn !== true && pmFitOf(fit) === PM_FIT_CONTAIN,
       enabled: true, sw: true, kind: 'toggle' },
     { act: PM_ACT_FITONE, label: PM_LABEL_FITONE,
-      checked: fitOneOn === true, enabled: true, sw: true, kind: 'toggle' }
+      checked: fitOneOn === true, enabled: true, sw: true, kind: 'toggle' },
+    // 图案资料库（眼睛停留时长）—— 纯动作行，排在菜单最末，不改变上面所有开关的顺序 / 语义。
+    // 点一下弹查看面板（累计排行 / 最近更新 / 删除 / 清空）；无开关态，checked 恒 false。
+    { act: PM_ACT_GAZELIB, label: PM_LABEL_GAZELIB,
+      checked: false, enabled: true, sw: false, kind: 'action' },
+    // 第三百一十轮：浏览统计总开关，排在菜单最末。状态取 Index.@State gazeStatsOn
+    // （唯一真值源），与前 12 个开关同款 sw=true / kind='toggle'。
+    { act: PM_ACT_GAZE, label: PM_LABEL_GAZE,
+      checked: gazeOn === true, enabled: true, sw: true, kind: 'toggle' }
   ];
 }
 
-/** 菜单项数（第二百九十五轮起恒 12：全为开关。9 个普通开关 + 4 个互斥缩放选项中的 4）。 */
+/** 开关项数（第三百一十轮起恒 13：12 个既有开关 + 1 个「浏览统计」总开关）。
+ *  ⚠️ 真实菜单 = 这 13 个开关 + 中间 1 个纯动作行「图案资料库」
+ *  ⇒ pmItemsOf().length === 14；本函数只返回「开关项」的个数。
+ *  新增开关 / 动作时，先看 pmMenuOrderOkOf 与 tests 的 pmItemCountOf 断言再改。 */
 export function pmItemCountOf(): number {
-  return pmItemsOf().length;
+  return PM_SWITCH_ACTS.length;
 }
 
-/** 开关项的动作码（顺序即展示顺序）—— 「三个新功能 + 并排」共四项，全是开关。 */
+/** 开关项的动作码（顺序即展示顺序）—— 第三百一十轮起 13 个开关；
+ *  纯动作行「图案资料库」不进这里；末项「浏览统计」是 R310 新增的总开关。 */
+const PM_SWITCH_ACTS: Array<string> = [PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE,
+  PM_ACT_FULL, PM_ACT_LOUPE, PM_ACT_NAME, PM_ACT_FACEBOX, PM_ACT_FITW, PM_ACT_FITH,
+  PM_ACT_FITAUTO, PM_ACT_FITONE, PM_ACT_GAZE];
+
 export function pmSwitchActsOf(): Array<string> {
   // 第一百二十九轮：新增「显示档案名」开关（选择器不是开关，不进这里）。
   // 第二百八十七轮：显示 EXIF 资料框改为开关，排在最前；移除「导出人脸检测图」。
-  return [PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_LOUPE, PM_ACT_NAME,
-    PM_ACT_FACEBOX, PM_ACT_FITW, PM_ACT_FITH, PM_ACT_FITAUTO, PM_ACT_FITONE];
+  return PM_SWITCH_ACTS.slice();
 }
 
 /** 菜单顺序是否严格符合要求 —— 静态契约与 UI 共用的唯一判据。 */
@@ -254,7 +307,8 @@ export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
   // 第二百八十七轮：菜单 **7 项**（7 个开关，0 个纯动作）——
   //  移除「导出人脸检测图」；「显示 EXIF 资料框」改为与其他设置项一致的拨动开关。
   //  顺序不变：EXIF → 并排 → 超分辨 → 幻灯片 → 全屏 → 放大镜 → 显示档案名。
-  return items.length === 12 &&
+  const n: number = items.length;
+  return n >= 14 &&
     items[0].act === PM_ACT_EXIF && items[0].sw === true && items[0].kind === 'toggle' &&
     items[1].act === PM_ACT_SPREAD && items[1].sw === true &&
     items[2].act === PM_ACT_SR && items[2].sw === true &&
@@ -266,7 +320,12 @@ export function pmMenuOrderOkOf(items: Array<PmMenuItem>): boolean {
     items[8].act === PM_ACT_FITW && items[8].sw === true && items[8].kind === 'toggle' &&
     items[9].act === PM_ACT_FITH && items[9].sw === true && items[9].kind === 'toggle' &&
     items[10].act === PM_ACT_FITAUTO && items[10].sw === true && items[10].kind === 'toggle' &&
-    items[11].act === PM_ACT_FITONE && items[11].sw === true && items[11].kind === 'toggle';
+    items[11].act === PM_ACT_FITONE && items[11].sw === true && items[11].kind === 'toggle' &&
+    // 第 13 项（下标 12）恒为纯动作行「图案资料库」；第 14 项（下标 13）R310 起为
+    // 「浏览统计」总开关。两者都不插队、不改变前 12 项语义。
+    items[12].act === PM_ACT_GAZELIB && items[12].sw === false && items[12].kind === 'action' &&
+    items[13].act === PM_ACT_GAZE && items[13].sw === true && items[13].kind === 'toggle' &&
+    items.every((it: PmMenuItem, i: number): boolean => i < 14);
 }
 
 /** 每个开关的默认状态（进入应用、未被用户拨动时的初始值）。
@@ -278,15 +337,22 @@ export function pmSwitchDefaultOf(act: string): boolean {
     // 避免两个纯常量模块互相依赖；静态契约测试会断言两者一致）。
     return false;
   }
+  // 第三百一十轮：浏览统计总开关**默认关**（与 GazeToggle.GAZE_STATS_DEFAULT 同源，
+  //  静态契约断言两者一致）；首次运行 / 配置读取失败都落回这个 false。
+  if (act === PM_ACT_GAZE) {
+    return false;
+  }
   // 第二百九十轮：绿框（人脸检测框）**默认关**（用户要求：预设关闭，拨动即生效）。
   if (act === PM_ACT_FACEBOX) {
     return false;
   }
-  // 第二百九十五轮：缩放选项（互斥 4 选 1）—— 默认「适配高度」开（沿用 fit to height 预设）。
-  if (act === PM_ACT_FITH) {
+  // ★ 第二百九十九轮：缩放选项（互斥 4 选 1）默认态**对调** ——
+  //  「适配高度」默认关、「自动适配」默认开（= fitMode 初值 PM_FIT_CONTAIN）。
+  //  用户拨动后由 Index 的 POS_KEY_UI_ZOOM 变更即存，重开优先恢复上次选择。
+  if (act === PM_ACT_FITAUTO) {
     return true;
   }
-  if (act === PM_ACT_FITW || act === PM_ACT_FITAUTO || act === PM_ACT_FITONE) {
+  if (act === PM_ACT_FITW || act === PM_ACT_FITH || act === PM_ACT_FITONE) {
     return false;
   }
   // 显示档案名：默认开（R128 起标签本来就在显示；开关只是给它一个总闸）。
@@ -342,6 +408,12 @@ export function pmLabelOf(act: string): string {
   }
   if (act === PM_ACT_FIT) {
     return PM_LABEL_FIT;
+  }
+  if (act === PM_ACT_GAZELIB) {
+    return PM_LABEL_GAZELIB;
+  }
+  if (act === PM_ACT_GAZE) {
+    return PM_LABEL_GAZE;
   }
   return '';
 }
@@ -592,19 +664,24 @@ export function pmRightHitOf(hasImage: boolean, textMode: boolean): boolean {
 /** 菜单宽 / 项高 / 标题高 / 上下内边距（vp），与左栏菜单同口径但独立常量。
  *
  *  第一百零七轮：行高 34 → **44**。开关行的行高就是整行的可点击高度，
- *  44vp 是移动端 / 桌面端都够用的最小触控目标；标题行与内边距不动。 */
+ *  44vp 是移动端 / 桌面端都够用的最小触控目标；标题行与内边距不动。
+ *  第二百九十七轮（R297「自动适配」紧凑预设）：行高 44 → **22**（界面行距压缩为原来的一半）。
+ *  13 项菜单总高由 608vp 降到 322vp，矮窗口也能自动适配，底部四个缩放项不再被裁到屏幕外。
+ *  其余几何（菜单宽 / 标题高 / 上下内边距 / 左右内边距 / 开关宽 / 间距）一字未改。 */
 export const PM_MENU_W: number = 232;
-export const PM_MENU_ITEM_H: number = 44;
+export const PM_MENU_ITEM_H: number = 22;
 export const PM_MENU_TITLE_H: number = 24;
 export const PM_MENU_PAD_V: number = 6;
 export const PM_MENU_EDGE_V: number = 8;
 export const PM_MENU_NAME_MAX: number = 28;
 /** 菜单左右内边距（vp）：开关与文字共用，保证两列视觉对齐。 */
 export const PM_MENU_PAD_H: number = 10;
-/** 开关可视尺寸（vp）：44×26 是 HarmonyOS 原生 Switch 的稳定观感尺寸；
- *  实际可点击区域由 responseRegion 扩到 44 高（= 整数行高），满足触控目标。 */
+/** 开关可视尺寸（vp）：R107 的 44×26 是 HarmonyOS 原生 Switch 的稳定观感尺寸；
+ *  R297 起高度减半 → **44×13**（宽度保持 44，其他控件尺寸不变）。
+ *  实际可点击区域由 responseRegion 扩到 22 高（= 整数行高），并以开关为中心上下对称扩展，
+ *  热区高度恒等于行高，紧凑行距下相邻行也不会互相抢点击。 */
 export const PM_SWITCH_W: number = 44;
-export const PM_SWITCH_H: number = 26;
+export const PM_SWITCH_H: number = 13;
 /** 开关与功能名之间的间距（vp）。 */
 export const PM_SWITCH_GAP: number = 12;
 /** 菜单最小可用宽度：再窄就放不下「开关 + 五个字」，宁可让浮层贴近屏幕边缘。 */
@@ -723,9 +800,9 @@ export function pmSwitchStatusOf(act: string, on: boolean, tag: string): string 
   if (act === PM_ACT_FULL) {
     return on === true ? '全屏模式：已开启（Esc 退出）' + tail : '全屏模式：已关闭' + tail;
   }
-  // 第二百九十轮：绿框开关的状态文案
+  // 第二百九十轮：绿框开关的状态文案；第二百九十九轮：菜单文字改为「人脸识别」，文案同步。
   if (act === PM_ACT_FACEBOX) {
-    return on === true ? '绿框：已开启（显示人脸检测框）' + tail : '绿框：已关闭' + tail;
+    return on === true ? '人脸识别：已开启（显示人脸检测框）' + tail : '人脸识别：已关闭' + tail;
   }
   // 第二百九十五轮：缩放选项（互斥 4 选 1）的状态文案
   if (act === PM_ACT_FITW) {
@@ -739,6 +816,10 @@ export function pmSwitchStatusOf(act: string, on: boolean, tag: string): string 
   }
   if (act === PM_ACT_FITONE) {
     return '缩放：1:1 原始像素' + tail;
+  }
+  // 第三百一十轮：浏览统计总开关（与 GazeToggle.gazeStatsStatusOf 同源）。
+  if (act === PM_ACT_GAZE) {
+    return gazeStatsStatusOf(on, tag);
   }
   return '';
 }

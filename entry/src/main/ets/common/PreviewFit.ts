@@ -393,9 +393,14 @@ export const LABEL_MIN_VISIBLE_H: number = 12;
  *  @param inset          左上内缩（0.5mm 口径）
  *  @param rightGap       右侧留白（不横跨整张图）
  *  @param maxLabelW      标签宽度上限（按字号 × 字数估算；≤0 表示不限制）
+ *  @param originX/originY 第二百九十九轮：**坐标原点**（页框左上角在画布中的固定位置）。
+ *      默认 0 = 相对页框左上角（历史口径不变）；名条改挂预览区固定层后传页框在画布中的
+ *      左上角，于是返回值直接是画布坐标 —— 只跟窗口 / 适配尺寸走，**不读 tx / ty**，
+ *      拖动图片时标签位置恒定（"固定在图片左上角，不随拖动改变"）。
  */
 export function labelSpotOf(frameW: number, frameH: number, contW: number, contH: number,
-  inset: number, rightGap: number, maxLabelW: number): LabelSpot {
+  inset: number, rightGap: number, maxLabelW: number,
+  originX: number = 0, originY: number = 0): LabelSpot {
   const fw: number = safeLen(frameW);
   const fh: number = safeLen(frameH);
   const cw: number = safeLen(contW);
@@ -413,7 +418,9 @@ export function labelSpotOf(frameW: number, frameH: number, contW: number, contH
   if (cap > 0 && cap < w) {
     w = cap > 1 ? cap : 1;
   }
-  return { x: visX + pad, y: visY + pad, w: w };
+  const ox: number = Number.isFinite(originX) ? originX : 0;
+  const oy: number = Number.isFinite(originY) ? originY : 0;
+  return { x: visX + pad + ox, y: visY + pad + oy, w: w };
 }
 
 /** 这条标签在当前可见区里还剩多少高度可用（不足 LABEL_MIN_VISIBLE_H 就该整条不画）。 */

@@ -30,11 +30,11 @@
 ### 通用首轮消息模板
 
 ```
-读 /storage/Users/currentUser/WorkBuddy/Project/Pikan_HMOS/HANDOFF.md（v6，首轮唯一输入）。
+读 /storage/Users/currentUser/WorkBuddy/Project/Pikan_HMOS/HANDOFF.md（v8，首轮唯一输入）。
 先复述：当前状态、硬性约束、下一步；然后开始【<本轮目标>】。
 需要细节再按第 4 节指针按需查 docs/SPEC.md 或 docs/archive/ 的单个文件/片段，
 不要整体读取 README.md、Index.ets、tests/dirname.test.mjs。
-摘要只在首轮给一次；状态或事实变更时更新 HANDOFF 并升版本号（v7…），同步改断言表答案。
+摘要只在首轮给一次；状态或事实变更时更新 HANDOFF 并升版本号（v9…），同步改断言表答案。
 ```
 
 ### 任务清单

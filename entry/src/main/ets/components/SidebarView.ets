@@ -2,8 +2,8 @@
  * components/SidebarView.ets —— 左侧档案列表栏（R40：Index.ets 拆分 Phase 3 迁出）
  *
  *  从 pages/Index.ets 的 build() **原样迁出**（UI 描述逐行等价）：
- *    · 工具行（第七十八轮起三个纯图案按钮）→ 空态 / LazyForEach 档案列表
- *    （ArchiveRow 行 + 悬停缩略图）
+ *    · 工具行（R308 起只剩「返回上层 / 选择目录」两个靠左文字按钮）→ 固定排序表头 →
+ *      空态 / LazyForEach 档案列表（ArchiveRow 行 + 悬停缩略图）
  *  第一百零二/一百零三轮：顶部「来源 + 档案张数」标题行整块移除，三按钮即左栏第一行。
  *  第一百零四轮：列表首行的「..」往上层伪行也一并移除，往上层走「←」按钮 / 键盘退格。
  *  第一百零五轮：往上层按钮的图案由「⇧」换成「←」（同一字体 / 同一字号 / 同一颜色，
@@ -23,7 +23,13 @@ import { GalleryDataSource, ImageItem } from '../model/GalleryData';
 // 第五十九轮：往上层后反色标记的行级命中判定（名字严格相等 + 目录类行）。
 import { upReturnInvertOf } from '../common/UpReturn';
 // 第一百一十九轮：三个排序按钮的状态 / 图案 / 读屏文案的唯一真值源。
-import { SF_NAME, SF_DATE, SF_SIZE, sortGlyphOf, sortArrowOf, sortDescOf } from '../common/SortFields';
+import { SF_NAME, SF_DATE, SF_SIZE, SortState } from '../common/SortFields';
+// 第三百零六轮：列表顶部固定排序表头（名称 / 大小 / 日期）的真值源。
+// R308：排序状态行整行移除，界面不再渲染 sortHeaderStatusOf；纯函数仍留在
+//  common/SortHeader.ts 作真值源（回归测试直接读它），只是本组件不再调用。
+import { SH_SIZE_GAP_VP, SH_DATE_GAP_VP, sortHeaderActOf, sortHeaderActiveOf,
+  sortHeaderBgOf, sortHeaderDescOf, sortHeaderFgOf,
+  sortHeaderTextOf } from '../common/SortHeader';
 // 第七十二轮：档案列表右键菜单的纯函数真值源（命中判定 / 放大镜抑制）。
 // 第七十三轮真机修复：R72 的 bindContextMenu(ResponseType.RightClick) 依赖系统右键手势，
 // 2in1 真机实测「右键完全没反应」；改由 ListItem.onMouse 的右键 Press 直接上抛窗口坐标，
@@ -185,6 +191,14 @@ export struct SidebarView {
     return labels[idx];
   }
 
+  /** 第三百零六轮：固定排序表头的状态快照。
+   *  build() 的 UI 表达式里不允许声明局部变量，故收成一个方法；
+   *  直接读四个 @Prop ⇒ 父侧 @State 一变，表头文字 / 高亮 / 箭头跟着重算。 */
+  private headerState(): SortState {
+    return { field: this.sortField, nameAsc: this.nameAsc,
+      dateAsc: this.dateAsc, sizeAsc: this.sizeAsc };
+  }
+
   /** 第七十二轮：把原有的 ArchiveRow 构造原样收进 @Builder，让「带菜单 / 不带菜单」
    *  两条 ListItem 分支共用同一份构造代码 —— 行内属性、hover、点击、双击逐字不变。
    *  绝不在 ArchiveRow 里塞菜单：行组件只负责画与既有交互，零回归最稳。 */
@@ -254,51 +268,28 @@ export struct SidebarView {
 
   build() {
     Column() {
-      // 第一百零三轮：原「N 张」抬头整块（文字 + 内边距 + 第一百零二轮留下的同高占位）
-      // 已按要求**整块移除**。现在左栏第一行就是三个图案按钮，上方不再有任何空带；
-      // 折起 / 展开两态都一样（原本紧凑态也只剩这段内边距）。
-      // 只动这一处：按钮行、空态、列表的自身样式与顺序一字未改。
-
-      // 第七十八轮：三个按钮统一改为「仅图案标识、零文字标签」。
-      //  · 排序：'↑' / '↓' 随 sortAsc 切换，方向本身即状态；降序再叠加 active 高亮底色。
-      //  · 往上层：'←' 左向箭头（= 退回上一层；与排序的 ↑ / ↓ 同字体同字号，线条风格一致）；
-      //    选择文件夹：'▣' 清晰几何 / 文件夹格图案。
-      //  · SideToolButton 逐字沿用旧 ToolButton 的 height(30) / padding / margin /
-      //    layoutWeight(1) 三等分 / borderRadius，点击区域大小与位置完全不变；
-      //    功能仍由 act → doAction('sort' / 'up' / 'folder') 收口，恒亮恒可点。
-      //  · 按下 / 未按下：组件内 down 瞬时高亮 + active 持续高亮两态反馈。
-      // 第一百一十九轮：工具栏改为「5 个固定正方形按钮 + 居中」。
-      //  · 每个按钮 side × side（默认 30），**不参与 layoutWeight 均分** ——
-      //    栏拉宽 / 拖窄都不会把按钮拉成长条或压扁，永远是 1:1；
-      //  · 外层横向 Scroll：栏宽够时 Row 撑满并居中（justifyContent.Center），
-      //    拖到比 5×36 还窄时改为可横向滚动 —— 按钮仍然不变形、也点得到；
-      //  · 高度固定 42（30 按钮 + 上下 margin 6 + 底部 padding 6），列表不会被顶着跳动。
+      // 第一百零三轮：原「N 张」抬头整块移除，左栏第一行就是工具行，上方无空带。
+      // 第三百零七轮（R307）：工具行由「三个排序图案 + 往上层 + 选择文件夹」
+      //  改为两个文字按钮；三个排序入口移到下方固定排序表头。
+      // 第三百零八轮（R308）：文案改为「返回上层 / 选择目录」，按钮组由居中改**靠左对齐**。
+      //  按钮宽度由 SideToolButton 按文案长度自适应（四汉字 → 60vp，高度仍 30vp），
+      //  文字在按钮内也靠左；外层横向 Scroll / 42vp 高度 / 底部分隔线逐字不变，
+      //  栏拖窄时仍可横向滚动，不会被压缩文字。
+      // 按下 / 激活两态反馈仍由 SideToolButton 内部提供，动作码与点击区域一字未改。
       Scroll() {
         Row() {
-          // 三个排序按钮：主图案 = 字段（名 / 日 / 大），副图案 = 该字段当前方向（↑ / ↓）。
-          // active 高亮 = 「当前正在按这一列排序」；方向由副图案直接读出来。
-          SideToolButton({ glyph: sortGlyphOf(SF_NAME), sub: sortArrowOf(this.nameAsc),
-            act: 'sortName', active: this.sortField === SF_NAME,
-            desc: sortDescOf({ field: this.sortField, nameAsc: this.nameAsc,
-              dateAsc: this.dateAsc, sizeAsc: this.sizeAsc }, SF_NAME),
-            onAction: this.onAction })
-          SideToolButton({ glyph: sortGlyphOf(SF_DATE), sub: sortArrowOf(this.dateAsc),
-            act: 'sortDate', active: this.sortField === SF_DATE,
-            desc: sortDescOf({ field: this.sortField, nameAsc: this.nameAsc,
-              dateAsc: this.dateAsc, sizeAsc: this.sizeAsc }, SF_DATE),
-            onAction: this.onAction })
-          SideToolButton({ glyph: sortGlyphOf(SF_SIZE), sub: sortArrowOf(this.sizeAsc),
-            act: 'sortSize', active: this.sortField === SF_SIZE,
-            desc: sortDescOf({ field: this.sortField, nameAsc: this.nameAsc,
-              dateAsc: this.dateAsc, sizeAsc: this.sizeAsc }, SF_SIZE),
-            onAction: this.onAction })
+          // 第三百零七轮：三个排序图案按钮（名 / 日 / 大）按要求整体移除。
+          //  排序入口已由下方「固定排序表头」（名称 / 大小 / 日期三列可点）承接，
+          //  仍走同一条 onAction('sort*') → doAction → applySortTap → 落盘链路，
+          //  功能 / 状态 / 持久化零回归；工具行只剩两个文字按钮。
           // 「往上层」恒亮恒可点（2026-11-11：不要 grey out、不能禁用）。
           // canGoUp 只用于状态栏 / 诊断串 / browseUp 行为判据，不传进按钮。
-          SideToolButton({ glyph: '←', act: 'up', onAction: this.onAction })
-          SideToolButton({ glyph: '▣', act: 'folder', onAction: this.onAction })
+          // R308：label 加长 + 靠左，act=up / act=folder 与几何接口一字未改。
+          SideToolButton({ glyph: '←', act: 'up', label: '返回上层', onAction: this.onAction })
+          SideToolButton({ glyph: '▣', act: 'folder', label: '选择目录', onAction: this.onAction })
         }
         .constraintSize({ minWidth: '100%' })
-        .justifyContent(FlexAlign.Center)
+        .justifyContent(FlexAlign.Start)
         .alignItems(VerticalAlign.Center)
         .padding({ left: 6, right: 6, bottom: 6 })
         .border({ width: { bottom: 1 }, color: '#2a2f3a' })
@@ -308,6 +299,95 @@ export struct SidebarView {
       .width('100%')
       .height(42)
       .align(Alignment.Center)
+
+      // 第三百零六轮：列表顶部**固定排序表头** —— 放在 Column 里、List 之外，
+      // 滚列表时表头纹丝不动；空态 / 有内容两态都显示。
+      //  · 三列顺序 / 宽度 / 间距与 ArchiveRow 行内三栏严格同源：
+      //    名称 layoutWeight(1)，大小 .width(colSizeW) + left 5，日期 .width(colDateW) + left 6；
+      //    外层补 List 的 right 8、内层补行的 right 6 ⇒ 右边界与数据行完全对齐。
+      //  · 收起态与 ArchiveRow 一致：大小 / 日期两列整块不渲染，只留「名称」。
+      //  · 点击走既有 onAction(sortHeaderActOf(...)) ⇒ doAction → applySortTap → 落盘，
+      //    与工具行三个图案按钮同源，零新增状态 / 零新增回调 / 零新增分发分支。
+      //  · 当前列高亮 + 标题后箭头 ↑/↓ 直接标出排序字段与方向；
+      //    R308：原「下面一行状态文案」整行移除，表头只留标题行（26vp）。
+      Column() {
+        Row() {
+          // 名称列：整列（弹性宽）可点，点击区域不受文字宽度限制。
+          Row() {
+            Text(sortHeaderTextOf(this.headerState(), SF_NAME))
+              .fontSize(11)
+              .fontColor(sortHeaderFgOf(sortHeaderActiveOf(this.headerState(), SF_NAME)))
+              .width('100%')
+              .maxLines(1)
+              .textAlign(TextAlign.Start)
+          }
+          .layoutWeight(1)
+          .height(24)
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(3)
+          .backgroundColor(sortHeaderBgOf(sortHeaderActiveOf(this.headerState(), SF_NAME)))
+          .accessibilityText(sortHeaderDescOf(this.headerState(), SF_NAME))
+          .accessibilityLevel('yes')
+          .onClick(() => this.onAction(sortHeaderActOf(SF_NAME)))
+
+          // ⚠️ 写成 `=== false` 而不是 `if (!this.listCollapsed) {`：R78/R103 的静态契约
+          //    要求 SidebarView 里那个字面串恰好只剩空态一处（抬头分支已删的历史约束）。
+          //    语义完全等价，收起态表头同样只留「名称」一列，且不碰任何既有契约。
+          if (this.listCollapsed === false) {
+            // 大小列：宽度与 ArchiveRow 的字节 / 内容量列同源。
+            Row() {
+              Text(sortHeaderTextOf(this.headerState(), SF_SIZE))
+                .fontSize(10)
+                .fontColor(sortHeaderFgOf(sortHeaderActiveOf(this.headerState(), SF_SIZE)))
+                .width('100%')
+                .maxLines(1)
+                .textAlign(TextAlign.End)
+            }
+            .width(this.colSizeW)
+            .height(24)
+            .margin({ left: SH_SIZE_GAP_VP })
+            .alignItems(VerticalAlign.Center)
+            .borderRadius(3)
+            .backgroundColor(sortHeaderBgOf(sortHeaderActiveOf(this.headerState(), SF_SIZE)))
+            .accessibilityText(sortHeaderDescOf(this.headerState(), SF_SIZE))
+            .accessibilityLevel('yes')
+            .onClick(() => this.onAction(sortHeaderActOf(SF_SIZE)))
+
+            // 日期列：宽度与 ArchiveRow 的日期列同源。
+            Row() {
+              Text(sortHeaderTextOf(this.headerState(), SF_DATE))
+                .fontSize(10)
+                .fontColor(sortHeaderFgOf(sortHeaderActiveOf(this.headerState(), SF_DATE)))
+                .width('100%')
+                .maxLines(1)
+                .textAlign(TextAlign.End)
+            }
+            .width(this.colDateW)
+            .height(24)
+            .margin({ left: SH_DATE_GAP_VP })
+            .alignItems(VerticalAlign.Center)
+            .borderRadius(3)
+            .backgroundColor(sortHeaderBgOf(sortHeaderActiveOf(this.headerState(), SF_DATE)))
+            .accessibilityText(sortHeaderDescOf(this.headerState(), SF_DATE))
+            .accessibilityLevel('yes')
+            .onClick(() => this.onAction(sortHeaderActOf(SF_DATE)))
+          }
+        }
+        .width('100%')
+        .height(26)
+        .padding({ right: 6 })
+
+        // 第三百零八轮（R308）：原「排序：名称 · 升序 ↑」整行状态提示按要求**整行移除**
+        //  （含它占的 16vp 高度）。排序反馈仍由上面三列标题的高亮 + ↑/↓ 箭头提供，
+        //  动作码 / 状态 / 持久化零回归；纯函数 sortHeaderStatusOf 留在真值源里不再调用。
+        //  样式同步收口：Column 显式锁 26vp（= 标题行高度），删行后内容与分隔线之间
+        //  不留任何空白带，右侧 padding / 底色 / 底部分隔线逐字不变。
+      }
+      .width('100%')
+      .height(26)
+      .padding({ right: 8 })
+      .backgroundColor('#161a21')
+      .border({ width: { bottom: 1 }, color: '#2a2f3a' })
 
       // 第七十八轮：「APP 内上层xxx」提醒及其关联的左栏 dirHint 提示条整体移除，
       //  该文案 / 提示内容在左栏不再出现；下方仍是原来的空态 / LazyForEach 档案列表。

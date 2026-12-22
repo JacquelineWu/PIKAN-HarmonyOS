@@ -1,6 +1,8 @@
 # PIKAN-HarmonyOS · 上下文交接摘要（HANDOFF）
 
-> v6 · 2026-12-17 · 依据 `README.md`（截至 R150）、`git log`（截至 R296 + 文档提交）、`build.sh`、本机 `build-profile.json5` 整理
+> v8 · 2026-12-17 · 依据 `README.md`（截至 R150）、`git log`（截至 R296 + 文档提交）、`build.sh`、本机 `build-profile.json5` 整理
+> v8 变更（新增功能）：**图片浏览时长统计**（暂停/恢复计时）已落地 —— `common/GazeLibrary.ts` 增 `BrowseClock` 状态机（`clockEnter` / `clockPause` / `clockResume` / `clockTick` / `clockCommit`，暂停码 `BCK_*`）+ 状态栏「浏览计时」实时显示 + 面板「当前：…」与每张图片总浏览时长排行；挂点：1s 心跳 `syncBrowseClock`、切后台 `gazePauseForHide`、切图 `gazeSwitchForCur`、文本预览 `gazePauseForClose`。状态、硬性约束及其余断言答案不变。
+> v7 变更（新增功能）：**图案资料库（眼睛停留时长）**已落地 —— `common/GazeLibrary.ts`（纯逻辑）+ `services/GazeLibraryStore.ts`（文件持久化到 `<filesDir>/library/gaze-library.json`）+ 右键菜单「图案资料库」动作行（`PM_ACT_GAZELIB`）。第 4 节指针表补 2 个服务/逻辑文件与 `tests/gazelib.test.mjs`；状态、硬性约束及其余断言答案不变。
 > v6 变更（治本）：仓库 HEAD 的 hash 不再写死——每次文档提交都会变，v5 写死的具体 hash 在提交后立即过期；改为动态指针 `git log -1`，同步修正第 2、8 节与断言表第 8 条。状态、硬性约束及其余断言答案不变。
 > v5 变更（首轮验收发现的指针漂移）：仓库 HEAD 已变为文档提交 `a299e38`（前一条 `4c22281` 同为文档提交），R295 / R296 不再是 `git log` 最新两条；改为按 commit hash 定位（R295=`c4df17a`、R296=`1163d41`），并同步修正第 2、8 节与断言表第 8 条答案。状态、硬性约束及其余断言答案不变。
 > v4 变更：第二步执行包已落地 `docs/TASK-SPLIT-KIT.md`（分组参数、功能域任务、首轮话术、验收清单）；状态、约束与断言答案不变。
@@ -46,8 +48,9 @@
 | 应用标识 | `AppScope/app.json5`（bundleName / 版本号） |
 | HAP 产物 | `entry/build/default/outputs/default/entry-default-signed.hap` |
 | 主源码 | `entry/src/main/ets/pages/Index.ets`（16,942 行单文件，按需读片段，勿整读） |
-| 模块 | `entry/src/main/ets/common/*.ts`（40+ 个） |
-| 真机步骤 | `tests/dirname.test.mjs`（1.4 MB，勿整读） |
+| 模块 | `entry/src/main/ets/common/*.ts`（40+ 个）；2026-12-17 新增 `common/GazeLibrary.ts`（图案资料库纯逻辑） |
+| 服务 | `entry/src/main/ets/services/*.ts`；2026-12-17 新增 `services/GazeLibraryStore.ts`（资料库文件持久化） |
+| 真机步骤 | `tests/dirname.test.mjs`（1.4 MB，勿整读）；`tests/gazelib.test.mjs`（图案资料库回归，Node 直跑） |
 | 稳定知识 | `docs/SPEC.md`（README 稳定章节原文） |
 | 拆分方案 | `docs/README-SPLIT-PLAN.md` |
 | 切任务执行包 | `docs/TASK-SPLIT-KIT.md`（分组参数、5 个功能域任务名与首轮话术） |
@@ -67,6 +70,7 @@
 2. 按**功能域**切分新任务：分组参数、5 个任务名与首轮话术见 `docs/TASK-SPLIT-KIT.md`；归入同一分组并关联项目文件夹，旧任务**归档不删除**，新任务首轮只给本文件。客户端侧建分组 / 建任务 / 归档由用户执行。
 3. 把 1.0 MB `README.md` 换成 `docs/README.slim.md`（执行与回滚见 `docs/README-SPLIT-PLAN.md`），旧内容已按域归档，不丢失。
 4. 每完成一个里程碑更新本文件并升版本号，状态变更时同步改断言表答案，保持常量级篇幅。
+5. 图案资料库（2026-12-17，v7 新增）：数据在应用沙箱 `<filesDir>/library/gaze-library.json`；右键菜单「图案资料库」打开查看/管理面板（删除/清空/排序）。若后续要接真实眼动传感器，只需替换 `common/GazeLibrary.ts` 中「视线目标」的采集口径，其余（累计/离开保存/持久化/管理）复用。
 
 ## 7. 冷启动验证断言表
 

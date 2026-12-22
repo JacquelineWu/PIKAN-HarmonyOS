@@ -76,6 +76,31 @@ import { baseName, dirDisplayName, stripTrailingSlash, parentDirOf,
   UpParentIndex, cachedUpIndexOf, cachedUpLandsAt,
   cachedUpPreferredParentOf, cachedUpPreferredCandidates,
   mergeExploreNames, exploreBaseOf, exploreSiblingNamesOf } from '../common/DirName';
+// 第三百一十轮：缓存目录「日期 / 大小」元数据与「缓存是否有更新」判据（独立 key）。
+import { DirMetaEntry, DM_MAX_ENTRIES, DM_MAX_CHARS, DM_CACHE_NONE, DM_CACHE_FRESH,
+  DM_CACHE_STALE, encodeDirMetaText, decodeDirMetaText, dirMetaSizeOf,
+  dirMetaMtimeOf, dirMetaFromRows, dirMetaMergeOf, dirMetaChangedOf,
+  dirCacheStateOf, dirCacheHintOf } from '../common/DirMetaCache';
+// 第三百一十一轮：目录「内含档案数量」持久化缓存（编码 / 名字签名 / 复用·续期·重扫计划）。
+// 与 R64 会话内 TTL 缓存互补：磁盘那份跨会话有效，签名一致时 TTL 到期只续期不重列举。
+import { DccEntry, DCC_MAX_ENTRIES, DCC_MAX_CHARS, DCC_VERIFY_MAX_MS,
+  DCC_REUSE, DCC_TOUCH, DCC_RESCAN, DCC_RESUME_KEEP, DCC_RESUME_VERIFY,
+  DCC_RESUME_DROP, dccSigForCountOf, dccEntryOf,
+  encodeDccText, decodeDccText, dccMergeOf, dccPlanOf, dccTouchOf,
+  dccInvalidateOf, dccScanWriteOf, dccToSessionOf, dccHintOf,
+  dccVerifyWantedOf, dccResumeOf } from '../common/DirCountCache';
+// 第三百一十二轮：应用缓存的持久化长期存储 / 命中账本 / 100MB 回卷（独立 key）。
+// 把 R42「只存内存、退出即丢」的目录整表 LRU 变成跨会话可恢复的缓存，
+// 状态栏显示累计命中次数与当前占用量，超限自动回卷到稳定状态。
+import { AcEntry, AcRow, AcLedger, AcRoll, AC_LIMIT_BYTES, AC_MAX_CHARS,
+  AC_SAVE_MAX_CHARS, AC_MAX_ENTRIES, AC_MAX_ROWS, AC_OK, AC_ROLL, acEntryOf, acRowOf,
+  acEncodeTextOf, acDecodeTextOf, acLedgerOf, acMergeOf, acHitOf,
+  acBytesOf, acPlanOf, acRolloverOf, acStatTextOf, acRollHintOf } from '../common/AppCache';
+// 第三百一十四轮：目录计数扫描的「快且稳定跑完」调度真值源（候选并发 / 有限并发批次 /
+// 幂等结算 / 公平轮转 / 超时重试时刻），零 SDK 零 IO，编译期不碰磁盘。
+import { DCS_CAND_MAX, DCS_PARALLEL, DCS_CLAIM_END,
+  dcsCandOf, dcsWorkerCountOf, dcsClaimOf, dcsDoneOf, dcsSettledOf,
+  dcsSettleOf, dcsPickOf, dcsNextCursorOf, dcsRetryAtOf } from '../common/DirCountScan';
 // 第三十六轮：用户主动「往上层」的真实全量列举决策（跨同层候选、不 early break）。
 import { upFullExploreWanted, upExploreFormsOf, upExploreCapOf,
   upExploreNeedFallback } from '../common/DirName';
@@ -129,7 +154,8 @@ import { SPLIT_DIVIDER_W,
   splitStatusOf, splitResetOf, splitActiveOf } from '../common/SidebarSplit';
 // 第一百一十九轮：三个排序按钮的状态机 / 图案 / 文案的唯一真值源。
 import { SF_NAME, SF_DATE, SF_SIZE, SortState, sortFieldOf, sortAscFor,
-  sortAfterTapOf, sortStatusOf } from '../common/SortFields';
+  sortAfterTapOf, sortStatusOf, sortAscBitsOf, sortStateFromBits,
+  SORT_ASC_BITS_DEFAULT } from '../common/SortFields';
 // 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
 import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnMoveWrapOf, tnSelAfterRemoveOf,
   tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
@@ -241,9 +267,10 @@ import { TSB_CHROME_H_VP, textViewportHOf,
 import { DC_PENDING, DC_FAIL, DC_LABEL_PENDING, DC_TTL_DEFAULT_MS,
   DC_IDLE_MS, DC_SCAN_PER_TICK, DC_SCAN_TIMEOUT_MS, DC_CACHE_MAX,
   DC_ENTRY_CAP, DC_SCAN_GO, DirCountEntry, dcTtlClampOf, dcRefreshTickOf,
-  dcIdleOf, dcAppIdleOf, dcScanActionOf, dcCountOf, dcImageCountOf,
-  dcStateOf, dcEntryLabelOf, dcNeedRescanOf, dcEvictCountOf,
-  dcTtlHintOf, dcTtlLabelOf } from '../common/DirCount';
+  dcIdleOf, dcCountOf, dcImageCountOf,
+  dcStateOf, dcEntryLabelOf, dcNeedRescanOf, dcEvictCountOf, dcExpiredOf,
+  dcLabelsChangedOf, dcAutoScanDueOf, dcScanGateOpenOf, DC_AUTO_SCAN_MAX_MS,
+  DC_INPUT_MARK_MIN_MS, dcTtlHintOf, dcTtlLabelOf } from '../common/DirCount';
 // 第六十七轮：放大镜高质量显示的关键参数 / 能力分级 / AA 档决策真值源（零 SDK / 零 IO）。
 // 画质档位只由「逻辑倍率」（与设备密度解耦）决定，密度只进像素预算 ⇒ 跨 DPI 一致；
 // 系统 native 级 AA 缩放的护栏（倍率 / 总像素 / 长边 / 稳定阈值 / 真实增益）全在这里。
@@ -293,6 +320,7 @@ import { FC_ACT_OPEN, FC_ACT_DETAIL, FC_ACT_REVEAL, FC_ACT_COPY_PATH, FC_ACT_COP
 // 第一百零七轮：菜单改为「1 个动作 + 4 个滑动开关」，本文件只负责渲染与接线。
 import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_ACT_FACEBOX,
   PM_ACT_FITW, PM_ACT_FITH, PM_ACT_FITAUTO, PM_ACT_FITONE, pmFitActOf,
+  pmZoomSelOf, pmFitOfAct,
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY,
   PM_MENU_W, PM_MENU_ITEM_H, PM_MENU_TITLE_H, PM_MENU_PAD_V, PM_MENU_PAD_H,
   PM_SWITCH_W, PM_SWITCH_H, PM_SWITCH_GAP,
@@ -303,8 +331,13 @@ import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SR, PM_ACT_SLIDE, PM_ACT_FULL, PM_AC
   pmRightHitOf, pmMenuHeightOf, pmMenuPosOf, pmMenuVisibleOf,
   pmMenuTitleOf, pmStatusOf,
   PM_ACT_NAME, PM_ACT_FIT, PM_ACT_LOUPE, PM_FIT_CONTAIN, PM_FIT_HEIGHT, PM_FIT_WIDTH,
-  pmFitOf, pmFitImageFitNameOf, pmFitLabelOf
+  pmFitOf, pmFitImageFitNameOf, pmFitLabelOf,
+  PM_ACT_GAZE
 } from '../common/PictureMenu';
+// 第三百一十轮：右键菜单「浏览统计」总开关的真值源（脏值归一 / 状态文案 / 闸门判据）。
+import { GAZE_STATS_DEFAULT, GAZE_STATS_OFF_CLOCK, gazeStatsNormalizedOf,
+  gazeStatsTickWantedOf, gazeStatsWriteWantedOf, gazeStatsClockTextOf,
+  gazeStatsStatusOf, gazeStatsOffHintOf } from '../common/GazeToggle';
 // 第一百三十轮：适配方式的几何真值源（单页 / 并排同一套判据）。
 // 第一百三十二轮：下拉菜单及其配置已整块移除，这里只保留适配几何。
 // 第一百三十六轮：档案名标签的落点计算（可见区内、随尺寸/缩放重算）。
@@ -317,1044 +350,59 @@ import {
 // 第一百零六轮：底部状态栏「快捷键总表」唯一真值源（纯常量 + 拼串）。
 import { shortcutHintsTextOf } from '../common/Shortcuts';
 
-/** 第二十轮：根组件焦点 id。真全屏 / 退出全屏会重建布局，窗口管理器也可能收走焦点；
- *  .defaultFocus(true) 只在首次构建生效，焦点一丢，之后所有按键（含 ESC）都到不了 onKey。
- *  进出全屏后用 focusControl.requestFocus(ROOT_FOCUS_ID) 把焦点抢回来。 */
-const ROOT_FOCUS_ID: string = 'heicRootKeys';
-/** 第二十轮：全屏切换后重聚焦的延时（ms）。等 ArkUI 完成整块布局重建再请求焦点，
- *  太早时根组件还没挂上新 id，requestFocus 会静默失败。 */
-const ESC_REFOCUS_DELAY_MS: number = 120;
-/** 第二十一轮：常显在右下角缩放角标的构建标记 —— 从截图一眼确认装的是不是新包。 */
-const ESC_BUILD_TAG: string = 'R296';
-/** 第二十三轮订正：**恢复 true**。
- *  R22 实机关掉本开关后截图变成 `full=T · win=T · keys=0` —— 连「第一次 ESC
- *  返回普通模式」都消失了；对比 R21（本开关 true）的 `full=F` 可证：系统消费首次
- *  ESC 时会让窗口退出沉浸、产生 windowStatusChange，APP 才能同步回普通态。
- *  而 R22 关掉后 keys 依然为 0，说明「关闭系统沉浸能让 ESC 变普通按键」的推测
- *  不成立 —— ESC 被系统窗口管理器全局消费，与是否沉浸无关。故恢复 true 以保留
- *  首次 ESC 可返回的行为，退出问题改由 inputConsumer 通道 + 应用内退出按钮解决。
- *  改回 false 可复现 R22 的纯应用内全屏行为（可逆开关）。 */
-const USE_SYSTEM_IMMERSIVE: boolean = true;
-/** 抢焦点重试：PC 上窗口键盘焦点可能晚于页面首帧才到位，前几秒持续重试。 */
-const FOCUS_RETRY_MS: number = 350;
-const FOCUS_RETRY_MAX: number = 12;
-/** 第二十一轮：天然可聚焦的 Button 锚点 id。Column / Stack 布局容器在 PC 上即使
- *  .focusable(true) 也未必真能拿到键盘焦点，Button 一定可以。 */
-const KEY_FOCUS_ID: string = 'heicKeyFocusAnchor';
-/** 窗口状态监听注册重试：mainWindow 由 EntryAbility 异步缓存，需要等就绪。 */
-const WIN_STATUS_RETRY_MS: number = 200;
-const WIN_STATUS_RETRY_MAX: number = 12;
-/** terminateSelf 后窗口仍在时的 destroyWindow 兜底延时。 */
-const QUIT_FALLBACK_DELAY_MS: number = 400;
+// 2026-12-17：图案资料库（眼睛停留时长）—— 纯逻辑真值源 + 文件持久化服务。
+// 右键菜单「图案资料库」动作行 → 查看面板（累计排行 / 最近更新 / 删除 / 清空）。
+// 「视线停留」= 页面前台且预览图有上屏图源的时间（1s 心跳累加；空闲不计、暂停不计），
+// 本机 SDK 无眼动 API（HANDOFF 第 5 节已否决方案口径），详见 common/GazeLibrary.ts 头注释。
+import { GazeRecord, GazePanelSnapshot, GazeStats, GAZE_TICK_MS,
+  gazeIdOf, gazeNameOf, addRecord, findRecordById, findRecordByUri, clockCommit, sortLibrary, removeRecord, clearLibrary,
+  statsOf, buildPanelOf, panelTruncHintOf, panelStatusOf, statsLineOf, formatDwell,
+  formatGazeTime, newGazeSession, sessionEnter, sessionTick, sessionLeave,
+  sessionActiveOf, idleOf, deltaOf, GAZE_PANEL_MAX, GR_OK, GazeSession,
+  BrowseClock, BrowseStatsSnapshot, newBrowseClock, clockEnter, clockPause, clockResume,
+  clockTick, clockShownMs, clockLineOf, clockStatusOf, formatClock,
+  buildBrowseStatsOf, browseStatLineOf,
+  BCK_NONE, BCK_ACTIVE, BCK_HIDDEN, BCK_CLOSED, BCK_SWITCHED } from '../common/GazeLibrary';
+import { GazeLibraryStore, gazeLibraryStore, gazeStoreHintOf,
+  GazeLoadOutcome, GazeStoreResult } from '../services/GazeLibraryStore';
+import { PM_ACT_GAZELIB } from '../common/PictureMenu';
 
-/** 版本号（与 AppScope/app.json5 的 versionName 保持一致），用于窗口标题栏。
- *  Win64 版 3ea7419 起标题栏带版本号；鸿蒙没有「读取程序集版本」的等价物，故用常量。 */
-const APP_VERSION: string = '1.0.7';
-/** 「往上层」目录层级导航的诊断标记（仅用于右下角诊断串截图辨认新旧包，
- *  不是版本号，不改 AppScope/app.json5）。旧包诊断串里是 anchors/stack，新包是 up4/L 层级。 */
-const UP_NAV_TAG: string = 'up4';
-/** 「启动恢复上次相片」的诊断标记（也不是版本号）。状态栏出现 rs1 即表示装的是新包。 */
-const RESUME_TAG: string = 'rs1';
-/** 「恢复名单降级为只读」的诊断标记（也不是版本号）。
- *  2026-11-11 实机反馈：重开后名单在、图片白、按钮与列表点不动。根因是快照 uri 的
- *  逐 URI 授权在重启后失效，恢复链却照常对这批死 uri 跑预载/补体积/对开探测，
- *  几百次同步跨进程调用把主线程打满。状态栏/提示卡片出现 ro1 即表示装的是带此修复的新包。 */
-const RESTORE_TAG: string = 'ro1';
-/** 恢复前最多探几张 uri 判断授权是否还在。⚠️ 必须保持很小：
- *  每次 fs.openSync 对失效授权 uri 都是一次同步跨进程调用，批量探测会把主线程打满。 */
-const RESTORE_PROBE_LIMIT: number = 3;
-/** 「目录 URI 持久授权」的诊断标记（也不是版本号）。实机诊断串出现 p1 即带此功能。 */
-const PERSIST_TAG: string = 'p1';
-/** 「恢复后重建往上层目录层级」的诊断标记（也不是版本号）。
- *  2026-11-11 第三次实机反馈：p1 后重开能出图了，但「往上层」仍按不动 ——
- *  因为恢复链只把原始目录 URI 拿去 activate，没回填 browseBase。出现 uc1 即带此修复。 */
-const UP_CTX_TAG: string = 'uc1';
-/** 「往上层改为 APP 内清单」的诊断标记（也不是版本号）。
- *  2026-11-11 第四次实机反馈：点「往上层」会弹出系统选择目录 dialog，不是原意；
- *  原意是在 APP 内显示上层档案目录 / 档案清单。出现 ul1 即带此修复。 */
-const UP_LIST_TAG: string = 'ul1';
-/** 启动激活持久授权最多等多久（ms）。activatePermission 是跨进程调用，
- *  必须有超时兜底，否则系统服务挂住时恢复链永远不往下走、界面停在空态。 */
-const PERSIST_ACTIVATE_MS: number = 1500;
-/** 第四十四轮：NAS / 网络目录重启后首次访问可能 13900002（挂载 / 授权未就绪）。
- *  列举全败且末次错误是 ENOENT 时按此节奏重试（毫秒），重试前静默重推持久授权。 */
-const NAS_RETRY_DELAYS: number[] = [600, 1800];
-/** 上面这个超时的硬上限：防止以后有人把它调成几十秒，变相把恢复拖回启动关键路径。 */
-const PERSIST_TIMEOUT_MAX_MS: number = 3000;
-/** 「启动恢复进入上次目录」的总预算（ms）。从排程恢复那一刻起算：
- *  activatePermission(1500ms) + 读快照 + 探测 uri + 建列表都要在预算内完成并真正出图，
- *  否则（NAS 不可达 / 授权失效 / 系统服务挂住）不再继续尝试，直接打开选择文件夹。 */
-const RESTORE_ENTER_TIMEOUT_MS: number = 3000;
-/** 上述预算的诊断标记：状态栏/诊断串出现 et1 即表示装的是带超时收口的新包。 */
-const ENTER_TAG: string = 'et1';
-/** 第十轮诊断标记：状态栏 / 诊断串出现 ff1 即表示「遇到问题立即放弃」已生效。 */
-const FF_TAG: string = 'ff1';
-/** 一次 persist / activate 最多带几个 policy。**恒为 1**：只授权 picker 返回的原始
- *  目录 URI，绝不把快照里几百条拼出来的子文件 uri 塞进去（批量跨进程调用 = 冻结源）。 */
-const PERSIST_POLICY_LIMIT: number = 1;
-/** 预览区底色：Win64 版 c42d92b 起由近黑 #0a0b0d 改为中灰 #5F5F5F —— 看竖图 / 白底扫描件时
- *  更容易判断图片边界，也不至于把暗部细节和背景混在一起。想回深色改回 '#0a0b0d' 即可。 */
-const CANVAS_BG: string = '#5F5F5F';
-/** 第一百二十五轮：并排预览两页底部的档案名条（每条只写**自己那一张**的名字）。 */
-/** 第一百三十七轮：人脸框样式（空心正方形、浅色描边，压亮 / 暗图都清楚）。 */
-/** 人脸检测**算法版本**（诊断串里的 R1xx 由 ESC_BUILD_TAG 管，这里是检测链路自己的版本）。
- *  任何一次改动「送检图生成 / 尺寸选择 / 过滤阈值 / 送检图的图源」都必须 +1
- *  —— 它参与 faceCache 的 key，让旧结果整体失效。
- *
- *  版本履历（改过就记一笔，避免再犯 R162/R163 那种「改了算法但缓存还命中」的坑）：
- *    1 → 初版
- *    2 → 阶梯放大（R144）
- *    3 → 送检图重编码 / 目标尺寸重建（R145~R150）
- *    4 → R162 修「空 ArrayBuffer 建出全黑图」+ R163 修「送检图取错张」
- *    5 → R164 送检图落盘核对 + 诊断串带图名（本次）
- */
-const FACE_ALGO_VER: number = 6;
-/** 第二百六十七轮：**临时诊断开关** —— 跳过人脸结果缓存，每次都重新推理。
- *  目的：判定"回卷后绿框错位"是否由**缓存串图**引起。
- *    · 打开后若错位消失 ⇒ 缓存 key / 命中判据有问题；
- *    · 打开后仍错位 ⇒ 换算路径的问题（与缓存无关）。
- *  排查完改回 false。 */
-const FACE_CACHE_DISABLED: boolean = false;
-/** 第一百六十七轮：人脸框层渲染自检锚点（页框左上角画品红圆点）。
- *  排查「有框数据但看不见」时置 true；确认后置 false。 */
-const FACE_DEBUG_DOT: boolean = false;
-const FACE_BOX_BORDER_W: number = 2;
-const FACE_BOX_COLOR: string = '#00E5A0';
-const FACE_BOX_RADIUS: number = 2;
-const SPREAD_NAME_H: number = 22;          // 文字行高（仅用于布局占位，不再画底色）
-const SPREAD_NAME_FONT: number = 11;       // 字号
-const SPREAD_NAME_FG: string = '#dfe5f0';
-// 第一百二十六轮：名条**不再有底色**，直接叠在图上。
-// 没了底色就只剩文字本身的对比度 —— 用一圈深色描边把亮图 / 白页压住，
-// 比「半透明底板」更轻、更贴图（文字视觉上直接浮在画面底部）。
-const SPREAD_NAME_STROKE: number = 3;      // 描边宽度
-const SPREAD_NAME_STROKE_COLOR: string = '#000000';
-const SPREAD_NAME_PAD_X: number = 8;       // 左右内边距
-/** 第一百二十八轮：名字改到**左上角**，距图片上边 / 左边各 0.5mm。
- *  项目沿用「1mm ↔ 1vp」口径（见 README「关于 1mm」），0.5mm = 0.5vp。
- *  这个值只出现在 position 里，与 zoom / 窗口尺寸无关 ⇒ 相对图片位置恒定。 */
-const SPREAD_NAME_INSET_MM: number = 0.5;
-/** 名字最多两行：第一行放不下就换行，两行还放不下才省略号（遮挡面积上限）。 */
-const SPREAD_NAME_MAX_LINES: number = 2;
-/** 第一百三十六轮：标签宽度上限（vp）。原来「页宽 − 内缩 − 右留白」在竖图并排时
- *  几乎等于整页宽，长名字会横跨整张图；改为「页宽上限」与「按字号估算的一行
- *  文字宽度」两者取小 —— 既能换行，又不会盖住大半个画面。
- *  第二百八十八轮：**不再参与宽度计算**（估算宽偏小导致过早换行，见 nameSpotOf）；
- *  仅保留常量与 nameTextWOf 供回归引用。 */
-const SPREAD_NAME_MAX_W_VP: number = 220;
-/** 每个字符的宽度估算系数（中文 ≈ 1em、西文 ≈ 0.55em；取偏大值宁可早换行）。 */
-const SPREAD_NAME_CHAR_EM: number = 0.92;
-/** 右侧留白：标签宽度 = 页宽 − 两侧内缩 − 这个值，不横跨整张图。 */
-const SPREAD_NAME_RIGHT_GAP: number = 12;
-/** 缩放角标的口径：true = 相对「原图像素」的倍率（100% = 1:1，与 ACDSee / Photoshop 一致）；
- *  false = 相对「适应窗口」的倍率（旧行为，适应窗口时显示 100%）。 */
-const ZOOM_PCT_RELATIVE_TO_PIXEL: boolean = true;
-/** 右下角「目录诊断串」显示开关（2026-11-11 用户要求：预览右下角只显示
- *  「缓存数量」与「缩放百分比」两项）。默认 false = 完全不画诊断行。
- *  需要实机截图排查时临时改成 true 即可：diagLine 的赋值逻辑全部保留，
- *  不改任何业务流程、不用重新加代码。 */
-const SHOW_DIAG_BADGE: boolean = false;
-/** 第二十五轮：ESC 排查诊断层的**运行时**总开关（默认关闭 = 正式版干净界面）。
- *  与编译期的 SHOW_DIAG_BADGE 不同，此开关在 APP 内随时可切：
- *  `Ctrl+D` 或单击右下角缩放百分比。打开后一次性显示构建标记 /
- *  full win keys dsp hk wf / ESC# 链路 / 焦点结果 / 通道计数 /「退出 APP」按钮，
- *  供回归复查截图；关闭时右下角只剩缩放百分比。
- *  纯 UI 状态，不触碰 ESC 分派 / 焦点 / 窗口形态，零回归风险。 */
-const DIAG_OVERLAY_DEFAULT: boolean = false;
-/** 左栏是否隐藏以 . 开头的档案名 / 目录名（Win64 4600bcc） */
-const HIDE_DOT_FILES: boolean = true;
-/** 是否启用「竖图对开」（连续两张竖图左右并排）。对应 Win64 6347756。
- *  关掉它 = 永远单页显示，翻页 / 预载逻辑完全不变。 */
-const SPREAD_PORTRAIT: boolean = true;
-/** 当前目录的变动自检间隔（ms）。鸿蒙 SDK 26 没有 @ohos.file.fileObserver，
- *  没法挂 inotify 式的文件系统监听，只能退化为「定时比对目录 mtime」；
- *  检测到变化后去抖重扫，并保持当前张不闪（Win64 2bcbbb1 的变形实现）。 */
-const DIR_POLL_MS: number = 1500;
-/** 第四十六轮：mtime 探测的异步 stat 超时（毫秒）。NAS 中途掉线 / 休眠时一次
- *  stat 能挂很久 —— 异步化后用 race 兜底，超时按「本轮没探到」处理，绝不冻结 UI。 */
-const MTIME_STAT_TIMEOUT_MS: number = 3000;
-/** 第四十七轮：对开右页解码失败的重试节奏（毫秒）。大 JPG 目录**首次**打开时，
- *  右页解码与预载链并发争内存，可能一次性失败（OOM）/ IO 超时；旧版直接留空且
- *  uri 进 failed 黑名单 → 右页整个会话空白（右页刻意不做 uri 兜底，无任何自救）。
- *  这里按节奏补试：通常第一次重试就能命中预载链刚解好的缓存（decodeTo 复用路径，
- *  零解码）；真解不开的坏文件快速失败两次后放弃，不无限重试。 */
-const RIGHT_PAGE_RETRY_DELAYS: number[] = [600, 1800];
-const DIR_RESCAN_DEBOUNCE_MS: number = 900;
-/** 第五十六轮：返回 APP 时若恰有在途操作，最多延后重试几次、每次间隔多久。
- *  既不抢占用户操作，也不让「返回后自动同步」被一次瞬时忙状态永久吞掉。 */
-const RESUME_REFRESH_RETRY_MS: number = 400;
-const RESUME_REFRESH_RETRY_MAX: number = 3;
-/** 第五十七轮：冷启动补刷 —— 恢复链可能走满 900ms 定时器 + 3s 看门狗，
- *  重试窗口要盖得住；只在「恢复链尚未收口 / 在途操作」这类可恢复等待态重试，
- *  用户已动手 / 只读名单态 / 已消费资格一律不重试。 */
-const BOOT_REFRESH_RETRY_MS: number = 400;
-const BOOT_REFRESH_RETRY_MAX: number = 12;
-/** 刷新来源：切后台返回（R56）/ 冷启动重启（R57）—— 只影响状态栏文案，
- *  两条链共用同一段真实列举与状态对账执行体。 */
-const RESUME_SCENE_BACK: number = 0;
-const RESUME_SCENE_BOOT: number = 1;
-
-/** 第九十三轮：全屏切换后的「画布信任窗」——这段时间内禁止根容器反推覆盖实测画布。
- *  进出全屏时 root 与 preview 两个 onAreaChange 必然错帧，反推值会偏小（实测 1490×978 → 1470×941），
- *  而预览 Stack 的实测值才是真值。 */
-const CANVAS_ROOT_TRUST_MS: number = 1500;
-/** 第九十三轮：判「画布缩小是否与根同幅」的容差（vp）。小于它视为一致（像素取整 / 滚动条抖动）。 */
-const CANVAS_SHRINK_TOL_VP: number = 2;
-/** 第九十一轮：退出全屏后第二次画布采样的延迟（晚于 260ms 的落定、早于用户感知「稳定」）。 */
-const FULL_EXIT_SAMPLE_MS: number = 1500;
-/** 第九十五轮：F 键切换全屏的连按去抖窗口（ms）。
- *  按住 F 时系统会连发 Down（每次都是新 KeyEvent 对象，跨通道同对象去重拦不住），
- *  而 setFull 里的窗口 API 是异步的 —— 没有这层会把全屏刷成频闪、并出现
- *  「状态位已翻、窗口还在过渡」的错位。250ms 既能吃掉连发与同帧双通道回声，
- *  又不会挡掉用户有意的一下一按。注意：**只有 F 走这个去抖**，
- *  ESC / F11 / 双击仍立即响应（ESC 最忌讳被吞）。 */
-const FULL_TOGGLE_GUARD_MS: number = 250;
-/** 第十四轮：预览图放大镜 —— 直径由 3cm 翻倍到 6cm（1vp = 1/160 inch，故约 378vp）、
- *  局部放大仍是 3 倍。直径取 InteractionPlan.LOUPE_CM_14 单一真值来源，避免魔数漂移。
- *  左右并排两页各挂一层、按 pane 独立判定；全屏态同样保留；模式切换时统一复位。
- *  移入显示、移出立即隐藏、边缘夹界不空白。 */
-const LOUPE_CM: number = LOUPE_CM_14;
-const LOUPE_ZOOM: number = 3;
-const LOUPE_D_VP: number = loupeDiameterVp(LOUPE_CM);
-/** 第十七轮：密度比兜底基准（读不到 display 时 1vp ≈ 1px，与屏幕 dpi 解耦）。
- *  真实密度由 loupeDensityOf() 懒读 display.getDefaultDisplaySync().densityPixels
- *  并经 loupeDensityRatioOf 归一化；有效放大倍率 = LOUPE_ZOOM × 主视图 zoom × 真实密度。 */
-const LOUPE_DENSITY_RATIO: number = 1;
-/** 第十六轮：重采样目标解码边上限（防止超大画布 ×3 放大把解码分辨率推到失控）。
- *  第十七轮：作为 loupeResampleEdge2Of 的 cap，并额外夹到原图长边 ——
- *  decodePx 的 desiredSize 只能降采样不能升采样，请求超过原图边毫无意义。 */
-const LOUPE_RESAMPLE_MAX_EDGE: number = 8192;
-/** 第十六轮：解码边稳定阈值 —— 相邻两档目标边差小于该值就不重解，性能稳定。 */
-const LOUPE_RESAMPLE_STABLE_MIN_DELTA: number = 64;
-/** 第十七轮：重解码「真实像素增益」阈值 —— 目标边相对主视图解码边的提升不足该值时
- *  跳过重解码（小图 / 原图分辨率不足时补不出像素），省一次解码与一张大图内存。 */
-const LOUPE_RESAMPLE_MIN_GAIN: number = 96;
-// 第十六轮 400ms 时间冷却、第十八轮 pendingSystemEcho（一次性补发标志）均已废除：
-// 两者本质都是对「系统补发 ESC」的错误猜测。实机真全屏首次 ESC 由系统消费后并不补发给
-// APP，补发标志不会被任何事件消费，反而把用户主动的第二次 ESC 误吞 →「第二次 ESC 无响应」。
-// 第十九轮定稿：escActionByState 严格只按 fullscreen 两态分派，不依赖任何时间窗 / 瞬时标志，
-// shouldArmSystemEcho 恒不置位，pendingSystemEcho 恒 false。
-/** 第七十七轮：左栏展开 / 收起宽度、三列宽度**全部改为 adaptive**。
- *  · 已移除 LIST_W=280 / LIST_MAX_W=900 / LIST_COLLAPSED_W=224 /
- *    listWidthForNames 固定开销 226 等一切预设 / 固定宽度限制；
- *  · 展开宽 / 收起宽 / 大小列 / 日期列都由 common/AdaptiveColumn.ts 的
- *    acLayoutOf(容器宽, 档案名内容, 大小列内容) 按「内容长度 + 容器尺寸」实时推出；
- *  · 窗口 resize（根 Stack 的 onAreaChange）会重算一次，列宽随容器动态伸缩。
- *  第一百零八轮：再叠一层「用户手工拖宽」—— 见 common/SidebarSplit.ts，
- *  用户没拖过（sidebarUserW = 0）时仍逐字走上面的自适应。 */
-const SPLIT_W: number = SPLIT_DIVIDER_W;   // 分隔条宽度（不是档案列表列宽）
-/** 第一百零九轮：拖拽手感参数。
- *  · SLOP：PanGesture 的识别阈值 —— 位移不到它就算「点按」（按钮 click 生效）；
- *          够到它就进入拖动，并压掉这次 click。**点按与拖动的唯一分界线**。
- *  · CLICK_TOL：拖动结束时的写盘闸门 —— 位移不超过它视为「点了一下」，不写盘。 */
-const SPLIT_DRAG_SLOP: number = 4;
-const SPLIT_CLICK_TOL_PX: number = 3;
-/** 第一百一十七轮：按钮里那枚三角形图标的尺寸。
- *  宽度沿用原字形宽 10vp；高度 = 原字号的 **3 倍**（10 × 3 = 30vp），用户要求只加高不加宽。 */
-const SPLIT_ICON_W: number = 10;
-const SPLIT_ICON_H: number = 30;
-
-const MIN_SCALE: number = 0.05;
-const MAX_SCALE: number = 16.0;
-const SLIDE_INTERVAL: number = 3000;
-/** 第九十九轮：图像超分的调用超时（ms）。超分是 NPU 推理，正常几百毫秒；
- *  2.5s 还没回来就认定这拍不走超分，立刻用原图渲染（画面绝不等 AI）。 */
-const SR_TIMEOUT_MS: number = 2500;
-/** 第二百二十二轮：**强制超分**（诊断开关）。
- *  置 true 时**忽略判据**，任何图都送进推理 —— 用来单独验证
- *  「Core Vision Kit 在本机能不能出图」，排除判据干扰。
- *  ⚠️ 验证完必须改回 false，否则每张图都会跑一次重推理（费电、切图变慢）。 */
-const FORCE_SR: boolean = false;
-/** 第二百二十四轮：**超分产物缓存预算**。
- *  单张竖图产物可达 4096x2304 RGBA ≈ 36MB（R224 加了 SR_MAX_OUT_EDGE 闸门后封顶 4096），
- *  这里留 256MB ≈ 7 张，超出按 LRU 淘汰最旧的。
- *  与预载预算（PRELOAD_MAX_BYTES = 1GB）分开计，互不挤占。 */
-// 第二百六十三轮：**256MB → 2GB**（需求明确：缓存总上限 2GB）。
-//  超限由 srCachePut 内的 LRU 按插入顺序从旧到新淘汰，直到装得下。
-//  ⚠ 只缓存 PixelMap（不写盘），2GB 是进程内预算；设备内存紧张时
-//    仍受系统约束，srCachePut 对"单张就超预算"的情况会直接拒收。
-const SR_CACHE_MAX_BYTES: number = 2 * 1024 * 1024 * 1024;
-/** 后台预跑：每张之间的让出间隔（ms）。给主线程留出响应时间，
- *  避免连续推理把切图 / 滚动拖卡。 */
-const SR_QUEUE_YIELD_MS: number = 120;
-/** 第二百四十三轮：用户操作后多久内**不推进后台超分队列**（让路给预览）。
- *  只延后不取消：用户停手后队列自动续上，进度不丢。 */
-const SR_QUEUE_USER_IDLE_MS: number = 600;
-/** 第二百五十六轮：进入目录后，等多久再自动跑批量超分。
- *  刚进目录时 items 还在陆续就位、预览也在解码，立刻扫描会漏图并抢 IO。 */
-const BATCH_AUTO_DELAY_MS: number = 1200;
-/** 第二百六十四轮：**自动超分的分辨率门槛**（长边，像素）。
- *
- *  语义（用户明确要求）：**长边达到或超过门槛的图片，跳过自动超分**。
- *  与"显示需求 needEdge"是两件事 ——
- *    · needEdge  是"屏幕这一刻需要多少像素"，随窗口 / 缩放变化；
- *    · 门槛      是"这张原图本身够不够清晰"的固定标准，与窗口无关。
- *  原图长边 ≥ 门槛 ⇒ 本身已经是高清图，再超分只是白白耗电，直接跳过。
- *  改这一个值即可调整门槛（批量侧同值，见 BATCH_SR_DEFAULTS.minEdge）。 */
-const AUTO_SR_MIN_EDGE: number = SR_AUTO_GATE_EDGE;
-/** 第二百八十一轮：**预超分下一张**的延时（ms）。
- *  当前张上屏 / 超分完成后，稍等一会儿再在后台超分 cur+1 ——
- *  给当前张的 UI 稳定、给用户可能的快速连翻留出"不白算"的窗口。 */
-const PRE_SR_NEXT_DELAY_MS: number = 600;
-/** 第九十六轮：幻灯片交叉淡化的总时长与每步间隔（步数真值源在 common/SlideFade.ts）。
- *  420ms：短于 3s 间隔的 1/6，用户读完一张的时间不受影响；又足够长到「看得出是淡入淡出」
- *  而不是「跳一下」。 */
-const SLIDE_FADE_MS: number = 420;
-const SLIDE_FADE_TICK_MS: number = slideFadeTickMsOf(SLIDE_FADE_MS, SLIDE_FADE_STEPS);
-/** 第九十六轮：等新图就绪的轮询间隔 / 上限（80ms × 16 ≈ 1.3s）。
- *  超时**不淡化**（宁可停在旧图上继续等），因为淡到一半底下没图就是空白。 */
-const SLIDE_WAIT_POLL_MS: number = 80;
-const SLIDE_WAIT_POLL_MAX: number = 16;
-
-/** 图库选择器 maxSelectNumber 的系统上限（官方：最大 500，默认 50）。
- *  仅供已停用的 openPicker() 使用；「打开图库」按钮取消后不会再触发。 */
-const PICKER_MAX: number = 500;
-/** 【已停用入口】原「打开图库」每次都弹系统选择器让用户重新挑（true），还是先试免交互的全量扫描（false）。
- *
- *  默认 **true**：用户要的就是「点一下就能重新挑要走哪些图」。原来那套「先静默全量扫描 →
- *  再用快照恢复 → 再申请受限权限 → 最后才弹选择器」的降级链，实际效果常常是**根本弹不出
- *  选择器**（快照一命中就直接用旧列表顶替了），而且中间夹着一次 requestPermissionsFromUser，
- *  紧接着拉起选择器容易互相干扰。
- *
- *  改成 true 之后：点原「打开图库」= 直接进图库界面勾选，行为可预期。
- *  想回到「零交互载入全部」那套（需先在 AGC 申请到 READ_IMAGEVIDEO 并配置正式签名），
- *  把它改回 false。 */
-const GALLERY_ALWAYS_PICK: boolean = true;
-/** 【已停用入口】原「打开图库」弹哪个选择器：
- *  true  = 系统图库选择器 PhotoViewPicker（界面就是图库，免权限、可多选、上限 500）
- *  false = 文件选择器 DocumentViewPicker + 图片后缀过滤（PC/2in1 上更稳，但要自己走到图片目录）
- *  若你机器上 PhotoViewPicker 打开后**图片选不了**，把它改成 false 立刻可用，其余逻辑不变。
- *  该入口现已取消，此常量只影响停用的 openPicker()；现在唯一入口是「选择文件夹」。 */
-const GALLERY_USE_PHOTO_PICKER: boolean = true;
-/** 直接扫描图库时的安全上限，避免超大图库一次性吃满内存 */
-const SCAN_CAP: number = 20000;
-
-/** 鼠标键缩放倍率（旧配置，第七轮起**停用**）：左键放大 50%（×1.5）。
- *  用户要求「取消左 click 放大功能，仅保留双击进入全屏」→ onMouseButton 不再调用
- *  zoomAt(ZOOM_LEFT)。两个常量保留只为兼容旧配置与文档，当前路径均不使用。
- *  第十五轮起右键改为「toggle 放大镜总开关」（原「还原」按用户要求移除）。 */
-const ZOOM_LEFT: number = 1.5;
-const ZOOM_RIGHT: number = 2.0;
-/** 按下到抬起若移动超过该距离（vp）就判定为「拖拽平移」，不触发点击 */
-const CLICK_MOVE_TOL: number = 4;
-/** 双击判定窗口（ms）：保留给「双击档案名 / 双击画布」时撤销残留单击快照用；
- *  第七轮起左键单击本身不放大，这个值只作防御性兼容。 */
-const DBL_CLICK_UNDO_MS: number = 400;
-
-/** 预载窗口：当前位置「往后」的张数（主要浏览方向）。
- *  2026-11-11 由 50 扩到 100（用户：「尽量缓存前后 100 张图」）——
- *  长图库连翻 / 快速跳读更容易命中，翻页不等解码。
- *  「尽量」= 窗口目标放宽到 100，实际驻留由 PRELOAD_COUNT / PRELOAD_MAX_BYTES 双重预算裁剪；
- *  右下角角标「缓存 N 张」显示真实值（不再显示内存占用 / 上限），不强行保证 201 张全驻留。 */
-const PRELOAD_FWD: number = 100;
-/** 预载窗口：当前位置「往前」的张数 —— 没有它的话，快速往回滚就一张都命中不了缓存。
- *  改这两个常量就等于改窗口大小；缓存是**跟着当前位置滑动**的（见 evictOutside），
- *  所以前后各 100 意味着最多同时驻留 201 张，而不是越翻越多。 */
-const PRELOAD_BACK: number = 100;
-/** 缓存条目上限（LRU 容量）。窗口 = 100+100+1 = 201 张，留 15 张余量：
- *  容量必须 > 窗口大小，否则每入一张就淘汰一张、又被预载链加回来，会来回抖动。 */
-const PRELOAD_COUNT: number = 216;
-/** 未命中缓存时的低清占位档位（单张约 1.7MB）—— 只为「不空白」，不是拿来显示的 */
-const QUICK_EDGE: number = 768;
-/** 预载档位（长边像素）的下限 / 上限，实际取值由 preloadEdge() 按画布尺寸动态算。
- *
- *  ⚠️ 关键教训（Win64 版实测，10-27 提交 51ac4d3）：**必须向上量化**。
- *  早先把 1133 向下量化成 1024，结果档位反而小于屏幕实际要显示的 1196 像素，
- *  于是每张命中缓存的图都还得再解一次全清才能看 —— 大图那一次能解到 1.5 秒，
- *  切图卡顿就是这么来的。缓存要存「可直接显示」的清晰度，命中就上屏，不再补解码。 */
-const PRELOAD_MIN_EDGE: number = 1024;
-const PRELOAD_MAX_EDGE: number = 1536;
-/** 第七轮：预载解码档位的硬上限。预载不再只解「偏保守的低档位」，而是按
- *  decodeEdgeOf() 抬到「当前画布可直接显示」的档位 —— 同一张图只在载入时解一次，
- *  滚轮切到任意一张都直接复用已解码 PixelMap，不再当场补一次全清解码。
- *  2048 是「画质到位」与「1GB 缓存预算能多装几张」的折中：普通画布（约 1600vp）
- *  按 1.05 headroom 只需要约 1700 像素，2048 已满足，命中即上屏、无需再解；
- *  比直接按 displayEdge()(约 2400~3840) 解全库多驻留约一倍的张数，滚轮连翻更稳。
- *  全屏时仍用 FULLSCREEN_PRELOAD_MAX_EDGE=2560 放宽。 */
-const PRELOAD_DECODE_MAX_EDGE: number = 2048;
-/** 预载档位 = 画布长边 × 该系数，再向上量化到 PRELOAD_QUANT 的倍数（留一点放大余量） */
-const PRELOAD_EDGE_FACTOR: number = 1.15;
-const PRELOAD_QUANT: number = 256;
-/** 预载缓存的总字节上限（双重保险，防 OOM）。
- *  窗口 201 张 × 1536 档位（3:2 图约 6.3MB/张）≈ 1.27GB；方图（1536² 约 9.4MB/张）≈ 1.9GB。
- *  2026-11-11 由 512MB 提到 1GB：旧上限只够约 80 张，窗口扩到 100 后会被立刻挤掉，等于白扩。
- *  ⚠️ 鸿蒙设备内存普遍小于 PC，1GB 是「尽量」的安全天花板 —— 触顶即按 LRU 淘汰并收工
- *     （preloadSaturated 防止「解→淘汰→再解」死循环），实际驻留数看角标「N 张」。
- *  ⚠️ 内存吃紧的机器：把 PRELOAD_MAX_BYTES 调回 512MB，或把 PRELOAD_MAX_EDGE 调到 1280
- *     （单张约 4.4MB，1GB 反而能装下整窗 201 张）—— 不要调低 PRELOAD_MIN_EDGE，
- *     档位小于屏幕实际像素会让每张命中缓存的图都得再解一次全清（切图卡顿老问题）。 */
-const PRELOAD_MAX_BYTES: number = 1024 * 1024 * 1024;
-/** 全量缓存模式（2026-11-11 第四轮，用户要求「全量缓存到内存、载入时同时预解码」）。
- *  true = 预载顺序铺满整个图库（fullPreloadIndex），不再按「当前位置前后各 100」滑动窗口，
- *         也不再 evictOutside() 淘汰窗口外的图；滚轮跳到任意一张都能命中缓存、瞬时上屏。
- *  false = 回退到旧窗口链（preloadOrder / evictOutside），实机内存吃紧时可一键切回。
- *  ⚠️ 全量是「尽力铺满」：PRELOAD_ALL_CAP / PRELOAD_MAX_BYTES 仍是防 OOM 的硬闸，
- *     只读名单态（ro1）的 bulkIoAllowed 闸门也绝不绕过 —— 历史 appfreeze 的教训。 */
-const PRELOAD_ALL: boolean = true;
-/** 全量缓存的张数上限（与 SCAN_CAP 同量级）。超过就触顶收工，不无限吃内存。 */
-const PRELOAD_ALL_CAP: number = 20000;
-/** 载入时「同时预解码」的受控并发路数。
- *  历史上 decodePx 的 fs.openSync 是同步跨进程调用，一次并发几百个会把主线程打满；
- *  第二十七轮起整条读链路已真异步，仍保留受控并发 —— 限制在途 IO 与内存峰值，
- *  不让一批几百个 fs.read / ArrayBuffer 同时压上来。整批落地后再灌下一批。 */
-const PRELOAD_CONCURRENCY: number = 4;
-/** 全量预载每批之间让出主线程的间隔（ms）。0 = 尽快但不堆叠在途异步 IO。 */
-const PRELOAD_ALL_YIELD_MS: number = 0;
-/** 主视图解码：长边 = 画布长边 × 该系数，并夹在 [VIEW_EDGE_MIN, VIEW_EDGE_MAX] 内。
- *  系数取 1.5 而不是 2（Win64 版实测）：×2 时一张大图能解到 1.5 秒，
- *  而屏幕实际只需要约 1.0 倍像素 —— 多出来的既不显示又拖慢切图。 */
-const VIEW_EDGE_FACTOR: number = 1.5;
-const VIEW_EDGE_MIN: number = 1200;
-const VIEW_EDGE_MAX: number = 4096;
-/** 显示需求余量：左右页共用 ViewPlan.displayEdgeOf 的 headroom（旧 showNeed 口径 1.05）。
- *  抽成常量是为了让「左页 / 右页 / 全清升级」三个调用点用同一个纯函数、同一组参数。 */
-const DISPLAY_HEADROOM: number = 1.05;
-/** 全屏时主视图解码倍率：画布变大后按新尺寸解到位，绝不把旧分辨率的 PixelMap 拉大。
- *  全屏用 2.0（普通态 1.5），上限仍是 VIEW_EDGE_MAX = 4096 控内存。 */
-const FULLSCREEN_VIEW_EDGE_FACTOR: number = 2.0;
-/** 全屏时预载档位上限：普通态封顶 1536，全屏大画布放宽到 2560，
- *  避免前后 100 张仍是旧的小档位。字节预算 PRELOAD_MAX_BYTES 仍是最终闸门。 */
-const FULLSCREEN_PRELOAD_MAX_EDGE: number = 2560;
-/** 全屏时是否仍画应用内的顶栏浮层 / 退出按钮。
- *  2026-11-11 用户要求「真正全屏、不会有标题列」→ false，全屏画面只剩图片；
- *  退出用 Esc / F11 / 双击画布，左上角信息浮层会写一行提示。 */
-const SHOW_FULLSCREEN_CHROME: boolean = false;
-/** 窗口实例可能还没被 EntryAbility 缓存好（getMainWindow 是异步的）：延时重试次数 / 间隔 */
-const FULLSCREEN_WINDOW_RETRY_MAX: number = 2;
-const FULLSCREEN_WINDOW_RETRY_MS: number = 120;
-/** 画布尺寸变化后 pendingReload 的兜底超时（ms）：
- *  窗口 API 若不产生 onAreaChange，也要按当前画布重解一次，别让标志永远留着。 */
-const CANVAS_RELOAD_FALLBACK_MS: number = 800;
-/** 第八十二轮：退出全屏后的「确认式重新适配」延时。
- *  等三块栏回来 + 窗口退出沉浸的布局动画基本落定（通常 < 200ms），
- *  又明显早于 800ms 的画质兜底 —— 不抢首次 onAreaChange，也不拖到用户可感知。 */
-const FULL_EXIT_REFIT_MS: number = 260;
-/** 普通拖窗口 resize 的重解**节流**间隔（ms）：拖动过程中每过这个间隔就按当前画布重解一次，
- *  停手后最后那次也会重解。不能用防抖 —— 每帧尺寸变化都重挂计时器的话，
- *  只要用户一直拖着，计时器永远不到点，重解一次都不会发生（第四轮实机失效原因之一）。
- *  布局层由 @State 直接驱动本来就实时；这里补的是「按新画布档位重新解码」。 */
-const RESIZE_RELOAD_THROTTLE_MS: number = 140;
-/** resize 重解的最小累积尺寸变化（vp）：相对「上次真正重解时的画布」比较，
- *  不能用相邻两帧之差（拖窗口每帧只变 1~3vp，永远够不到阈值）。 */
-const RESIZE_MIN_DELTA_PX: number = 8;
-/** 第五十八轮：固定栏偏移 chrome 自洽采样的容差（vp）与「固定栏占根尺寸」上限。
- *  chrome 是左栏 + 顶栏等固定占用，resize 时恒定；采样值超过基准 + 容差即判为
- *  跨帧污染（用旧根尺寸减新画布），保持原基准。maxRatio 兜住「chrome 吃掉大半个屏」。 */
-const CHROME_SAMPLE_TOL: number = 2;
-const CHROME_SAMPLE_MAX_RATIO: number = 0.6;
-/** 第五十八轮：根容器反推画布覆盖 canvasW/canvasH 前的塌缩护栏 —— 画布至少占
- *  根尺寸的这个比例；低于它（或超过根尺寸）一律判为塌缩 / 越界反推值，拒绝覆盖，
- *  保留当前可信画布。真实画布通常占根 70%~100%，0.4 只挡极端塌缩，不误伤正常布局。 */
-const CANVAS_MIN_ROOT_RATIO: number = 0.4;
-/** 全屏态下画布缩到「全屏基准」的这个比例以下，判定系统已自行退出沉浸。
- *  真全屏下 ESC 常被窗口管理器消费，APP 收不到按键；此时窗口会缩小，
- *  据此自愈退出 APP 全屏态、恢复完整界面（与双击退出对齐）。
- *  第十六轮仅靠 0.92 比例阈值（要求缩小 8%），但「只回来标题栏 / dock」往往只
- *  缩小几十 px（~0.95），根本触发不了 —— 第十八轮补绝对像素判据见下方。
- *  误判由 FULL_SELF_HEAL_GUARD_MS 稳定期挡住。 */
-const FULL_EXIT_SHRINK_RATIO: number = 0.92;
-/** 第十八轮：系统退出沉浸自愈的「最小可见缩小」绝对像素阈值。
- *  真全屏 ESC 被系统消费后，常见表现只是 title / dock / 系统栏恢复，画布缩小几十 px；
- *  比例阈值(0.92)触发不了 → fullscreen 与真实窗口长期脱节、ESC 分状态整体失效。
- *  改用绝对像素即可捕获，同时用 8px 挡住 1~3px 的正常布局抖动。 */
-const FULL_SELF_HEAL_MIN_SHRINK_PX: number = 8;
-/** 进全屏后的自愈稳定期（ms）：真全屏的 maximize / layout 是一连串异步 await，
- *  过渡期画布尺寸会来回变，这段时间不做「缩小→退全屏」判定，避免刚进全屏就被误踢出来。
- *  用户按 ESC 通常发生在进全屏很久之后，不受影响。 */
-const FULL_SELF_HEAL_GUARD_MS: number = 900;
-/** 预载命中后，停手多久才补一张全清（ms）。
- *  连续翻页时这一步会被下一切图作废，所以延迟执行能省掉大量无用解码。 */
-const UPGRADE_DELAY_MS: number = 250;
-/** 是否还播「低清 + 大模糊 → 分档对焦 → 淡出」的切图动画。
- *
- *  默认 **false**（与 Win64 版 10-27 提交 042d2fe 一致）：命中缓存即刻上屏、瞬时替换最跟手，
- *  而早期加模糊是为了掩盖「切图要等解码」—— 如今解码已在后台预载完成，掩盖对象不存在了。
- *  想看回老效果把它改回 true 即可，代码都在（startFocus / finishFocus / BLUR_* 常量）。 */
-const FOCUS_BLUR: boolean = false;
-
-/** 切图过渡（动态模糊 → 对焦 → 清晰）：
- *  切到新图时先盖一层「低清预览 + 大模糊」，然后分几档把模糊半径收下来（对焦感），
- *  清晰图就绪后整层淡出，露出下面的清晰图。
- *  ⚠️ 模糊只加在 768px 的低清层上（GPU 开销极小），绝不加在清晰大图上。 */
-const BLUR_MAX: number = 14;     // 过渡起始的模糊半径（够大才有「糊」的观感，再大就看不出是什么了）
-/** 过渡层附加的轻微放大：模糊最大时 +2%，随对焦回到 1.0 —— 让过渡有「推近对焦」的动感 */
-const BLUR_ZOOM: number = 0.02;
-/** 过渡总时长已按「加快 2 倍」调过：对焦 + 淡出各约 88ms。
- *  ⚠️ 每档间隔别低于一帧（16.7ms）：再快也只是让几档挤进同一帧，观感不会更顺滑，
- *  反而白白多几次重绘 —— 所以这里是「减半时长」而不是「无脑缩间隔」。 */
-const BLUR_STEPS: number = 4;    // 分几档收敛（档数越多越顺滑，代价是重绘次数）
-const BLUR_STEP_MS: number = 22; // 每档间隔 → 对焦阶段约 88ms（原 180ms 的一半）
-const BLUR_FADE_STEPS: number = 4;    // 清晰图到达后分几档淡出
-const BLUR_FADE_STEP_MS: number = 22; // 每档间隔 → 淡出约 88ms（原 176ms 的一半）
-
-/** 滚轮：一个物理刻度会连发多个轴事件，该窗口内「同方向」的事件只算一步（去抖）。
- *  若实机上一个刻度仍被算成两步，把这个值调大（如 100）。 */
-const WHEEL_NOTCH_MS: number = 60;
-/** ⚠️ 已废弃（不再做定时节流），保留常量仅为说明历史做法。
- *
- *  旧实现：攒下的步数要等一个 120ms 的定时器才落到渲染上。那是早期防
- *  「滚动快过解码 → 队列堆积 → 图片错位」加的。Win64 版实测（10-27 提交 649a79c）：
- *  快速连滚时每次切换被推迟 40~125ms，还会攒成一次跳 2~3 张，明显比键盘慢。
- *  现在预载存的已是「可直接显示」的清晰度、命中即刻上屏，
- *  防堆积交给「代号校验作废在途回调」，不再靠翻页节流兜底。 */
-/** 收到轴事件后多久内「不接受拖拽平移」（ms）。
- *
- *  这是修「快速滚动时大图整体上下跑」的关键：在 PC / 2in1 上，滚轮与触控板滚动会被 ArkUI
- *  一并派发给 PanGesture（当作一次拖拽），于是画布被当成在拖 —— 向下滚 = offsetY 为负 = 大图上移，
- *  向上滚 = 大图下移，与实测现象完全吻合。滚轮期间屏蔽平移即可，手指/鼠标真实拖拽不受影响
- *  （它们不会产生轴事件）。 */
-const WHEEL_PAN_GUARD_MS: number = 300;
-/** @deprecated 见 WHEEL_NOTCH_MS 上方注释：滚轮翻页已去掉定时节流。 */
-
-/** 第二十九轮：会话内「某一层目录的真实清单快照」。
- *  只在 openFolder 真的 fs.listFile 成功、并且用本次真实 names 建好 rows 之后记录，
- *  **绝不**拿 this.rows（可能是上一屏 APP 内伪清单）来建。
- *  path 记当时真正能列的 base；names / uris 一一对应，uris 是同一 base 拼出的
- *  真实子项 URI —— 父目录列不出来时，兄弟目录用这个 URI 进去命中率最高。
- *  多层并存（上限 UP_DIR_CACHE_MAX），进入子目录不再覆盖父层那份完整清单。 */
-interface UpDirSnapshot {
-  path: string;
-  names: Array<string>;
-  uris: Array<string>;
-  kinds: Array<number>;   // 当时 statSync 判出的真实行种类，避免靠名字猜文件夹
-}
-const UP_DIR_CACHE_MAX: number = 24;
-
-/** 第四十二轮：目录整表缓存条目 —— 网盘 / NAS 列目录慢（listFile + 逐条 statSync
- *  全走网络），重进同一目录时先用上次真实列举的整表 rows **立即渲染**，真实列举
- *  继续在后台跑，完成后按需刷新：条目没变就完全不动视图，变了才按 uri 保位替换。
- *  只存内存（LRU，上限 DIR_ROWS_CACHE_MAX），不落盘 —— 跨重启的「秒开」由
- *  第三十六轮的目录上下文恢复（POS_KEY_UPCACHE）负责，两者互不替代。 */
-interface DirRowsCacheEntry {
-  path: string;       // 真实列举成功时解析出的 base（子项 URI 的拼接基准）
-  label: string;      // 左栏抬头 / 状态栏用的目录显示名（dirDisplayName 的结果）
-  rows: Array<ImageItem>;  // 上次真实列举的完整左栏行（含「..」行与图片 itemIndex）
-  at: number;         // 写入时刻（调试 / 淘汰参考）
-}
-const DIR_ROWS_CACHE_MAX: number = 12;
-
-/** 第六十七轮：一次放大镜重采样的完整画质决策（全由 LoupeQuality 纯函数产出）。
- *  tier / aa / interpolation / filter 只由**逻辑倍率**决定，density 只进 effective
- *  与像素预算 —— 不同 DPI 屏在同一倍率下落同一档，视觉稳定一致。 */
-interface LoupeScalePlan {
-  cap: number;              // 运行时能力档（0 组件级回退 / 1 系统 AA / 2 裁剪+缩放）
-  logical: number;          // 逻辑倍率 = LOUPE_ZOOM × zoom（刻意不含密度）
-  effective: number;        // 有效像素倍率 = 逻辑倍率 × 真实密度
-  tier: number;             // 跨密度一致档 0/1/2
-  kind: number;             // 内容种类：影像 / 图形 / 文字
-  aa: number;               // 系统级 AA 档（LQ_AA_*）
-  want: number;             // 期望系统级缩放倍率（再交给 lqSafeFactorOf 夹预算）
-  target: number;           // 目标长边（夹到原图长边与 LQ_MAX_EDGE）
-  interpolation: number;    // 回退路径用的组件插值档（LQ_IP_*）
-  filter: number;           // 硬件采样 FilterMode（LQ_FILTER_*）
-}
-
-/** 受支持的图片后缀。第六十五轮追加 FITS / XISF 天文图像后缀 —— 系统 codec 不认，
- *  由 model/Preview.ets 的 decodeAstroPx 自解析；后缀进本表即自动获得左栏列出 /
- *  进 items 翻页序列 / hover 缩略图 / 文件选择器 / R64 内容量计数的全部既有行为。
- *  与 common/AstroImage.ts 的 AI_FITS_SUFFIXES + AI_XISF_SUFFIXES 逐项一致（R65 静态契约校验）。 */
-const IMAGE_SUFFIXES: Array<string> = ['.heic', '.heif', '.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif',
-  '.fits', '.fit', '.fts', '.xisf'];
-
-/** 文件名是否是可预览图片（大小写不敏感）。 */
-function isImageName(name: string): boolean {
-  const dot: number = name.lastIndexOf('.');
-  if (dot < 0) {
-    return false;
-  }
-  const ext: string = name.substring(dot).toLowerCase();
-  for (let i = 0; i < IMAGE_SUFFIXES.length; i++) {
-    if (ext === IMAGE_SUFFIXES[i]) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** 文件选择器「格式」下拉项。写法是系统约定的 `'显示名|后缀1,后缀2,…'`：
- *  竖线左边是下拉里给人看的文字，右边是实际过滤的后缀（多个用英文逗号分隔）；
- *  `'所有文件(*.*)|.*'` 里的 `.*` 是通配符 = 不过滤（2in1 设备支持，API 17 起手机也支持）。
- *
- *  ⚠️ **数组第一项就是选择器打开时默认选中的格式**，所以「所有文件(*.*)」必须排在最前 ——
- *  排到后面会让选择器默认只显示图片，想选别的格式还得手动切一次下拉。
- *  若只想要一个「所有文件」，把第二项删掉即可。 */
-/** 第三十七轮：文本 / 源码后缀的「格式」下拉项。textSuffixListOf() 返回不带点号的
- *  后缀名，picker 过滤串要用带点号的写法，故逐项补 '.'；显示名与过滤串同源，
- *  不会两处各写一份后缀清单而渐渐分叉。 */
-function textFileFilterOf(): string {
-  const list: Array<string> = textSuffixListOf();
-  const exts: Array<string> = [];
-  for (let i = 0; i < list.length; i++) {
-    exts.push('.' + list[i]);
-  }
-  return '文本/源码(' + exts.join(', ') + ')|' + exts.join(',');
-}
-
-const FILE_FILTERS: Array<string> = [
-  '所有文件(*.*)|.*',
-  '图片(' + IMAGE_SUFFIXES.join(', ') + ')|' + IMAGE_SUFFIXES.join(','),
-  textFileFilterOf()
-];
-
-function clamp(v: number, lo: number, hi: number): number {
-  if (v < lo) {
-    return lo;
-  }
-  if (v > hi) {
-    return hi;
-  }
-  return v;
-}
-
-/* baseName / dirDisplayName / stripTrailingSlash 统一放在 common/DirName.ts。
- * 旧 baseName 遇到「带尾部斜杠的目录 URI」会返回空串，让左栏抬头整条空白；
- * 抽成不依赖 SDK 的纯函数后，也能用 tests/dirname.test.mjs 直接跑回归。 */
-
-/** DocumentViewPicker(FOLDER) 返回的目录标识，在不同设备 / 系统版本上形态并不统一：
- *    · `file://docs/...` 这类「文档 URI」——`fs.listFile` 往往不接受；
- *    · 带百分号编码的 `file://` URI（中文目录名、空格会被编码）；
- *    · 直接的沙箱 / 绝对路径。
- *  而且 picker 的授权是**逐 URI**的：能列出目录 ≠ 能读子文件，
- *  所以拼子文件路径时必须用「最终真正能读」的那个 base，不能用原始 uri 硬拼。
- *  这里把所有可能写法都生成出来，交给 openFolder 逐个试。 */
-function dirCandidates(raw: string): string[] {
-  const out: string[] = [];
-  const seen: Set<string> = new Set<string>();
-  const add = (s: string): void => {
-    if (s.length > 0 && !seen.has(s)) {
-      seen.add(s);
-      out.push(s);
-    }
-  };
-  add(raw);
-  try {
-    add(decodeURIComponent(raw));
-  } catch (e) {
-    // 含非法 % 序列时 decodeURIComponent 会抛，忽略即可
-  }
-  try {
-    const u: fileUri.FileUri = new fileUri.FileUri(raw);
-    add(u.path);           // 解码后的真实路径
-    add(u.toString());     // 规范化后的 uri
-  } catch (e) {
-    hilog.warn(DOMAIN, TAG, 'FileUri parse failed: %{public}s', JSON.stringify(e));
-  }
-  // 手工兜底（第八轮改走 DirName 纯函数，与 realPathOf / volumeRootOf 同一口径）：
-  //   file://docs/storage/...          → /storage/...（文档 provider 伪 authority 丢掉）
-  //   file://192.168.100.61/图片档案/… → /192.168.100.61/图片档案/…（**保留 NAS 主机段**）
-  //   \\192.168.100.61\图片档案\…      → /192.168.100.61/图片档案/…（UNC 折叠分隔符）
-  // 旧写法把 file:// 后的第一段一律当 authority 吞掉，NAS 目录因此被列成错误目录表；
-  // 往上层生成的父 URI 也走这里，所以修正必须落在 dirCandidates 而不能只改 DirName。
-  const real: string = realPathOf(raw);
-  if (real.length > 0) {
-    add(real);
-    add(hierPathOf(raw));
-  }
-  return out;
-}
-
-/** 第四十四轮：URI 是否「网络目录」形态（NAS scheme 授权形 / userExternal 挂载形 / UNC）。
- *  只有网络目录才做 13900002 重连重试 —— 本地目录 ENOENT 是真删了，快速失败；
- *  file://docs/ 与 file://media/ 是本机 provider，不算网络目录。 */
-function isNetworkDirUri(u: string): boolean {
-  return (u.indexOf('://') >= 0 && u.indexOf('file://docs/') !== 0 && u.indexOf('file://media/') !== 0)
-    || u.indexOf('/storage/userExternal/') >= 0
-    || u.indexOf('\\\\') >= 0;
-}
-
-/** 取扩展名（大写），无扩展名返回 RAW */
-function extOf(name: string): string {
-  const i = name.lastIndexOf('.');
-  if (i < 0 || i === name.length - 1) {
-    return 'RAW';
-  }
-  return name.substring(i + 1).toUpperCase();
-}
-
-// --------------------------------------------------------------------
-// 文件名显示层工具（对齐 PIKAN-Win64 11-04）
-// --------------------------------------------------------------------
-
-/** 自然序比较：把连续数字当成一个整数比大小，而不是逐字符比。
- *  IMG_2 会排在 IMG_10 前面（逐字符比会把 10 排到 2 前）。
- *  对应 Win64 的 StrCmpLogicalW（FsEntry.cs），鸿蒙无等价 API，自己实现。 */
-function naturalCompare(a: string, b: string): number {
-  const la: string = a.toLowerCase();
-  const lb: string = b.toLowerCase();
-  let i: number = 0;
-  let j: number = 0;
-  while (i < la.length && j < lb.length) {
-    const ca: number = la.charCodeAt(i);
-    const cb: number = lb.charCodeAt(j);
-    const da: boolean = ca >= 48 && ca <= 57;
-    const db: boolean = cb >= 48 && cb <= 57;
-    if (da && db) {
-      // 跳过前导零后取数字段，按「数值 + 段长」比较（2 < 10；02 与 2 相等时 02 靠前）
-      let ia: number = i;
-      while (ia < la.length && la.charCodeAt(ia) >= 48 && la.charCodeAt(ia) <= 57) {
-        ia++;
-      }
-      let jb: number = j;
-      while (jb < lb.length && lb.charCodeAt(jb) >= 48 && lb.charCodeAt(jb) <= 57) {
-        jb++;
-      }
-      const na: number = parseInt(la.substring(i, ia), 10);
-      const nb: number = parseInt(lb.substring(j, jb), 10);
-      if (na !== nb) {
-        return na < nb ? -1 : 1;
-      }
-      if ((ia - i) !== (jb - j)) {
-        return (ia - i) < (jb - j) ? -1 : 1;
-      }
-      i = ia;
-      j = jb;
-      continue;
-    }
-    if (ca !== cb) {
-      return ca < cb ? -1 : 1;
-    }
-    i++;
-    j++;
-  }
-  if (i >= la.length && j >= lb.length) {
-    return 0;
-  }
-  return i >= la.length ? -1 : 1;
-}
-
-/** 判一个字符是否为「表意文字 / 假名 /  Hangul」——用来给解码结果打分。 */
-function isIdeograph(c: number): boolean {
-  return (c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf) ||
-    (c >= 0x3040 && c <= 0x30ff) || (c >= 0xac00 && c <= 0xd7af);
-}
-
-/** 解码结果打分：连续表意文字加分，替换字符 / 控制字符 / 私用区直接判负。 */
-function readableScore(s: string): number {
-  let score: number = 0;
-  let run: number = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c: number = s.charCodeAt(i);
-    if (c === 0xfffd || c < 0x20 || (c >= 0xe000 && c <= 0xf8ff)) {
-      return -1; // 解坏了，直接淘汰
-    }
-    if (isIdeograph(c)) {
-      run++;
-      score += 2 + Math.min(run, 4); // 连续汉字更像正常词
-    } else {
-      run = 0;
-      if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
-        c === 32 || c === 46 || c === 45 || c === 95 || c === 40 || c === 41) {
-        score += 1;
-      } else if (c >= 0x00c0 && c <= 0x024f) {
-        score -= 2; // 又冒出一批拉丁扩展字符，多半没解对
-      }
-    }
-  }
-  return score;
-}
-
-/** 文件名乱码还原（Win64 AnsiCodec.cs 的鸿蒙变形版）。
- *
- *  成因：某环节把 GBK / Big5 / Shift-JIS / UTF-8 字节用 Latin-1（或 cp1252）解成了 Unicode，
- *  于是磁盘上存的是一串「拉丁扩展字符」。还原 = 先按「字节值 = 码位」回推成字节，
- *  再用候选编码重新解码，取「最像人话」且优于原样的那个。
- *
- *  安全边界（与 Win64 一致）：**只影响显示**，读文件、拼路径、位置记忆一律用原始 name/uri。
- *  探测很保守：含正常 CJK / 假名 / Hangul 的名字直接原样返回，不会误伤。
- *  鸿蒙用 util.TextDecoder（支持 gbk / gb18030 / big5 / euc-jp / utf-8），无需第三方码表。 */
-const MOJIBAKE_ENCODINGS: Array<string> = ['gb18030', 'gbk', 'big5', 'euc-jp', 'utf-8'];
-
-function repairMojibake(name: string): string {
-  // 前置筛选：至少要有一批「拉丁扩展 / 希腊 / 西里尔」这类典型的乱码码位
-  let odd: number = 0;
-  for (let i = 0; i < name.length; i++) {
-    const c: number = name.charCodeAt(i);
-    if (isIdeograph(c)) {
-      return name; // 已有正常汉字 → 不是乱码，别动
-    }
-    if (c >= 0x0080) {
-      odd++;
-      if (c > 0xffff) {
-        return name; // 代理对，回推会丢信息
-      }
-    }
-  }
-  if (odd < 2) {
-    return name;
-  }
-  const raw: number = readableScore(name);
-  const bytes: Uint8Array = new Uint8Array(name.length);
-  for (let i = 0; i < name.length; i++) {
-    const c: number = name.charCodeAt(i);
-    if (c > 0xff) {
-      return name; // 回推不回去（例如 cp1252 的 0x80→U+20AC），放弃
-    }
-    bytes[i] = c;
-  }
-  let best: string = name;
-  let bestScore: number = raw;
-  for (let k = 0; k < MOJIBAKE_ENCODINGS.length; k++) {
-    try {
-      const dec: util.TextDecoder = util.TextDecoder.create(MOJIBAKE_ENCODINGS[k]);
-      const s: string = dec.decodeToString(bytes);
-      const sc: number = readableScore(s);
-      // 必须明显优于原样才采纳，且解出来的长度不能缩得离谱
-      if (sc > bestScore + 3 && s.length >= 1) {
-        bestScore = sc;
-        best = s;
-      }
-    } catch (e) {
-      // 该编码不认识这串字节，跳过
-    }
-  }
-  return best;
-}
-
-/** 路径中间省略：保住开头的盘符/根目录与末尾的目录名（Win64 3f92173）。 */
-function ellipsizeMiddle(s: string, max: number): string {
-  if (s.length <= max) {
-    return s;
-  }
-  const tail: number = Math.floor(max * 0.55);
-  const head: number = max - tail - 1;
-  return s.substring(0, head) + '…' + s.substring(s.length - tail);
-}
-
-/** 父目录计算已统一迁到 common/DirName.ts：
- *  基础剥一层用 parentDirOf()，目录层级上行的唯一入口是 upLevelOf() / upParentCandidates()。
- *  旧 dirOf() 不去尾斜杠：picker 给的目录常带 `/`，lastIndexOf('/') 落在末尾，
- *  substring(0, i) 得到的还是自己 —— 这就是「往上层」原地不动的根因。
- *  本文件不再保留任何浏览历史栈，层级判断只读 browseBase 这个当前路径真值。 */
-
-
-/** 后台补体积时：每批处理条数 + 批间让出时间（ms）。
- *  不能在主线程里对几百个文件逐个 statSync —— 那会卡死 UI 直到 ANR */
-const SIZE_CHUNK: number = 60;
-const SIZE_YIELD_MS: number = 12;
-
-// --------------------------------------------------------------------
-// 上次浏览位置（跨启动记忆）
-//
-// 存什么：不存图片本身，只存「上次停在第几张 + 那张的 uri / 文件名 / 总数 / 图片来源」。
-// 为什么两个都要存：图库会新增照片，纯靠序号会指错图；纯靠 uri 又在换了图片源时找不到。
-//   · uri 命中  → 精确定位到同一张（最可靠）
-//   · uri 没命中 → 仅在「总数一致」时按序号回退（大概率是同一批、顺序未变）
-//   · 都没有    → 老老实实从第 1 张开始，不做无根据的猜测
-// --------------------------------------------------------------------
-
-/** preferences 文件名（位置记忆） */
-const POS_STORE: string = 'heicviewer_pos';
-const POS_KEY_IDX: string = 'lastIdx';
-const POS_KEY_URI: string = 'lastUri';
-const POS_KEY_NAME: string = 'lastName';
-const POS_KEY_COUNT: string = 'lastCount';
-const POS_KEY_SRC: string = 'lastSrc';
-/** 「最后一次**成功显示**」的那张图的 uri —— 启动时预热的就是它（见 warmLast）。
- *  与 POS_KEY_URI 的区别：那个记的是「停在第几张」（切过去就记，哪怕没解出来），
- *  这个只在真的解出画面后才记，预热解不开的图毫无意义。 */
-const POS_KEY_OK: string = 'lastOkUri';
-/** 第一百九十一轮：**界面状态持久化** —— 退出前保存、下次进入自动恢复。
- *  · uiMode  ：预览模式（PM_MODE_SINGLE / PM_MODE_SPREAD）。
- *               只存有效用户态；PM_MODE_AUTO 是历史初值，不再写入。
- *  · uiSort  ：左栏排列（sortField），大小/日期/档案名。
- *  · uiSortAsc：三个方向打包成一个整数（名字 1 / 日期 4 / 大小 16 位），
- *               避免三个 key 各自写失败导致方向错乱。 */
-const POS_KEY_UI_MODE: string = 'uiMode';
-const POS_KEY_UI_SORT: string = 'uiSort';
-const POS_KEY_UI_SORT_ASC: string = 'uiSortAsc';
-/** 第二百三十四轮：「超分辨模式」总开关的持久化 key。
- *  · 默认**关闭**（用户要求：预设关闭）；
- *  · 用户每次拨动都写盘，重开时优先恢复上次的选择；
- *  · **无历史记录时**（首次安装 / 老版本升级上来没有这个 key）落回 false。
- *  实现上靠 getSync 的默认值参数区分：默认值给 false 即"无记录 = 关闭"。 */
-const POS_KEY_UI_SR: string = 'uiSrMode';
-/** 第二百四十七轮：**超分开关的新 key（v2）**。
- *
- *  为什么换 key 而不是只改默认值：R234 期间默认是"关"，大量用户退出时
- *  putUiStateSync 把 false 存进了 uiSrMode —— 那个 false 是**默认值写下去的**，
- *  不是用户主动关闭。继续读旧 key，升级后就会一直不自动超分，
- *  用户会觉得"改了没用"。
- *  换 key 后：旧记录一律忽略，升级后从"开启"开始；
- *  此后用户手动关闭才会写进新 key，被如实尊重。 */
-const POS_KEY_UI_SR2: string = 'uiSrMode2';
-/** 第二百九十轮：**「绿框」显示开关**的持久化 key（预设关；无记录 = false）。 */
-const POS_KEY_UI_FACEBOX: string = 'uiFaceBox';
-/** 上次用 picker 选过的**原始目录 URI**（持久授权的根）。
- *  重开时先 fileShare.activatePermission(它)，再恢复快照 → 直接出图。
- *  老版本没有这个 key → 没有持久授权，退回「探测 + 只读名单态」。 */
-const POS_KEY_DIR: string = 'lastDirUri';
-/** 第十轮：上次恢复以失败告终的目录标记（小 key，只存一个短 uri）。
- *  重开时若与本次要恢复的目录吻合，说明又是同一个死路径 —— 零 IO、零等待直接放弃。
- *  用户重新选到目录后立即清空，绝不误伤正常恢复。 */
-const POS_KEY_DEAD: string = 'deadDirUri';
-/** 第三十轮：上次退出时的**实际浏览层级**（browseBase 的持久化形态）。
- *  只有当它与 lastDirUri（picker 授权根）同层或在其之下时才会被采纳 ——
- *  重启后「往上层」从用户真正所在的目录起算，而不是从授权根跳级。 */
-const POS_KEY_BROWSE: string = 'lastBrowseBase';
-/** 第三十轮：多层目录清单快照（R29 upDirCache 的持久化形态，行式文本）。
- *  重启后父目录仍列不出来时，APP 内清单能还原上次见过的全部兄弟目录。 */
-const POS_KEY_UPCACHE: string = 'lastUpCache';
-/** 第三十六轮：上次退出是否停在「目录浏览态且本层零图片」。
- *  只存一个字符 '1' / ''，绝不引入 XML 非法控制字符（R31 教训）。
- *  目录位置是独立于图片的纯字符串信息：整条落盘 / 恢复链都不该挂靠 LastPos。 */
-const POS_KEY_DIRCTX: string = 'lastDirCtx';
-/** 第六十四轮：目录「内容量」缓存有效期（ms）的独立小 key。
- *  读回后经 dcTtlClampOf 夹界；缺省 / 脏值一律用 DC_TTL_DEFAULT_MS。
- *  ⚠️ 只存一个整数，不碰既有位置记忆 / 快照 key，启动读 prefs 的量不变。 */
-const POS_KEY_DC_TTL: string = 'dirCountTtlMs';
-/** Ctrl+D 诊断层里循环切换的 TTL 预设档（毫秒）：1 分 / 5 分 / 15 分 / 1 小时。 */
-const DC_TTL_PRESETS: number[] = [60000, 300000, 900000, 3600000];
-/** 用户主动「往上层」时最多真实列举多少个同层 URI 写法。
- *  dirCandidates 每个父级约 6 种写法、同层候选通常数个，64 已远超实际规模；
- *  这里只是 NAS 上的无界放大护栏，绝不截掉真实存在的兄弟目录。 */
-const UP_EXPLORE_MAX_FORMS: number = 64;
-/** 快照持久化封顶：preferences 是轻量 KV，层 / 条目 / 总长都设上限，
- *  绝不把启动读 prefs 再拖出一次 appfreeze（历史教训：600 条 uri 就够卡 8 秒）。 */
-const UP_CACHE_SAVE_LEVELS: number = 12;
-const UP_CACHE_SAVE_NAMES: number = 64;
-const UP_CACHE_SAVE_CHARS: number = 12000;
-/** 写盘防抖间隔：滚轮连翻时没必要每张都落盘，停手后再存 */
-const POS_SAVE_MS: number = 500;
-/** 启动预热推迟多少毫秒再开始解码。首帧渲染 + 窗口初始化那几十毫秒最金贵，
- *  让开这一段再动 decode —— 只解 1 张，也不读快照，不会有 APP_INPUT_BLOCK 风险。 */
-const WARM_DELAY_MS: number = 300;
-
-/** 「上次会话」的图片列表快照：最多存多少条 uri。
- *
- *  ⚠️ 原来 3000 条（15 个 key × 约 10KB）。实测会把**启动**拖死：appfreeze 日志里
- *  主线程卡在 `PreferencesGetValue`（第 7 个，即快照第一块）超过 8 秒 —— 前面 6 个读
- *  小数目的 get 都是毫秒级完成的，只有读快照这一下卡住。preferences 是轻量 KV，
- *  塞几百 KB 进去，光把文件反序列化出来就够让首帧起不来。
- *  600 条对「回到上次」完全够用（它只是兜底，主力路径是重新扫描图库）。 */
-const SNAP_MAX: number = 600;
-/** 快照分块大小：preferences 是轻量 KV，不要把几千条塞进一个 key。
- *  分块存成「换行分隔的字符串」，既避开单值过大，也免去 JSON.parse 的类型麻烦。
- *  现在 SNAP_MAX 已降到 600，一块就装得下 —— 启动要把快照读回来时只需 1 次 get。 */
-const SNAP_CHUNK: number = 600;
-  /** 【护栏，永远保持 false】启动时是否走旧的「静默重扫图库 / 权限申请」路径。
- *
- *  早期 appfreeze 的真根因就是启动路径上的 PreferencesGetValue + 全量图库扫描：
- *  主线程被卡 8 秒，watchdog 判 APP_INPUT_BLOCK，整个机器冻住。
- *  这条路径**不再使用**，常量保留只是把「绝不能在启动时重扫 / 弹权限框」写死成代码事实。
- *  新的启动恢复走 AUTO_SHOW_LAST_ON_START（见下），只读小 key + 分块快照，绝不重扫。 */
-const AUTO_RESUME_ON_START: boolean = false;
-
-/** 启动时是否自动「显示上次那张相片」（2026-11-11 需求 1）。
- *
- *  保存链路（markPos → flushPos）一直是好的，断的是**启动恢复**：
- *  以前重开 APP 只在空态显示一行「上次看到 …」文字，用户还得自己重新选文件夹。
- *  现在默认 **true**：首帧之后自动把上次的图片显示出来，并尽量恢复整批列表 + 精确落位。
- *
- *  安全边界（每条都是历史踩过的坑，不要放宽）：
- *   · 首帧 / 窗口初始化期间绝不动 preferences —— 恢复排到 RESUME_DELAY_MS 之后；
- *   · 绝不 loadAllGallery() 全量重扫、绝不申请权限、绝不弹选择器（无交互、无 ANR）；
- *   · 只读 1 个小 key（snapCount）+ 分块快照，SNAP_MAX 已降到 600（原 3000 会卡死）；
- *   · 恢复失败 / 授权过期 → 退回「只显示那一张」，UI 不会空白也不会崩；
- *   · 只跑一次（resumeDone），用户已经自己选了东西就立刻让路（不抢视图）。
- *
- *  想关掉自动恢复把它设为 false 即可（回到「只显示提示文字」的旧行为）。 */
-const AUTO_SHOW_LAST_ON_START: boolean = true;
-/** 启动恢复推迟多久：必须 > WARM_DELAY_MS（300），让首帧渲染、窗口初始化和
- *  「上次那张」的单张预热都先完成，之后才轮到读快照 / 建列表。 */
-const RESUME_DELAY_MS: number = 900;
-/** 第七十七轮：冷启动探测误判授权失效后的「延迟自愈重探」延时。
- *  DocumentsProvider / 目录持久授权常在首帧后几百毫秒才就绪，启动那一次
- *  fs.openSync 失败不代表整批 uri 都打不开；错开这段时间再探一次即可，
- *  不抢恢复关键路径，也不新增任何批量同步 IO。 */
-const RESTORE_HEAL_DELAY_MS: number = 1200;
-/** 第七十九轮：只读名单态「目录重列举兜底」的延时。
- *  比 RESTORE_HEAL_DELAY_MS 早 300ms —— 自愈只重探 okUri 一个候选（救不了
- *  「那张被移走」的误判），重列举才是真正能救回预览的那条路，先试它。
- *  仍然远在首帧之后，不抢恢复关键路径。 */
-const READONLY_RELIST_DELAY_MS: number = 900;
-/** 重列举最多试几个目录 URI 形态（picker FOLDER 模式返回的形态不统一）。 */
-const RELIST_CAND_MAX: number = 2;
-/** 「按目录授权重列举恢复」的诊断标记（不是版本号）。实机状态栏出现 rl1 即带此修复。 */
-const RELIST_TAG: string = 'rl1';
-/** 恢复延迟的硬下限（resumeDelaySafe 校验用）：低于这个值一律拒绝调度，
- *  防止以后有人把 RESUME_DELAY_MS 调太小，把恢复又塞回启动关键路径。 */
-const RESUME_MIN_SAFE_MS: number = 600;
-const SNAP_KEY_COUNT: string = 'snapCount';
-const SNAP_KEY_PREFIX: string = 'snap_';   // snap_0 / snap_1 / …
-/** 旧格式最多会留下多少块（3000 / 200 = 15）—— 用于首写时把历史残留清理掉 */
-const OLD_SNAP_CHUNKS: number = 15;
-
-/** 会话状态持久化（2026-11-12 第六轮）：档案元数据 / 窗口大小位置 / 左栏收起态。
- *  全部是**小 key**，与位置记忆共用同一份 preferences，绝不新增大 value、
- *  绝不把恢复动作塞回启动关键路径（历史 appfreeze 的根因）。 */
-const META_KEY_PREFIX: string = 'snapMeta_';    // 与 snap_N 一一对应的「体积,日期」块
-const WIN_KEY_RECT: string = 'winRect';          // 'left,top,width,height'（px）
-const WIN_KEY_COLLAPSED: string = 'listCollapsed'; // 1 = 收起；0 / 缺失 = 展开
-/** 第七轮：窗口形态小 key。1 = 退出前是最大化（含系统 FULL_SCREEN 形态）；
- *  0 / 缺失 = 自由窗口。与 winRect 分开存：最大化时不能被 rect 恢复打回普通尺寸。 */
-const WIN_KEY_MAXIMIZED: string = 'winMaximized';
-/** 第一百零八轮：用户拖拽设定的左栏展开宽（vp）。0 / 缺失 = 没拖过 → 走自适应。
- *  与 winRect / listCollapsed 同批同步落盘，重启后先读回再交给 SidebarSplit 夹取。 */
-const WIN_KEY_SIDEBAR_W: string = 'sidebarW';
-/** 第一百一十轮：收起态被拖出来的宽度（vp）。收起态也能拖，所以必须独立记忆 ——
- *  否则「展开 500 / 收起 140」会互相覆盖。0 = 没拖过 → 按可见内容自适应。 */
-const WIN_KEY_SIDEBAR_CW: string = 'sidebarCollapsedW';
-const WIN_MIN_W: number = 320;
-const WIN_MIN_H: number = 240;
-const WIN_MAX_W: number = 16384;
-const WIN_MAX_H: number = 16384;
-/** 拖窗口时窗口 rect 的防抖写盘间隔：不必每帧写 preferences。 */
-const WIN_RECT_SAVE_MS: number = 600;
-/** 启动恢复窗口 rect 的延迟：与 RESUME_DELAY_MS 同源，避开首帧 watchdog。
- *  官方 FAQ 明确 aboutToAppear 阶段拿到的 windowRect 可能不准，必须等窗口可见之后再取/设。 */
-const WIN_RECT_RESTORE_MS: number = 900;
-/** 窗口实例由 EntryAbility 异步放进 AppStorage：短延时重试次数 / 间隔。 */
-const WIN_RECT_RETRY_MAX: number = 2;
-const WIN_RECT_RETRY_MS: number = 120;
-
-/** 图片来源名（用于判断能否自动恢复：「图库全部」可以静默重扫，选择器类必须用户操作） */
-const SRC_ALL: string = '图库全部';
-
-/** 上次浏览位置 */
-interface LastPos {
-  idx: number;    // 上次停在第几张（0 基）
-  uri: string;    // 那张图的 uri（优先用它定位）
-  name: string;   // 文件名（仅用于提示文案）
-  count: number;  // 当时列表总数（用于判断是不是同一批）
-  src: string;    // 当时的图片来源
-}
-
-/** 第三十七轮：文本预览的行数据源。与 GalleryDataSource 同口径 —— 十几万行文本
- *  只把「原始行字符串」放在普通数组里，靠 LazyForEach 按需创建可见行节点；
- *  reload() 统一通知 onDataReloaded，换文件时不会残留旧节点。 */
-class TextLineSource implements IDataSource {
-  private lines: Array<string> = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number {
-    return this.lines.length;
-  }
-
-  getData(index: number): string {
-    return this.lines[index];
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    const i: number = this.listeners.indexOf(listener);
-    if (i < 0) {
-      this.listeners.push(listener);
-    }
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const i: number = this.listeners.indexOf(listener);
-    if (i >= 0) {
-      this.listeners.splice(i, 1);
-    }
-  }
-
-  reload(list: Array<string>): void {
-    this.lines = list;
-    for (let i = 0; i < this.listeners.length; i++) {
-      this.listeners[i].onDataReloaded();
-    }
-  }
-}
+import {
+  ROOT_FOCUS_ID, ESC_REFOCUS_DELAY_MS, ESC_BUILD_TAG, USE_SYSTEM_IMMERSIVE, FOCUS_RETRY_MS, FOCUS_RETRY_MAX, KEY_FOCUS_ID, WIN_STATUS_RETRY_MS,
+  WIN_STATUS_RETRY_MAX, QUIT_FALLBACK_DELAY_MS, APP_VERSION, UP_NAV_TAG, RESUME_TAG, RESTORE_TAG, RESTORE_PROBE_LIMIT, PERSIST_TAG,
+  UP_CTX_TAG, UP_LIST_TAG, PERSIST_ACTIVATE_MS, NAS_RETRY_DELAYS, PERSIST_TIMEOUT_MAX_MS, RESTORE_ENTER_TIMEOUT_MS, ENTER_TAG, FF_TAG,
+  PERSIST_POLICY_LIMIT, CANVAS_BG, FACE_ALGO_VER, FACE_CACHE_DISABLED, FACE_DEBUG_DOT, FACE_BOX_BORDER_W, FACE_BOX_COLOR, FACE_BOX_RADIUS,
+  SPREAD_NAME_H, SPREAD_NAME_FONT, SPREAD_NAME_FG, SPREAD_NAME_STROKE, SPREAD_NAME_STROKE_COLOR, SPREAD_NAME_PAD_X, SPREAD_NAME_INSET_MM, SPREAD_NAME_MAX_LINES,
+  SPREAD_NAME_MAX_W_VP, SPREAD_NAME_CHAR_EM, SPREAD_NAME_RIGHT_GAP, ZOOM_PCT_RELATIVE_TO_PIXEL, SHOW_DIAG_BADGE, DIAG_OVERLAY_DEFAULT, HIDE_DOT_FILES, SPREAD_PORTRAIT,
+  DIR_POLL_MS, MTIME_STAT_TIMEOUT_MS, RIGHT_PAGE_RETRY_DELAYS, DIR_RESCAN_DEBOUNCE_MS, RESUME_REFRESH_RETRY_MS, RESUME_REFRESH_RETRY_MAX, BOOT_REFRESH_RETRY_MS, BOOT_REFRESH_RETRY_MAX,
+  RESUME_SCENE_BACK, RESUME_SCENE_BOOT, CANVAS_ROOT_TRUST_MS, CANVAS_SHRINK_TOL_VP, FULL_EXIT_SAMPLE_MS, FULL_TOGGLE_GUARD_MS, LOUPE_CM, LOUPE_ZOOM,
+  LOUPE_D_VP, LOUPE_DENSITY_RATIO, LOUPE_RESAMPLE_MAX_EDGE, LOUPE_RESAMPLE_STABLE_MIN_DELTA, LOUPE_RESAMPLE_MIN_GAIN, SPLIT_W, SPLIT_DRAG_SLOP, SPLIT_CLICK_TOL_PX,
+  SPLIT_ICON_W, SPLIT_ICON_H, MIN_SCALE, MAX_SCALE, SLIDE_INTERVAL, SR_TIMEOUT_MS, FORCE_SR, SR_CACHE_MAX_BYTES,
+  SR_QUEUE_YIELD_MS, SR_QUEUE_USER_IDLE_MS, BATCH_AUTO_DELAY_MS, AUTO_SR_MIN_EDGE, PRE_SR_NEXT_DELAY_MS, SLIDE_FADE_MS, SLIDE_FADE_TICK_MS, SLIDE_WAIT_POLL_MS,
+  SLIDE_WAIT_POLL_MAX, PICKER_MAX, GALLERY_ALWAYS_PICK, GALLERY_USE_PHOTO_PICKER, SCAN_CAP, ZOOM_LEFT, ZOOM_RIGHT, CLICK_MOVE_TOL,
+  DBL_CLICK_UNDO_MS, PRELOAD_FWD, PRELOAD_BACK, PRELOAD_COUNT, QUICK_EDGE, PRELOAD_MIN_EDGE, PRELOAD_MAX_EDGE, PRELOAD_DECODE_MAX_EDGE,
+  PRELOAD_EDGE_FACTOR, PRELOAD_QUANT, PRELOAD_MAX_BYTES, PRELOAD_ALL, PRELOAD_ALL_CAP, PRELOAD_CONCURRENCY, PRELOAD_ALL_YIELD_MS, VIEW_EDGE_FACTOR,
+  VIEW_EDGE_MIN, VIEW_EDGE_MAX, DISPLAY_HEADROOM, FULLSCREEN_VIEW_EDGE_FACTOR, FULLSCREEN_PRELOAD_MAX_EDGE, SHOW_FULLSCREEN_CHROME, FULLSCREEN_WINDOW_RETRY_MAX, FULLSCREEN_WINDOW_RETRY_MS,
+  CANVAS_RELOAD_FALLBACK_MS, FULL_EXIT_REFIT_MS, RESIZE_RELOAD_THROTTLE_MS, RESIZE_MIN_DELTA_PX, CHROME_SAMPLE_TOL, CHROME_SAMPLE_MAX_RATIO, CANVAS_MIN_ROOT_RATIO, FULL_EXIT_SHRINK_RATIO,
+  FULL_SELF_HEAL_MIN_SHRINK_PX, FULL_SELF_HEAL_GUARD_MS, UPGRADE_DELAY_MS, FOCUS_BLUR, BLUR_MAX, BLUR_ZOOM, BLUR_STEPS, BLUR_STEP_MS,
+  BLUR_FADE_STEPS, BLUR_FADE_STEP_MS, WHEEL_NOTCH_MS, WHEEL_PAN_GUARD_MS,
+  DIR_COUNT_KICK_MS, DIR_COUNT_KICK_RETRY_MAX
+} from '../config/Constants';
+import {
+  UpDirSnapshot, UP_DIR_CACHE_MAX, DirRowsCacheEntry, DIR_ROWS_CACHE_MAX, LoupeScalePlan, IMAGE_SUFFIXES, isImageName, textFileFilterOf,
+  FILE_FILTERS, clamp, dirCandidates, isNetworkDirUri, extOf, naturalCompare, isIdeograph, readableScore,
+  MOJIBAKE_ENCODINGS, repairMojibake, ellipsizeMiddle, SIZE_CHUNK, SIZE_YIELD_MS, POS_STORE, POS_KEY_IDX, POS_KEY_URI,
+  POS_KEY_NAME, POS_KEY_COUNT, POS_KEY_SRC, POS_KEY_OK, POS_KEY_UI_MODE, POS_KEY_UI_SORT, POS_KEY_UI_SORT_ASC, POS_KEY_UI_SR,
+  POS_KEY_UI_SR2, POS_KEY_UI_FACEBOX, POS_KEY_UI_ZOOM, POS_KEY_UI_GAZE, POS_KEY_UPCACHE_META,
+  POS_KEY_DIRCOUNT_CACHE, POS_KEY_APP_CACHE,
+  POS_KEY_DIR, POS_KEY_DEAD, POS_KEY_BROWSE, POS_KEY_UPCACHE, POS_KEY_DIRCTX, POS_KEY_DC_TTL,
+  DC_TTL_PRESETS, UP_EXPLORE_MAX_FORMS, UP_CACHE_SAVE_LEVELS, UP_CACHE_SAVE_NAMES, UP_CACHE_SAVE_CHARS, POS_SAVE_MS, WARM_DELAY_MS, SNAP_MAX,
+  SNAP_CHUNK, AUTO_RESUME_ON_START, AUTO_SHOW_LAST_ON_START, RESUME_DELAY_MS, RESTORE_HEAL_DELAY_MS, READONLY_RELIST_DELAY_MS, RELIST_CAND_MAX, RELIST_TAG,
+  RESUME_MIN_SAFE_MS, SNAP_KEY_COUNT, SNAP_KEY_PREFIX, OLD_SNAP_CHUNKS, META_KEY_PREFIX, WIN_KEY_RECT, WIN_KEY_COLLAPSED, WIN_KEY_MAXIMIZED,
+  WIN_KEY_SIDEBAR_W, WIN_KEY_SIDEBAR_CW, WIN_MIN_W, WIN_MIN_H, WIN_MAX_W, WIN_MAX_H, WIN_RECT_SAVE_MS, WIN_RECT_RESTORE_MS,
+  WIN_RECT_RETRY_MAX, WIN_RECT_RETRY_MS, SRC_ALL, LastPos, TextLineSource
+} from '../model/IndexSupport';
+import { ContextDetailPanel, ExifPanel } from '../components/OverlayPanels';
 
 @Entry
 @Component
@@ -1412,8 +460,24 @@ struct Index {
   private dirCountOrder: string[] = [];
   private dirCountTtlMs: number = DC_TTL_DEFAULT_MS;
   private dirCountTimer: number = -1;
+  /** R316：换目录后「尽快踢一次心跳」的单次定时器句柄（-1 = 未挂起）。 */
+  private dirCountKickTimer: number = -1;
+  /** R316：mtime 忙窗口期间的连续补拍计数；开扫 / 正常心跳到达时清零。 */
+  private dirCountKickRetries: number = 0;
   private dirCountScanBusy: boolean = false;
   private dirCountScanToken: number = 0;
+  /** 第三百一十四轮：一批目标的共享游标 / 已完成数 / 已结算集合。
+   *  worker 按游标领取，watchdog 与真实结果共用「幂等结算」入口，
+   *  超时只判当前目录、继续领下一个，绝不推进代际号作废整批。 */
+  private dirCountBatchNext: number = 0;
+  private dirCountBatchDone: number = 0;
+  private dirCountBatchSettled: string[] = [];
+  /** 公平轮转游标：pickDirCountTargets 不再每次从 rows 头部重选，后面的目录不会被饿死。 */
+  private dirCountCursor: number = 0;
+  /** R316：上次**成功启动**扫描批次的时刻（0 = 本次会话还没扫过）。
+   *  只用于 dcAutoScanDueOf 的强制放行节拍：鼠标一直动导致静默窗口凑不齐时，
+   *  距上次 >= DC_AUTO_SCAN_MAX_MS 就无视输入打点放行一轮，周期扫描绝不被饿死。 */
+  private lastDirCountScanAt: number = 0;
   private lastInputAt: number = 0;
   @State itemCount: number = 0;
   /** 左栏实际行数（含「..」/ 子文件夹 / 灰行），与 itemCount（只算图片）分开。
@@ -1492,9 +556,10 @@ struct Index {
    *  （见 paneBox / spreadPaneBox）。
    *  第一百三十二轮：按用户要求，相片菜单里的下拉菜单连同三个选项已整块移除；
    *  该状态与全部适配几何**原样保留**。
-   *  ★★★ 第二百九十二轮：**默认改为适配高度（PM_FIT_HEIGHT）** —— 右键菜单新增
-   *  「适配高度」拨动开关（开=适配高度 / 关=适配宽度），开关状态读这个 @State。 */
-  @State fitMode: number = PM_FIT_HEIGHT;
+   *  ★★★ 第二百九十九轮：**默认改为自动适配（PM_FIT_CONTAIN）** ——
+   *  「适配高度」拨动开关默认关、「自动适配」默认开；缩放单选组真值见 zoomSel，
+   *  用户最后一次选择由 POS_KEY_UI_ZOOM 落盘、重开恢复。 */
+  @State fitMode: number = PM_FIT_CONTAIN;
   /** 第二百一十三轮：恢复出「按大小排序」但体积尚未探测时置 true，
    *  内容就位后由 resortItemsBySort 触发一次 fillSizes（否则排序退化成原始顺序）。 */
   private sortSizePendingFill: boolean = false;
@@ -1502,6 +567,10 @@ struct Index {
   @State sortNameAsc: boolean = true;
   @State sortDateAsc: boolean = true;
   @State sortSizeAsc: boolean = true;
+  /** 2026-12-21：UI 状态是否已从 Preferences 读回。
+   *  · 防止「启动恢复链」二次调用把用户刚改的排序覆盖回默认值；
+   *  · 只作幂等闸门，不参与渲染，故不用 @State。 */
+  private uiStateRestored: boolean = false;
   /** 「当前路径是否仍有父级」——只作状态栏文案、诊断串与 browseUp 的行为判据。
    *  ⚠️ 2026-11-11 用户明确要求「不要 grey out、不能禁用」：这个字段**绝不**参与
    *  按钮的 enabled / 颜色 / 透明度；「往上层」按钮任何时候都是亮的、可点的。
@@ -1541,9 +610,13 @@ struct Index {
   @State zoom: number = 1;
   /** ★★★ 第二百九十五轮：**缩放选项（单选）**：4 选 1，任何时刻恰有一项「开」。
    *  · 取值只有 PM_ACT_FITW / PM_ACT_FITH / PM_ACT_FITAUTO / PM_ACT_FITONE；
-   *  · 默认 PM_ACT_FITH（= 预设 fit to height，沿用 R292）；
+   *  · ★ 第二百九十九轮：默认 PM_ACT_FITAUTO（「自动适配」开 /「适配高度」关），
+   *    与 fitMode 初值 PM_FIT_CONTAIN 同义；用户拨动后由 selectZoomMode 变更即存，
+   *    restoreUiState 读 POS_KEY_UI_ZOOM 并用 pmZoomSelOf 校验脏值后恢复；
    *  · 菜单 4 个缩放开关的 checked 直接读它（pmSwitchOnOf → this.zoomSel === act）。 */
-  @State zoomSel: string = PM_ACT_FITH;
+  @State zoomSel: string = PM_ACT_FITAUTO;
+  /** 第二百九十九轮：恢复出的选择是「1:1缩放」时，等图片尺寸上屏后再补算 zoom（见 setViewMeta）。 */
+  private pendingFitOne: boolean = false;
   /** 第二百九十五轮：缩放选项的**重建信号**（只对 4 个缩放选项的 ForEach key 起作用）。
    *  单选语义下「点当前已选中的项」不会改变 zoomSel（值没变）→ Toggle 的 isOn 不会变 →
    *  ArkUI 里 Toggle 被用户点后本地状态可能翻到「关」。这里让每次选择都使 4 个缩放
@@ -1851,7 +924,7 @@ struct Index {
    *  （= pmExifEffectiveOf(exifFields)，来自 PreviewEntry.hasExif；与资料框同源）。 */
   @State viewHasExif: boolean = false;
   @State viewExifFields: Array<PmExifField> = [];
-  /** 「显示exif资料框」动作的独立浮层。 */
+  /** 「显示EXIF」动作的独立浮层。 */
   @State exifPanelOn: boolean = false;
   @State exifPanelTitle: string = '';
   /** 预览形态：AUTO（初始值，既有竖图自动对开）/ SPREAD（并排开关「开」）/ SINGLE（「关」）。
@@ -2295,6 +1368,29 @@ struct Index {
   private savedBrowseBase: string = '';
   /** 第三十轮：持久化的多层清单快照原文（行式文本，恢复时解码 + 校验）。 */
   private savedUpCacheRaw: string = '';
+  /** 第三百一十轮：独立 key 读回的「缓存目录日期 / 大小」元数据原文。
+   *  空串 / 读失败 / 老版本无此 key 一律等价于「无元数据」（size=-1、mtime=0）。 */
+  private savedDirMetaRaw: string = '';
+  /** 第三百一十轮：解码后的目录元数据（按 path 索引，与 upDirCache 分开维护）。 */
+  private dirMetaCache: Array<DirMetaEntry> = [];
+  /** 第三百一十一轮：独立 key 读回的「目录内含档案数量」缓存原文。
+   *  空串 / 读失败 / 老版本无此 key ⇒ 解码得空数组，回退 R64 的「…」+ 空闲补扫。 */
+  private savedDirCountRaw: string = '';
+  /** 第三百一十一轮：解码后的持久化数量缓存（按 path 索引，与 dirMetaCache 同批写盘）。
+   *  只由「真实列举」零 IO 落地；会话内 dirCountCache 仍负责展示与空闲补扫。 */
+  private dirCountDisk: Array<DccEntry> = [];
+  /** 第三百一十三轮：待「后台真列举复核」的目录行。1 小时护栏到期或磁盘数字
+   *  刚被恢复时，旧数字继续显示（绝不回「…」），只把 uri 记进这里，由空闲心跳
+   *  按 DC_SCAN_PER_TICK 预算真列举一次对账，settleDirCount 落地后销账。 */
+  private dirCountVerify: string[] = [];
+  /** 第三百一十二轮：独立 key 读回的「应用缓存」原文（全可打印文本，含命中数与各层 rows）。
+   *  空串 / 读失败 / 老版本无此 key ⇒ 解码得「命中 0 + 空层集合」，回退 R42 内存 LRU。 */
+  private savedAppCacheRaw: string = '';
+  /** 第三百一十二轮：解码后的持久化应用缓存（队头最新 / 队尾最旧），
+   *  与 R42 的 dirRowsCache 同源：写盘点编码的就是它，命中时一起记账、回卷时一起裁。 */
+  private appCacheDisk: Array<AcEntry> = [];
+  /** 跨会话累计命中次数（写在编码文本头，回卷清掉层后仍保留）。 */
+  private appCacheHits: number = 0;
   /** 第三十六轮：读回的「上次退出停在无图片目录」标记（'1' = 是）。
    *  与图片 uri / 快照完全独立：空目录、无图片目录、只有子文件夹的目录都靠它恢复。 */
   private savedDirCtx: string = '';
@@ -2344,6 +1440,9 @@ struct Index {
    *  不再显示 MB / 上限，需要临时看内存占用时把它接回 Text 即可。 */
   @State cacheCount: number = 0;
   @State cacheBytes: number = 0;
+  /** 第三百一十二轮：状态栏「缓存命中 N 次 · 占用 X / 100 MB」文案（唯一真值源在 AppCache）。
+   *  只在「恢复 / 命中 / 落地 / 回卷」四个口子同步一次，避免每帧重建整棵树。 */
+  @State appCacheStat: string = acStatTextOf(0, 0, AC_LIMIT_BYTES);
   /** 目录浏览诊断行：把「装的是哪一版 + picker 实际返回的 uri 形态」记下来。
    *  之前四次修复共用 versionCode 4 / 1.0.4，实机无法分辨装的是旧包还是新包，
    *  所以这一行曾经画在右下角供截图。2026-11-11 起右下角只留两项信息，
@@ -2453,6 +1552,69 @@ struct Index {
   /** 每次打开 / 关闭文本都自增：迟到的异步读取回调据此作废，绝不覆盖新打开的文件。 */
   private textToken: number = 0;
 
+  // ---- 第三百一十轮：浏览统计总开关（默认关，唯一真值源）----
+  /** 与右键菜单「浏览统计」拨动开关、功能运行状态同源。
+   *  · 初值 GAZE_STATS_DEFAULT(false)；首次运行 / 读取失败 / 缺失 / 脏值一律落回它；
+   *  · 恢复配置时由 applyGazeStatsState() 同步停/起心跳、清残留会话，
+   *    保证「开关显示」与「是否真的在统计」始终一致。 */
+  @State gazeStatsOn: boolean = GAZE_STATS_DEFAULT;
+
+  // ---- 2026-12-17：图案资料库（眼睛停留时长）----
+  /** 资料库内存镜像（普通字段：非 @State，避免大数组进状态系统被代理；UI 只读快照）。 */
+  private gazeRecords: Array<GazeRecord> = [];
+  /** 停留会话（纯状态机：enter / tick / leave）。 */
+  private gazeSession: GazeSession = newGazeSession();
+  /** 1s 心跳句柄（-1 = 没起）。 */
+  private gazeTimer: number = -1;
+  /** 上次心跳的时钟（ms）；0 = 还没心跳过。 */
+  private gazeTickAt: number = 0;
+  /** 资料库是否已从磁盘读完（没读完前不累计、不写盘）。 */
+  private gazeLoaded: boolean = false;
+  /** 读盘结果里的警告（空串 = 正常）：损坏 / 读失败时给面板与状态栏看。 */
+  private gazeLoadWarn: string = '';
+  /** 上次保存是否成功（用来给状态栏短文案）。 */
+  private gazeSavedOk: boolean = true;
+  /** 查看面板（基础管理入口）：@State 快照 + 显隐开关。 */
+  @State gazePanelOn: boolean = false;
+  @State gazePanelSummary: string = '';
+  @State gazePanelLines: Array<string> = [];
+  @State gazePanelIds: Array<string> = [];
+  @State gazePanelWarn: string = '';
+  @State gazePanelTrunc: string = '';
+  /** 面板排序模式（累计停留降序 / 最近更新降序 / 名称升序）。 */
+  private gazePanelMode: string = 'time';
+  /** 资料库服务（进程级单例；测试里可换自己的实例，本文件只通过它落盘）。 */
+  private gazeStore: GazeLibraryStore = gazeLibraryStore;
+  /** 已注入 baseDir 的标记（lazy 初始化只做一次；拿不到 ctx 时保持 false 下次再试）。 */
+  private gazeDirReady: boolean = false;
+  /** 已读过盘的 baseDir（同一目录只读一次；换目录/测试重新注入时会再读）。 */
+  private gazeLoadedDir: string = '';
+  /** 2026-12-17：图片浏览时长计时的持续时钟（暂停不清零，恢复后继续累加）。
+   *  与 gazeSession 的分工：session 管「一次停留 → 写库」，clock 管「当前这张累计看了多久」。 */
+  private browseClock: BrowseClock = newBrowseClock();
+  /** 状态栏「当前计时」展示（1s 心跳刷新；@State 才会触发重绘）。 */
+  @State browseClockText: string = '浏览计时 0 秒';
+  /** 上一次心跳时「是否在计时」的取值（用于只在状态变化时更新 @State，减少无效重绘）。 */
+  private browseClockShown: boolean = false;
+
+  /** 是否「页面在前台且图片处于预览显示状态」——需求口径：
+   *  · 页面在前台：!pageSuspended（onPageHide 置 true 并暂停；onPageShow 恢复）；
+   *  · 图片在预览显示：非文本/源码预览、预览区有上屏图源（viewPixelMap 或 viewFailed 兜底），
+   *    且当前页确有 uri（pageUriNow(0) 非空）。
+   *  并排时只计当前页（左页）——主预览是用户正在看的那张。 */
+  private browseCountingNow(): boolean {
+    if (this.pageSuspended || !this.pageAlive) {
+      return false;
+    }
+    if (this.textMode) {
+      return false;
+    }
+    if (this.viewPixelMap === undefined && !this.viewFailed) {
+      return false;
+    }
+    return this.pageUriNow(0).length > 0;
+  }
+
   aboutToAppear(): void {
     // Win64「可观测」的鸿蒙变形：启动只打一条常量环境快照，绝不读 preferences / 不枚举磁盘。
     // 早期 appfreeze 的真根因正是启动路径上的 PreferencesGetValue，这里必须保持极轻。
@@ -2463,6 +1625,8 @@ struct Index {
     // 且被 resumeDone / idle / 在途闸门挡住）——启动关键路径零 IO 防线逐字保留。
     this.lastInputAt = Date.now();
     this.startDirCountScheduler();
+    // 图案资料库：读盘 + 起 1s 停留心跳（延到首帧后，不占启动关键路径；详见 startGazeLibrary）。
+    this.startGazeLibrary();
     this.readLastPos(); // 异步读几个小 key，不阻塞首帧；恢复排到首帧之后（见 scheduleShowLast）
     // 第二十一轮：注册窗口状态监听（窗口管理器直发，不经 ESC 按键 / 焦点），
     // 并在首帧后抢一次键盘焦点 —— 不再等 setFull 被调用才抢。
@@ -2478,6 +1642,9 @@ struct Index {
    *     Promise 可能根本没跑完，「上次的位置 / 相片」就丢了。
    *     putSync / flushSync 写的是几个小 key（毫秒级），不写大快照，不会卡住切后台。 */
   onPageHide(): void {
+    // 2026-12-17：图片浏览时长统计 —— 切后台/锁屏/被盖住 = 暂停计时（保留累计，恢复后继续累加）。
+    // 同步结算并写库（进程随后可能被杀），再走既有的位置落盘。
+    this.gazePauseForHide();
     this.flushPosSync();
     // 2026-11-12：窗口大小位置 + 左栏收起态也要同步落盘（进程被杀也不丢）。
     this.clearWinRectTimer();
@@ -2511,9 +1678,13 @@ struct Index {
     // 也不抢恢复期 IO（本方法只改内存标记 + 文案数组，零磁盘 IO）。
     this.markUserActive();
     this.invalidateDirCounts();
+    // R316：回前台后尽快补一次扫描（离开期间目录可能被别的应用改过）。
+    this.kickDirCountSoon(false);
     // 第八十四轮：回到前台时窗口对象必定已就绪，补一次系统标题同步
     // （冷启动首屏可能比 EntryAbility 的 mainWindow 存盘更早，那一次会被跳过）。
     this.syncWindowTitle('');
+    // 图案资料库：回到前台 —— 重置心跳时钟，重新开始对新画面的累计。
+    this.gazeResume();
   }
 
   /** 返回刷新的唯一决策落点。真值源是 ResumeRefresh.ts 的纯函数，
@@ -2650,6 +1821,7 @@ struct Index {
   aboutToDisappear(): void {
     this.stopSlide();
     this.stopDirCountScheduler(); // 第六十四轮：页面销毁时停心跳、作废在途扫描
+    this.stopGazeLibrary();        // 2026-12-17：图案资料库 —— 结算停留 + 停心跳
     this.clearKeyRefocusTimer();
     this.pageAlive = false;
     if (this.quitFallbackTimer !== -1) {
@@ -2777,6 +1949,16 @@ struct Index {
       const p: preferences.Preferences | undefined = await this.posStore();
       if (p === undefined) {
         return;
+      }
+      // 2026-12-21：prefs 一就绪就恢复排序字段与方向（以及其余 UI 状态）。
+      //  这是**最早且不依赖内容恢复链**的位置：beginRestore 的 900ms 定时器可能因
+      //  AUTO_SHOW_LAST_ON_START / resumeDone / 看门狗作废等短路而永不执行，
+      //  排序设置不能跟着「是否恢复上次内容」一起被跳过。独立 try，绝不拖垮启动链
+      //  （R30 教训：增强 key 的异常曾把整条恢复链拖进 catch）。
+      try {
+        this.restoreUiStateFrom(p);
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'restoreUiStateFrom at start failed: %{public}s', JSON.stringify(e));
       }
       const rawIdx = await p.get(POS_KEY_IDX, -1);
       const rawUri = await p.get(POS_KEY_URI, '');
@@ -2928,6 +2110,36 @@ struct Index {
       this.savedDirCtx = '';
       hilog.warn(DOMAIN, TAG, 'read browse extras failed (ignored): %{public}s', JSON.stringify(e));
     }
+    // 第三百一十轮：缓存目录元数据是**独立小 key**，读失败只回退「无元数据」，
+    //  绝不影响上面既有恢复链（与第六十四轮 TTL key 同一容错口径）。
+    this.savedDirMetaRaw = '';
+    try {
+      const rawDirMeta = await p.get(POS_KEY_UPCACHE_META, '');
+      this.savedDirMetaRaw = typeof rawDirMeta === 'string' ? rawDirMeta : '';
+    } catch (e) {
+      this.savedDirMetaRaw = '';
+      hilog.warn(DOMAIN, TAG, 'read dir meta failed (ignored): %{public}s', JSON.stringify(e));
+    }
+    // 第三百一十一轮：目录内含档案数量缓存同样是**独立小 key**，读失败只回退
+    //  「无持久化数量」（R64 会话内缓存照常工作），绝不影响上面既有恢复链。
+    this.savedDirCountRaw = '';
+    try {
+      const rawDirCount = await p.get(POS_KEY_DIRCOUNT_CACHE, '');
+      this.savedDirCountRaw = typeof rawDirCount === 'string' ? rawDirCount : '';
+    } catch (e) {
+      this.savedDirCountRaw = '';
+      hilog.warn(DOMAIN, TAG, 'read dir count cache failed (ignored): %{public}s', JSON.stringify(e));
+    }
+    // 第三百一十二轮：应用缓存同样是**独立 key**，全程独立 try：读失败 / 缺 key /
+    //  脏文本只回退 R42 的内存 LRU，绝不冒泡破坏上面任何一条既有恢复链。
+    this.savedAppCacheRaw = '';
+    try {
+      const rawAppCache = await p.get(POS_KEY_APP_CACHE, '');
+      this.savedAppCacheRaw = typeof rawAppCache === 'string' ? rawAppCache : '';
+    } catch (e) {
+      this.savedAppCacheRaw = '';
+      hilog.warn(DOMAIN, TAG, 'read app cache failed (ignored): %{public}s', JSON.stringify(e));
+    }
     // 第六十四轮：TTL 是新增的独立小 key，读失败只回默认值，绝不影响上面既有恢复链。
     try {
       const rawDcTtl = await p.get(POS_KEY_DC_TTL, 0);
@@ -3071,6 +2283,17 @@ struct Index {
     this.upDirCache = [];
     this.lastUpPath = '';
     this.lastUpNames = [];
+    // 第三百一十轮：目录日期 / 大小元数据在**所有分支**（含空缓存 early return）先解码，
+    //  缺 key / 读失败 / 脏文本天然得到空数组 ⇒ 左栏回退 size=-1、mtime=0。
+    this.dirMetaCache = decodeDirMetaText(this.savedDirMetaRaw, DM_MAX_ENTRIES);
+    this.savedDirMetaRaw = '';
+    // 第三百一十一轮：数量缓存同样在**所有分支**（含空缓存 early return）先解码；
+    //  缺 key / 读失败 / 脏文本天然得到空数组 ⇒ 回退 R64 既有「…」+ 空闲补扫。
+    this.dirCountDisk = decodeDccText(this.savedDirCountRaw, DCC_MAX_ENTRIES);
+    this.savedDirCountRaw = '';
+    // 第三百一十二轮：应用缓存同样在**所有分支**（含空缓存 early return）先解码回填
+    //  dirRowsCache 与命中账本；脏文本 / 缺 key 天然得到空层集合 ⇒ 回退 R42 内存 LRU。
+    this.restoreAppCache();
     if (this.savedUpCacheRaw.length === 0) {
       // 第三十三轮：空缓存也是一个确定的「初始化结果」—— 预建成空索引。
       // 第三十四轮订正：空索引只意味着「没有可优先的缓存父级」，
@@ -3110,6 +2333,186 @@ struct Index {
     // 第三十三轮：初始化时预先检索已还原的缓存目录结构，建好父子逻辑层级。
     this.rebuildUpParentIndex();
     return this.upDirCache.length;
+  }
+
+  /** 第三百一十二轮：把持久化应用缓存解码回填到 R42 的内存 LRU，并恢复命中账本。
+   *  纯字符串零 IO；解码 / 回填整体兜底，绝不冒泡到 restoreFromSnapshot 的 catch
+   *  让整批恢复被误判为「读不出」（与第三十一轮 upcache 同一容错口径）。 */
+  private restoreAppCache(): void {
+    // 幂等：restoreUpCache 在恢复链里可能被调用两次（初始化 + 只读名单态补恢复），
+    //  第二次起原文已清空但账本已在内存 —— 绝不把刚恢复的缓存洗回空。
+    if (this.savedAppCacheRaw.length === 0 &&
+      (this.appCacheDisk.length > 0 || this.appCacheHits > 0)) {
+      this.syncAppCacheStat();
+      return;
+    }
+    let ledger: AcLedger = { hits: 0, entries: [] };
+    try {
+      ledger = acDecodeTextOf(this.savedAppCacheRaw, AC_MAX_ENTRIES, AC_MAX_ROWS);
+    } catch (e) {
+      ledger = { hits: 0, entries: [] };
+      hilog.warn(DOMAIN, TAG, 'restore app cache failed (ignored): %{public}s', JSON.stringify(e));
+    }
+    this.savedAppCacheRaw = '';
+    // 脏数据自愈：解码后先按实际写入上限回卷一次，历史超大 value 不会拖慢恢复链。
+    const roll: AcRoll = acRolloverOf(ledger.entries, ledger.hits, AC_SAVE_MAX_CHARS);
+    this.appCacheDisk = roll.entries;
+    this.appCacheHits = ledger.hits;
+    if (roll.rolled) {
+      this.upCacheDirty = true;
+      hilog.info(DOMAIN, TAG, 'restore app cache: %{public}s', acRollHintOf(roll));
+    }
+    // 回填 R42 整表 LRU（队头最新 / 队尾最旧，与磁盘账本同序同集合）。
+    const out: Array<DirRowsCacheEntry> = [];
+    try {
+      for (let i = 0; i < this.appCacheDisk.length; i++) {
+        const e: AcEntry = this.appCacheDisk[i];
+        out.push({ path: e.path, label: e.label, rows: this.imageItemsOf(e.rows), at: e.at });
+      }
+    } catch (e) {
+      out.length = 0;
+      this.appCacheDisk = [];
+      this.upCacheDirty = true;
+      hilog.warn(DOMAIN, TAG, 'app cache rows rebuild failed (ignored): %{public}s', JSON.stringify(e));
+    }
+    this.dirRowsCache = out;
+    this.syncAppCacheStat();
+    hilog.info(DOMAIN, TAG, 'restore app cache: layers=%{public}d hits=%{public}d bytes=%{public}d',
+      out.length, this.appCacheHits, acBytesOf(this.appCacheDisk, this.appCacheHits));
+  }
+
+  /** ImageItem → AcRow（显式投影成零 SDK 依赖的纯数据，才能进持久化真值源）。 */
+  private acRowsOf(rows: Array<ImageItem>): Array<AcRow> {
+    const out: Array<AcRow> = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r: ImageItem = rows[i];
+      out.push(acRowOf(r.uri, r.name, r.size ?? -1, r.mtime ?? 0,
+        r.kind ?? 0, r.itemIndex ?? -1));
+    }
+    return out;
+  }
+
+  /** AcRow → ImageItem（显式构造，避免 ArkTS 结构类型多吃字段）。 */
+  private imageItemsOf(rows: Array<AcRow>): Array<ImageItem> {
+    const out: Array<ImageItem> = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r: AcRow = rows[i];
+      out.push({ uri: r.uri, name: r.name, size: r.size, mtime: r.mtime,
+        kind: r.kind, itemIndex: r.itemIndex });
+    }
+    return out;
+  }
+
+  /** 状态栏文案同步：命中次数与占用量都由磁盘账本派生，界面不留第二份真值。 */
+  private syncAppCacheStat(): void {
+    this.appCacheStat = acStatTextOf(this.appCacheHits,
+      acBytesOf(this.appCacheDisk, this.appCacheHits), AC_LIMIT_BYTES);
+  }
+
+  /** 持久化编码：全可打印文本、总长 AC_SAVE_MAX_CHARS 封顶，与 upcache / 元数据同批写盘。
+   *  账本已由回卷护栏保证占用 ≤ 同上限，故编码绝不丢层，占用量与落盘文本严格相等。 */
+  private encodeAppCacheForSave(): string {
+    return acEncodeTextOf({ hits: this.appCacheHits, entries: this.appCacheDisk }, AC_SAVE_MAX_CHARS);
+  }
+
+  /** 一次真实列举落地：账本同路径覆盖（保留该层命中数）→ 100MB 回卷 → 置脏。 */
+  private recordAppCache(base: string, label: string, rows: Array<ImageItem>): void {
+    const kept: Array<AcEntry> = [];
+    let oldHits: number = 0;
+    for (let i = 0; i < this.appCacheDisk.length; i++) {
+      if (sameDirPath(this.appCacheDisk[i].path, base)) {
+        oldHits = this.appCacheDisk[i].hits;
+      } else {
+        kept.push(this.appCacheDisk[i]);
+      }
+    }
+    const fresh: AcEntry = acEntryOf(base, label, Date.now(), oldHits, this.acRowsOf(rows));
+    this.appCacheDisk = acMergeOf(kept, fresh, AC_MAX_ENTRIES);
+    this.rollAppCacheIfNeeded();
+    this.upCacheDirty = true;
+    this.syncAppCacheStat();
+  }
+
+  /** 一次命中：累计与该层命中 +1、层提到队头，账本与内存 LRU 同序。 */
+  private noteAppCacheHit(entry: DirRowsCacheEntry): void {
+    // findDirRowsCache 用 sameDirPath 模糊匹配，账本也按同口径找对应层再提头，
+    //  保证磁盘账本与内存 LRU 始终同序（回卷按 path 同步裁时不会漂移）。
+    let diskPath: string = entry.path;
+    for (let i = 0; i < this.appCacheDisk.length; i++) {
+      if (sameDirPath(this.appCacheDisk[i].path, entry.path)) {
+        diskPath = this.appCacheDisk[i].path;
+        break;
+      }
+    }
+    const led: AcLedger = acHitOf({ hits: this.appCacheHits, entries: this.appCacheDisk }, diskPath);
+    this.appCacheHits = led.hits;
+    this.appCacheDisk = led.entries;
+    this.upCacheDirty = true;
+    this.syncAppCacheStat();
+  }
+
+  /** 100MB 护栏：超限从队尾淘汰最旧层，磁盘账本与内存 LRU 按路径同步裁，保证一致。
+   *  回卷后占用必 ≤ 上限（空表也成立），应用退化为 R42 的真实列举，功能不受损。 */
+  private rollAppCacheIfNeeded(): void {
+    // 两级护栏共用同一套回卷真值源：需求阈值 100MB（界面显示的口径）与
+    //  preferences 实用写入上限 AC_SAVE_MAX_CHARS（轻量 KV 防拖慢启动）取更紧者。
+    const lim: number = AC_SAVE_MAX_CHARS < AC_LIMIT_BYTES ? AC_SAVE_MAX_CHARS : AC_LIMIT_BYTES;
+    if (acPlanOf(this.appCacheDisk, this.appCacheHits, lim) !== AC_ROLL) {
+      return;
+    }
+    const roll: AcRoll = acRolloverOf(this.appCacheDisk, this.appCacheHits, lim);
+    if (!roll.rolled) {
+      return;
+    }
+    const out: Array<DirRowsCacheEntry> = [];
+    for (let i = 0; i < this.dirRowsCache.length; i++) {
+      let dropped: boolean = false;
+      for (let k = 0; k < roll.paths.length; k++) {
+        if (sameDirPath(this.dirRowsCache[i].path, roll.paths[k])) {
+          dropped = true;
+          break;
+        }
+      }
+      if (!dropped) {
+        out.push(this.dirRowsCache[i]);
+      }
+    }
+    this.dirRowsCache = out;
+    this.appCacheDisk = roll.entries;
+    this.upCacheDirty = true;
+    hilog.info(DOMAIN, TAG, 'app cache rollover: %{public}s', acRollHintOf(roll));
+  }
+
+  /** 第三百一十轮：按目录路径找已持久化的日期 / 大小元数据（sameDirPath 与 upcache 同口径）。 */
+  private findDirMeta(base: string): DirMetaEntry | undefined {
+    if (base.length === 0) {
+      return undefined;
+    }
+    for (let i = 0; i < this.dirMetaCache.length; i++) {
+      if (sameDirPath(this.dirMetaCache[i].path, base)) {
+        return this.dirMetaCache[i];
+      }
+    }
+    return undefined;
+  }
+
+  /** 第三百一十轮：把最新真实列举的日期 / 大小写回元数据缓存并置脏（与 upcache 同批落盘）。 */
+  private updateDirMeta(base: string, rows: Array<ImageItem>): void {
+    if (base.length === 0 || rows.length === 0) {
+      return;
+    }
+    const fresh: DirMetaEntry = dirMetaFromRows(base, rows);
+    const before: DirMetaEntry | undefined = this.findDirMeta(base);
+    this.dirMetaCache = dirMetaMergeOf(this.dirMetaCache, fresh, DM_MAX_ENTRIES);
+    // 与 upcache 共用脏标记：任一处有更新就同批写两个 key，绝不出现两份数据不同步。
+    if (before === undefined || dirMetaChangedOf(before, rows)) {
+      this.upCacheDirty = true;
+    }
+  }
+
+  /** 第三百一十轮：元数据编码（全可打印字符，不需要 prefsSafeEncode）。 */
+  private encodeDirMetaForSave(): string {
+    return encodeDirMetaText(this.dirMetaCache, DM_MAX_CHARS);
   }
 
   /** 第三十三轮：预检索缓存目录结构 → 预建父子逻辑层级索引。
@@ -3880,7 +3283,10 @@ struct Index {
     }
     const base: string = this.browseBase;
     const label: string = baseName(base);
-    const rows: ImageItem[] = [];
+    let rows: ImageItem[] = [];
+    // 第三百一十轮：重启纯清单态也带上次真实列举的日期 / 大小（元数据独立 key），
+    //  左栏「日期」「大小」列与按日期 / 大小排序不再退化成空值 / 名称兜底。
+    const meta: DirMetaEntry | undefined = this.findDirMeta(base);
     // 第一百零四轮：原来的「..」往上层伪行已按要求整行移除（含它占的那一行高度）。
     // 往上层仍有两个入口：工具行「←」按钮 与 键盘 Backspace（→ browseUp()）。
     for (let i = 0; i < this.upDirCache.length; i++) {
@@ -3901,10 +3307,15 @@ struct Index {
         const rowKind: number = this.upListKindOf(base, nm,
           isTextFileName(nm) ? ROW_TEXT
             : (isImageName(nm) || nm.indexOf('.') > 0) ? ROW_OTHER : ROW_FOLDER, true);
-        rows.push({ uri: rowUri, name: nm, size: -1, mtime: 0,
+        rows.push({ uri: rowUri, name: nm,
+          size: dirMetaSizeOf(meta, nm), mtime: dirMetaMtimeOf(meta, nm),
           kind: rowKind, itemIndex: -1 });
       }
     }
+    // 2026-12-21（R305）：重启目录上下文恢复也是目录态清单，必须按刚恢复的
+    //  排序字段 / 方向呈现，绝不能沿用 upDirCache 快照的原始名字顺序 ——
+    //  否则状态明明恢复了，左栏却仍按默认顺序显示（"目录排序没改好"的直接成因）。
+    rows = this.resortDirRows(rows, this.sortField, this.activeSortAsc());
     // 第五十轮：重启恢复态不再自称「已恢复上次目录」——撤掉列表尾部的说明行伪条目，
     // 状态栏也按普通目录列表的样子呈现；旧快照里已存下的说明行由
     // isUpListPseudoName 过滤（DirName.ts 同轮加了识别），不会再漏进清单。
@@ -4419,6 +3830,9 @@ struct Index {
         await store.put(POS_KEY_DIRCTX, dirContextFlagOf(this.browseBase, this.items.length));
         if (this.upCacheDirty) {
           await store.put(POS_KEY_UPCACHE, this.encodeUpCacheForSave());
+          await store.put(POS_KEY_UPCACHE_META, this.encodeDirMetaForSave());
+          await store.put(POS_KEY_DIRCOUNT_CACHE, this.encodeDirCountForSave());
+          await store.put(POS_KEY_APP_CACHE, this.encodeAppCacheForSave());
           this.upCacheDirty = false;
         }
         await store.flush();
@@ -4475,34 +3889,77 @@ struct Index {
   }
 
   private putUiStateSync(store: preferences.Preferences): void {
+    // 2026-12-21：**排序字段 + 三个方向优先且独立落盘**。
+    //  历史实现把 6 个 key 塞进同一个 try、末尾才 flushSync 一次：任一 putSync
+    //  抛异常（R30 老教训：坏 value）就整组不落盘，排序设置随之回默认。
+    //  现在排序两个 key 单独 try + 单独 flushSync，其余 UI key 另起一段，互不牵连。
+    try {
+      store.putSync(POS_KEY_UI_SORT, this.sortField);
+      // 三个方向打包：位 0 = 名字升序，位 1 = 日期升序，位 2 = 大小升序。
+      const bits: number = sortAscBitsOf(this.sortNameAsc, this.sortDateAsc, this.sortSizeAsc);
+      store.putSync(POS_KEY_UI_SORT_ASC, bits);
+      store.flushSync();
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'putSortStateSync failed: %{public}s', JSON.stringify(e));
+    }
     try {
       // 只持久化「确定的用户态」：AUTO 是历史初值，用户没主动选过，不写。
       if (this.previewMode === PM_MODE_SINGLE || this.previewMode === PM_MODE_SPREAD) {
         store.putSync(POS_KEY_UI_MODE, this.previewMode);
       }
-      store.putSync(POS_KEY_UI_SORT, this.sortField);
-      // 三个方向打包：位 0 = 名字升序，位 1 = 日期升序，位 2 = 大小升序。
-      const bits: number = (this.sortNameAsc ? 1 : 0) |
-        (this.sortDateAsc ? 2 : 0) | (this.sortSizeAsc ? 4 : 0);
-      store.putSync(POS_KEY_UI_SORT_ASC, bits);
       // 第二百三十四轮：超分辨开关也落盘（用户最后一次选择优先）。
       store.putSync(POS_KEY_UI_SR2, this.srMode);
       // 第二百九十轮：绿框开关也落盘（重启保持上次选择）。
       store.putSync(POS_KEY_UI_FACEBOX, this.faceBoxOn);
+      // 第二百九十九轮：缩放单选组（适配高度 / 自动适配 …）也落盘 —— 用户最后一次选择优先。
+      store.putSync(POS_KEY_UI_ZOOM, this.zoomSel);
       store.flushSync();
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'putUiStateSync failed: %{public}s', JSON.stringify(e));
+    }
+    // 第三百一十轮：浏览统计总开关单独一段 try + 单独 flush ——
+    //  读写失败只降级这一项，绝不牵连排序 / 缩放等其它 key（R30 老教训）。
+    try {
+      store.putSync(POS_KEY_UI_GAZE, this.gazeStatsOn);
+      store.flushSync();
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'putGazeStateSync failed: %{public}s', JSON.stringify(e));
     }
   }
 
   /** 第一百九十一轮：从 Preferences 恢复界面状态。
    *  **零 IO、同步读**，在 §启动恢复链的 900ms 定时器里调用，不阻塞首帧。
-   *  缺省 / 越界值一律落回「默认单张 + 档案名升序」，绝不因脏数据崩溃。 */
+   *  缺省 / 越界值一律落回「默认单张 + 档案名升序」，绝不因脏数据崩溃。
+   *
+   *  2026-12-21 加固（本次问题）：
+   *   · 原实现只在 beginRestore() 里被调一次，而 beginRestore 挂在内容恢复链的
+   *     900ms 定时器上：AUTO_SHOW_LAST_ON_START 关、resumeDone / resumeTimer 短路、
+   *     resumeDelaySafe 判不安全、restoreCancelled 作废、内容链压根不排程 ——
+   *     任何一条命中，UI 状态就完全不恢复 ⇒ 重开必回默认排序。
+   *   · 现在把真正的读取放到 readLastPos() 拿到 prefs 的那一刻（restoreUiStateFrom），
+   *     与「要不要恢复上次内容」彻底解耦；这里保留为幂等兜底。
+   *   · prefs 尚未建好时不再静默 return，与保存侧 saveUiStateNow 对称地异步补一次。 */
   private restoreUiState(): void {
-    const store: preferences.Preferences | undefined = this.prefs;
-    if (store === undefined) {
+    if (this.uiStateRestored) {
       return;
     }
+    const store: preferences.Preferences | undefined = this.prefs;
+    if (store !== undefined) {
+      this.restoreUiStateFrom(store);
+      return;
+    }
+    this.posStore().then((p: preferences.Preferences | undefined) => {
+      if (p !== undefined && !this.uiStateRestored) {
+        this.restoreUiStateFrom(p);
+      }
+    }).catch(() => {
+      // 拿不到 prefs 就保持默认，绝不拖垮启动链
+    });
+  }
+
+  /** 从已就绪的 Preferences 实例读回界面状态（同步、零 IO、每段独立 try）。
+   *  契约：绝不抛异常；读失败只降级那一项，不波及其余 key 与启动恢复链。 */
+  private restoreUiStateFrom(store: preferences.Preferences): void {
     try {
       const m: number = store.getSync(POS_KEY_UI_MODE, PM_MODE_SINGLE) as number;
       this.previewMode = (m === PM_MODE_SPREAD) ? PM_MODE_SPREAD : PM_MODE_SINGLE;
@@ -4534,14 +3991,50 @@ struct Index {
     } catch (e) {
       this.faceBoxOn = false;
     }
+    // 第二百九十九轮：恢复缩放单选组 —— 菜单勾选与画面几何必须一致。
+    //  getSync 第二参 = 无记录时的返回值 ⇒ 首次安装 / 老版本升级落到「自动适配」开；
+    //  pmZoomSelOf 兜住脏值；pmFitOfAct 把动作码翻译回 fitMode（1:1 不改 fitMode）。
     try {
-      const bits: number = store.getSync(POS_KEY_UI_SORT_ASC, 3) as number;
+      const z: string = store.getSync(POS_KEY_UI_ZOOM, PM_ACT_FITAUTO) as string;
+      const sel: string = pmZoomSelOf(z);
+      this.zoomSel = sel;
+      const f: number = pmFitOfAct(sel);
+      if (f >= 0) {
+        this.fitMode = f;
+        this.zoom = 1;
+      } else {
+        // 1:1 倍率依赖图片尺寸，此刻可能还没解出 → 记一个挂起，首张上屏时补算（见 setViewMeta）。
+        this.pendingFitOne = true;
+      }
+    } catch (e) {
+      this.zoomSel = PM_ACT_FITAUTO;
+      this.fitMode = PM_FIT_CONTAIN;
+      this.zoom = 1;
+    }
+    try {
+      const rawBits: number = store.getSync(POS_KEY_UI_SORT_ASC, SORT_ASC_BITS_DEFAULT) as number;
+      // 2026-12-21：方向位统一由纯函数解包（脏值 / NaN / 非数字一律落回三列升序），
+      //  再归一成低 3 位仍按位运算还原，保持 R191 的既有口径。
+      //  历史默认 3（0b011）会让「大小」列默认降序，与 @State 初值 true 不一致。
+      const st: SortState = sortStateFromBits(this.sortField, rawBits);
+      const bits: number = sortAscBitsOf(st.nameAsc, st.dateAsc, st.sizeAsc);
       this.sortNameAsc = (bits & 1) !== 0;
       this.sortDateAsc = (bits & 2) !== 0;
       this.sortSizeAsc = (bits & 4) !== 0;
     } catch (e) {
       // 保持默认
     }
+    // 第三百一十轮：**浏览统计总开关**（预设关；无记录 / 读失败 / 脏值 → false）。
+    //  getSync 第二参给 false = 「首次运行没有这个 key」的默认关闭；
+    //  gazeStatsNormalizedOf 只认严格布尔 true，任何异常值都回退默认。
+    //  读回后立刻对齐功能运行状态，保证开关与实际行为一致。
+    try {
+      const gz: Object | undefined = store.getSync(POS_KEY_UI_GAZE, GAZE_STATS_DEFAULT);
+      this.gazeStatsOn = gazeStatsNormalizedOf(gz);
+    } catch (e) {
+      this.gazeStatsOn = GAZE_STATS_DEFAULT;
+    }
+    this.applyGazeStatsState();
     // 第二百一十三轮：**配置失效兜底**。
     //  若保存的是「按大小」而体积尚未探测（重启后 size 全是 -1），
     //  按 size 排序会退化成"原始顺序"，看起来像排序失效。
@@ -4550,6 +4043,32 @@ struct Index {
     // 第二百三十四轮：srMode 可能刚从磁盘恢复过来，标签状态跟着重算一次
     //  （幂等；此时 items 可能还空，pageUriNow 返回空串 → 直接落 SR_BADGE_NONE）。
     this.refreshSrBadges();
+    this.uiStateRestored = true;
+    // 2026-12-21：若这次恢复是「异步兜底晚到」（列表已经就位），
+    //  @State 变化不会自动重排列表，必须显式补一次，否则看到的仍是默认顺序。
+    this.applyRestoredSortNow();
+  }
+
+  /** 恢复晚到时按刚读回的字段与方向补排一次（正常启动路径列表为空，直接返回）。
+   *  与 applySortTap 的重排分支同口径，try 包住，绝不拖垮恢复链。 */
+  private applyRestoredSortNow(): void {
+    if (this.items.length <= 1 && this.rows.length <= 1) {
+      return;
+    }
+    try {
+      if (this.browseBase.length > 0) {
+        this.openFolder(this.browseBase, false);
+        return;
+      }
+      const asc: boolean = this.activeSortAsc();
+      this.rows = this.resortDirRows(this.rows, this.sortField, asc);
+      this.dataSource.reload(this.rows);
+      if (this.rows !== this.items) {
+        this.resortItemsBySort();
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'applyRestoredSortNow failed: %{public}s', JSON.stringify(e));
+    }
   }
 
 
@@ -4598,6 +4117,9 @@ struct Index {
         store.putSync(POS_KEY_DIRCTX, dirContextFlagOf(this.browseBase, this.items.length));
         if (this.upCacheDirty) {
           store.putSync(POS_KEY_UPCACHE, this.encodeUpCacheForSave());
+          store.putSync(POS_KEY_UPCACHE_META, this.encodeDirMetaForSave());
+          store.putSync(POS_KEY_DIRCOUNT_CACHE, this.encodeDirCountForSave());
+          store.putSync(POS_KEY_APP_CACHE, this.encodeAppCacheForSave());
           this.upCacheDirty = false;
         }
         store.flushSync();
@@ -4626,6 +4148,9 @@ struct Index {
       await store.put(POS_KEY_DIRCTX, dirContextFlagOf(this.browseBase, this.items.length));
       if (this.upCacheDirty) {
         await store.put(POS_KEY_UPCACHE, this.encodeUpCacheForSave());
+        await store.put(POS_KEY_UPCACHE_META, this.encodeDirMetaForSave());
+        await store.put(POS_KEY_DIRCOUNT_CACHE, this.encodeDirCountForSave());
+        await store.put(POS_KEY_APP_CACHE, this.encodeAppCacheForSave());
         this.upCacheDirty = false;
       }
       await store.flush();
@@ -4652,6 +4177,9 @@ struct Index {
       store.putSync(POS_KEY_DIRCTX, DIRCTX_EMPTY);
       if (this.upCacheDirty) {
         store.putSync(POS_KEY_UPCACHE, this.encodeUpCacheForSave());
+        store.putSync(POS_KEY_UPCACHE_META, this.encodeDirMetaForSave());
+        store.putSync(POS_KEY_DIRCOUNT_CACHE, this.encodeDirCountForSave());
+        store.putSync(POS_KEY_APP_CACHE, this.encodeAppCacheForSave());
         this.upCacheDirty = false;
       }
       store.flushSync();
@@ -5452,6 +4980,10 @@ struct Index {
     } else {
       this.rebuildDirCountLabels();
     }
+    // R316：换目录 / 重扫落地后主动踢一次心跳，不让用户干等定时器
+    //  （心跳 1.5~3s 一拍；进目录后马上就能看到数字开始「N 项」逐行落地）。
+    //  只排一个短延时定时器，到点仍走 tickDirCount 的完整闸门判定，绝不绕过闸门。
+    this.kickDirCountSoon(false);
     // 标题栏路径：目录浏览态用当前目录；否则取首批 uri 的父目录
     // 目录态优先显示真实路径（原始 uri 常是 file://docs/... 或 %XX 编码，读起来像乱码）
     this.titlePath = this.browseBase.length > 0 ? this.browseBase :
@@ -5673,6 +5205,28 @@ struct Index {
     this.flipV = false;
     // 第二百九十五轮：zoom 回到 1× ⇒ 单选回到当前 fitMode 对应的那项
     this.zoomSel = pmFitActOf(this.fitMode);
+  }
+
+  /** ★ 第三百零三轮：**切图专用复位**（滚轮 / 方向键 / 点击行换图）。
+   *  与 resetView() 的区别只有一处：zoomSel 是用户在右键菜单里显式选中的缩放预设，
+   *  属于「跨图保持的用户态」，换一张图绝不自动改写 —— 旧实现切图走 resetView()，
+   *  会在 `this.zoomSel = pmFitActOf(this.fitMode)` 把「1:1缩放」打回 fitMode 对应项
+   *  （通常是「自动适配」），且 zoom 置 1，于是滚动切图后菜单勾选与画面一起跳回自动适配。
+   *  · zoom / tx / ty / rot / flip 照旧复位（换图从居中未旋转态开始，行为不变）；
+   *  · zoomSel 刻意不动：唯一真值，只有用户拨菜单 / 1:1 键 / 复位键 0 才改；
+   *  · 1:1 倍率依赖新图尺寸（fitFactor = min(boxW/imgW, boxH/imgH)），此刻新图尺寸
+   *    还没落地 ⇒ 挂起 pendingFitOne，由 setViewMeta 在解码落地后按新尺寸补算
+   *    zoom = 1/fitFactor（R299 既有机制），保证 1:1 在新图上继续生效。 */
+  private resetViewForTurn(): void {
+    this.zoom = 1;
+    this.tx = 0;
+    this.ty = 0;
+    this.rot = 0;
+    this.flipH = false;
+    this.flipV = false;
+    if (this.zoomSel === PM_ACT_FITONE) {
+      this.pendingFitOne = true;
+    }
   }
 
   /** 全屏切换：把缩放 / 平移复位到「适应窗口」，让 objectFit(Contain) 按放大后的
@@ -6614,7 +6168,7 @@ struct Index {
     // 第二百零二轮：与 go() 同口径 —— **先同步作废旧框，再改 cur**。
     this.dropFaceForTurn(this.cur, idx);
     this.cur = idx;
-    this.resetView();
+    this.resetViewForTurn();
     // 只读名单态：名单照常可选 / 高亮 / 记位置，只切断一切 uri IO。
     // 状态栏给一句明确指引 —— 按钮和列表「点了必须看得见反应」，不能像死了一样。
     if (!bulkIoAllowed(this.restoreMode)) {
@@ -6675,14 +6229,17 @@ struct Index {
     this.goTrace = prevCur + '>' + this.cur + (this.goTrace.length > 24 ? '' : '|' + this.goTrace);
     // 第九十七轮：幻灯片自动推进**不再复位缩放**。复位会让新旧两张在淡化中途
     // 突然变成不同尺寸（叠显层与主图读的是同一个 zoom，但内容已经换了）= 视觉跳变。
-    // 用户手动翻页 / 滚轮仍照旧 resetView（行为不变）。
+    // 用户手动翻页 / 滚轮仍复位视图数值，但走 R303 的 resetViewForTurn()：
+    // 只复位 zoom / 平移 / 旋转，缩放预设 zoomSel 跨图保持（1:1 不会被打回自动适配）。
     if (!this.slideAdvancing) {
-      this.resetView();
+      this.resetViewForTurn();
     }
     // 只读名单态：滚轮 / 翻页照常走名单（位置、高亮、记忆都更新），
     // 只切断解码与元数据 IO，并给一句看得见的反馈。
     if (!bulkIoAllowed(this.restoreMode)) {
       this.scrollOnStep(this.cur);
+      // 第三百零二轮：只读名单态不走 showPreviewOf，也要把资料框刷成本张（不挂上一张数据）。
+      this.refreshExifPanelNow();
       this.status = readonlyTapHint(this.items[this.cur].name);
       this.dataSource.reload(this.rows);
       this.markPos();
@@ -7635,11 +7192,14 @@ struct Index {
     this.viewHdrWanted = false;
     this.hdrCode = 0;
     this.hdrHint = '';
-    // 第七十六轮：换图立即清掉上一张的 EXIF 徽标 / 资料框 / 相片菜单，杜绝错张残留。
+    // 第七十六轮：换图立即清掉上一张的 EXIF 徽标 / 相片菜单，杜绝错张残留。
     // 预览模式是用户显式选择的视图偏好，跨图保持，不在这里归零。
+    // ★ 第二百九十九轮：EXIF 资料框是菜单里的常驻开关，切图**不关面板**（位置固定在预览框左下角）；
+    //  先清掉上一张的字段 / 标题，解码落地后由 setViewMeta → syncExifPanelOf 实时填新张。
     this.viewHasExif = false;
     this.viewExifFields = [];
-    this.exifPanelOn = false;
+    this.exifPanelFields = [];
+    this.exifPanelTitle = pmExifPanelTitleOf('');
     this.pmMenuOn = false;
     // 第七十七轮：只读名单态不再一刀切 return（以前这里直接掐断主视图解码，
     // 重启后画面只剩中灰／档案名）。只放行「当前这一张」的异步解码：
@@ -7651,6 +7211,9 @@ struct Index {
       return;
     }
     const uri: string = this.items[idx].uri;
+    // 第三百零二轮：切图统一落点 —— 先用缓存真值把资料框刷成当前这张，
+    // 不等解码回调；showDecoded / loadViewNow 落地后 setViewMeta 还会再刷一次最新元数据。
+    this.refreshExifPanelNow();
     const hit: PreviewEntry | undefined = this.previewEntry(uri);
     if (hit !== undefined) {
       // ① 命中缓存 → **直接复用已解码的 PixelMap 上屏**，滚轮切图路径零解码。
@@ -7739,6 +7302,56 @@ struct Index {
     // （hasExif = pmExifEffectiveOf(exifFields)），两者同源：显示图标必能查到资料。
     this.viewHasExif = e.hasExif;
     this.viewExifFields = e.exifFields;
+    // 第二百九十九轮：恢复出的「1:1缩放」等图片尺寸上屏后补算 zoom（fitFactor 此刻才有真值）。
+    if (this.pendingFitOne) {
+      this.pendingFitOne = false;
+      const f: number = this.fitFactor();
+      this.zoom = f > 0 ? clamp(1 / f, MIN_SCALE, MAX_SCALE) : 1;
+    }
+    // 第二百九十九轮：EXIF 资料框开着时，切图 / 解码落地都按当前上屏这张实时刷新。
+    this.syncExifPanelOf(e.uri, e.exifFields);
+  }
+
+  /** 第二百九十九轮：**EXIF 面板实时同步的唯一写入点**（解码落地时调用）。
+   *  · 字段直接取当前上屏的 PreviewEntry（最新、最全），标题按 uri 反查档案名；
+   *  · 面板没开就什么都不做，绝不因为切图把面板重新弹出来；
+   *  · 换图瞬间由 showPreviewOf 先清一次旧字段，解码落地再由 setViewMeta 填新张。
+   *  ★ 第三百零二轮：**只认当前这张**。滚轮连翻时迟到的解码回调 / 右页条目
+   *  一律不许把旧图字段盖回资料框，否则「切了图还显示上一张的数据」。 */
+  private syncExifPanelOf(uri: string, fields: Array<PmExifField>): void {
+    if (!this.exifPanelOn) {
+      return;
+    }
+    const curUri: string = (this.cur >= 0 && this.cur < this.items.length)
+      ? this.items[this.cur].uri : '';
+    if (uri !== curUri) {
+      return;
+    }
+    this.exifPanelTitle = pmExifPanelTitleOf(this.spreadNameOf(uri));
+    this.exifPanelFields = fields.length > 0 ? fields : this.exifFieldsAt(this.cur);
+  }
+
+  /** 第三百零二轮：**切图立即刷新资料框**（不等解码落地）。
+   *  · 滚轮 / 键盘连翻时新图多半命中预载缓存，字段当时就能从缓存条目取到；
+   *  · 缓存也没有就先空着（不挂上一张的数据），稍后由 setViewMeta →
+   *    syncExifPanelOf 用最新解码元数据补齐；
+   *  · 只在面板已开时写字段：不改变显示 / 隐藏交互，也绝不把面板弹出来。 */
+  private refreshExifPanelNow(): void {
+    if (!this.exifPanelOn) {
+      return;
+    }
+    const idx: number = this.cur;
+    if (idx < 0 || idx >= this.items.length) {
+      return;
+    }
+    const uri: string = this.items[idx].uri;
+    const hit: PreviewEntry | undefined = this.previewEntry(uri);
+    const fresh: Array<PmExifField> =
+      (this.viewPixelUri === uri && this.viewExifFields.length > 0)
+        ? this.viewExifFields
+        : (hit !== undefined ? hit.exifFields : []);
+    this.exifPanelTitle = pmExifPanelTitleOf(this.items[idx].name);
+    this.exifPanelFields = fresh;
   }
 
   /** 这张图按当前画布 / zoom 实际需要解到多少（长边）。
@@ -8603,6 +8216,9 @@ struct Index {
     if (this.rightFaceIdx !== -1 || this.rightFaceScan !== undefined) {
       this.clearRightFace();
     }
+    // 2026-12-17：图片浏览时长统计 —— 切到其他图片 = 上一张暂停计时（增量写库 + 累计保留），
+    // 新图等下一次 1s 心跳（上屏图源就绪）再开始计时。
+    this.gazeSwitchForCur();
   }
 
   private clearFaceBoxes(): void {
@@ -10651,6 +10267,15 @@ struct Index {
     if (this.dirRowsCache.length > DIR_ROWS_CACHE_MAX) {
       this.dirRowsCache.length = DIR_ROWS_CACHE_MAX;
     }
+    // 第三百一十轮：整表缓存落地时同步记录这一层的日期 / 大小并检测更新；
+    //  与 upcache 共用 upCacheDirty ⇒ 下次落盘两份数据一起写，绝不各说各话。
+    this.updateDirMeta(base, rows);
+    // 第三百一十一轮：同一次真实列举零 IO 落地本层「内含档案数量」与签名，
+    //  与元数据共用 upCacheDirty ⇒ 4 处写盘点同批写第三个 key，绝不各说各话。
+    this.updateDirCountFromRows(base, rows);
+    // 第三百一十二轮：同一次真实列举零 IO 落地应用缓存账本（完整 rows + 100MB 回卷），
+    //  与 upcache / 元数据 / 数量缓存共用 upCacheDirty ⇒ 4 处写盘点同批落盘。
+    this.recordAppCache(base, label, rows);
     hilog.info(DOMAIN, TAG, 'cacheDirRows: %{public}s rows=%{public}d total=%{public}d',
       base, rows.length, this.dirRowsCache.length);
   }
@@ -10668,6 +10293,9 @@ struct Index {
         if (sameDirPath(e.path, cands[c])) {
           this.dirRowsCache.splice(i, 1);
           this.dirRowsCache.unshift(e);
+          // 第三百一十二轮：命中即记账（累计 + 该层 +1、层提到队头），
+          //  磁盘账本与内存 LRU 同序，命中次数跨会话累计可恢复。
+          this.noteAppCacheHit(e);
           return e;
         }
       }
@@ -10719,6 +10347,14 @@ struct Index {
     this.sortSizeAsc = next.sizeAsc;
     this.status = sortStatusOf(next);
     if (this.browseBase.length > 0) {
+      // 2026-12-21（R305）：先零 IO 立即重排当前清单，再走真实重列举。
+      //  APP 内清单态 / 授权失效 / NAS 未挂载时 openFolder 可能列不出来，
+      //  不能让用户点了排序毫无反应；真实列举成功后会按同一状态再排一次（幂等）。
+      this.rows = this.resortDirRows(this.rows, next.field, this.activeSortAsc());
+      this.resortItemsBySort();  // 目录态同步 items 与 itemIndex（内部已 reload）
+      if (this.items.length <= 1) {
+        this.dataSource.reload(this.rows); // 纯清单态 items 为空时补一次 reload
+      }
       // 目录态走完整重列举（与旧「排列」按钮同一条路径，行为不变）。
       this.openFolder(this.browseBase, false);
     } else {
@@ -10854,10 +10490,17 @@ struct Index {
       }
     }
     const cmp = this.sortCmpOf(field);
-    dirs.sort(cmp);
-    imgs.sort(cmp);
-    texts.sort(cmp);
-    others.sort(cmp);
+    // 2026-12-21（R305）：APP 内上层清单 / 重启目录上下文恢复这类**纯清单态**，
+    //  每行的 size / mtime 都是 -1 / 0，按日期 / 大小比较恒为 0 ⇒ 排序看起来"没生效"。
+    //  加档案名作次级键：主字段相同时按名称排；方向仍由下面的 reverse 统一处理。
+    const cmp2 = (a: ImageItem, b: ImageItem): number => {
+      const r: number = cmp(a, b);
+      return r !== 0 ? r : naturalCompare(a.name, b.name);
+    };
+    dirs.sort(cmp2);
+    imgs.sort(cmp2);
+    texts.sort(cmp2);
+    others.sort(cmp2);
     if (!asc) {
       dirs.reverse();
       imgs.reverse();
@@ -10914,9 +10557,17 @@ struct Index {
       }
     }
     this.refreshSpread();
-    this.status = '已显示缓存目录（后台刷新中…）';
-    hilog.info(DOMAIN, TAG, 'renderDirFromCache: %{public}s rows=%{public}d imgs=%{public}d',
-      hit.path, rows.length, imgs.length);
+    // 第三百一十轮：每次进入该目录路径都做一次「缓存是否存在 + 是否有更新」检查。
+    //  存在性由 openFolder 的 findDirRowsCache 给出（能走到这里即命中）；
+    //  更新判据比较持久化元数据与命中缓存 rows 的名字 / 大小 / 日期，
+    //  有更新或还没有元数据时明确提示，后台真实列举完成后由 cacheDirRows 写回。
+    const meta: DirMetaEntry | undefined = this.findDirMeta(hit.path);
+    const changed: boolean = dirMetaChangedOf(meta, hit.rows);
+    const cacheState: number = dirCacheStateOf(true, changed);
+    this.status = dirCacheHintOf(cacheState);
+    hilog.info(DOMAIN, TAG,
+      'renderDirFromCache: %{public}s rows=%{public}d imgs=%{public}d state=%{public}d',
+      hit.path, rows.length, imgs.length, cacheState);
   }
 
   /** 第三十一轮：行式快照文本含 SOH / STX 分隔符（XML 非法控制字符），
@@ -11276,7 +10927,7 @@ struct Index {
    *     恢复模式、防冻结闸门、只读提示卡一律原样保留。 */
   private showUpListInApp(target: string, targetName: string, current: string,
     parents: string[], state: number, level: number): void {
-    const rows: ImageItem[] = [];
+    let rows: ImageItem[] = [];
     // 第一百零四轮：「..」伪行已移除；本清单同样以真实子目录开头。
     // ① 第二十九轮：父层的**全部**真实子目录。多层会话快照 + 旧单槽缓存 +
     //    当前目录名一起聚合，伪说明行由 mergeUpListNames 剔除、按原名去重。
@@ -11286,6 +10937,8 @@ struct Index {
     const cached: boolean = this.lastUpNames.length > 0 &&
       sameDirPath(this.lastUpPath, target);
     const upNames: Array<string> = this.upListNamesOf(target, curName);
+    // 第三百一十轮：APP 内上层清单同样读持久化元数据，左栏日期 / 大小列有值。
+    const meta: DirMetaEntry | undefined = this.findDirMeta(target);
     for (let i = 0; i < upNames.length; i++) {
       const nm: string = upNames[i];
       // 当前目录恒用已知可列的真实路径（点一下就能回去）；兄弟目录优先用
@@ -11299,7 +10952,8 @@ struct Index {
       const rowKind: number = this.upListKindOf(target, nm,
         isFile ? ROW_OTHER : ROW_FOLDER);
       rows.push({ uri: rowUri, name: nm,
-        size: -1, mtime: 0, kind: rowKind, itemIndex: -1 });
+        size: dirMetaSizeOf(meta, nm), mtime: dirMetaMtimeOf(meta, nm),
+        kind: rowKind, itemIndex: -1 });
     }
     // ③ 路径层级链**只作诊断**，绝不再当成目录项列出来。
     //    旧版无条件 pathChainOf(target) 逐层 push ROW_FOLDER，把 `/`、`storage`、
@@ -11311,6 +10965,9 @@ struct Index {
     // ③ 第七十八轮：原「— 上层清单（APP 内）· 点目录名进入 · ul1 —」伪说明行整体移除。
     //    「往上层」进入 APP 内上层清单的功能本身不变，只不再出现该提醒文案；
     //    旧快照里若仍存有这条伪行，仍由 isUpListPseudoName() 过滤，绝不漏进清单。
+    // 2026-12-21（R305）：往上层落地的 APP 内清单同样是目录态清单，
+    //  按当前排序字段 / 方向呈现（纯内存重排，不触发任何 uri IO）。
+    rows = this.resortDirRows(rows, this.sortField, this.activeSortAsc());
     // 提交纯清单态：不动 restoreMode / restoreHintText，不触发任何 uri IO。
     this.items = [];
     this.rows = rows;
@@ -11683,6 +11340,14 @@ struct Index {
   private onThumbBackMouse(event: MouseEvent): void {
     if (!isThumbBackButton(event.button, MouseButton.Back)) {
       return;                        // 不是拇指侧键：什么都不做，绝不干扰左键
+    }
+    // 2026-12-17：图案资料库面板开着时，拇指返回键先关面板（高于 EXIF / 菜单优先级，
+    // 它是压在最顶层的模态浮层；不影响 BackKeyPlan 的既有分级状态）。
+    if (this.gazePanelOn && event.action === MouseAction.Press) {
+      this.gazePanelOn = false;
+      this.gazePanelResetSession();
+      this.status = '已关闭图案资料库面板';
+      return;
     }
     const isPress: boolean = event.action === MouseAction.Press;
     const since: number = this.lastBackKeyAt === 0
@@ -13770,11 +13435,8 @@ struct Index {
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_LEFT))
     // 第一百零六轮：右键先在这里判「按在哪一页」，锁定菜单目标；其余事件原样交给放大镜通道。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_LEFT, half))
-
-      // 左上角档案名（第一百二十九轮：受右键菜单「显示档案名」开关控制）。
-      if (this.showImageName) {
-        this.spreadNameBar(0, this.pageWFitLeft(half), half)
-      }
+    // ★ 第二百九十九轮：档案名不再挂在这一层（它属于会被 translate(tx,ty) 平移的内容层），
+    //  统一挪到预览区固定层的 fixedNameLayer —— 位置不随鼠标拖动图片改变。
     }
     .width(this.pageWFitLeft(half))
     .height(this.pageH(half))
@@ -13791,6 +13453,22 @@ struct Index {
    *    · HitTestMode.Transparent：不截走点击 / 右键 / 悬停，页面交互一字未改。
    *
    *  入参 uri 就是这一页真正画着的那张 —— 左右两页各取各的，名称与图片一一对应。 */
+  /** ★★★ 第二百九十九轮：**档案名固定层**（不随鼠标拖动图片改变位置）。
+   *
+   *  挂在预览区 Stack 的**直接子项**：与「会被 translate(tx,ty) / rotate 的内容层」平级，
+   *  因此拖动图片时标签钉在页框左上角不动；坐标由 nameSpotOf（画布坐标，只读
+   *  frameW/H / 页框尺寸 / 适配方式，不读 tx、ty、zoom、rot）给出。
+   *  名称仍在 spreadNameBar 内部按 pageUriNow(side) 现读 ⇒ 左右两页各取各的、切图即换。
+   *  rev 是重建信号（照抄 srBadgeLayer / faceBoxLayer 的成熟做法）：切图时 cur 变，
+   *  builder 重跑，内部名条重新按新 uri 取值。 */
+  @Builder
+  fixedNameLayer(half: boolean, rev: number) {
+    if (this.showImageName) {
+      this.spreadNameBar(0, this.pageWFitLeft(half), half)
+      this.spreadNameBar(1, this.pageWFitRight(half), half)
+    }
+  }
+
   @Builder
   spreadNameBar(side: number, w: number, halfMode: boolean) {
     // 第一百二十七轮：**名称必须跟着当前那张图走**（左右两页各取各的 uri）。
@@ -13818,8 +13496,10 @@ struct Index {
       // 所以无论放大、缩小、横竖缩放还是并排溢出，标签永远落在看得见的那一块里。
       .position({ x: this.nameSpotOf(side, w, halfMode).x,
         y: this.nameSpotOf(side, w, halfMode).y })
-      .visibility(labelFitsOf(this.pageH(halfMode), this.contHOf(halfMode),
-        this.nameSpotOf(side, w, halfMode).y) ? Visibility.Visible : Visibility.Hidden)
+      .visibility((side === 0 || halfMode) &&
+        labelFitsOf(this.pageH(halfMode), this.contHOf(halfMode),
+        this.nameSpotOf(side, w, halfMode).y - this.nameLayerYOf(halfMode))
+        ? Visibility.Visible : Visibility.Hidden)
       .hitTestBehavior(HitTestMode.Transparent)
   }
 
@@ -13839,8 +13519,26 @@ struct Index {
     //  所以宽度上限只由可见区给出（labelSpotOf 的 avail = visW − 两侧内缩 − 右侧留白，
     //  即图像可见宽度），文字超了才自然折行（maxLines=2 仍保留，再到就省略号）。
     //  nameTextWOf 保留（测试引用），但不再参与宽度计算。
+    // ★ 第二百九十九轮：末两个参数把坐标原点从「页框左上角」平移到「画布坐标」——
+    //  名条现在挂在预览区固定层，坐标系是整幅画布；原点只读窗口 / 页框尺寸与居中公式，
+    //  不含 tx / ty / zoom / rot ⇒ 拖动图片时标签位置恒定。
     return labelSpotOf(pageW, this.pageH(half), this.frameW(), this.frameH(),
-      SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP, 0);
+      SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP, 0,
+      this.nameLayerXOf(side, half), this.nameLayerYOf(half));
+  }
+
+  /** 第二百九十九轮：页框左上角在画布中的固定 x（与 build 里 .position 的居中公式同源）。
+   *  并排时整组居中，右页再偏移一整页左页宽；**不含 tx / ty**。 */
+  private nameLayerXOf(side: number, half: boolean): number {
+    const wL: number = this.pageWFitLeft(half);
+    const wR: number = this.pageWFitRight(half);
+    const totalW: number = half ? wL + wR : wL;
+    return (this.frameW() - totalW) / 2 + (side === 1 ? wL : 0);
+  }
+
+  /** 第二百九十九轮：页框左上角在画布中的固定 y（整组垂直居中；不含 ty）。 */
+  private nameLayerYOf(half: boolean): number {
+    return (this.frameH() - this.pageH(half)) / 2;
   }
 
   /** 容器高（两页同高；单张 = 整幅画布高）。用于「标签是否还有可见高度」的判定。 */
@@ -14005,10 +13703,7 @@ struct Index {
     .onHover((on: boolean) => this.onLoupeHover(on, LOUPE_PANE_RIGHT))
     // 第一百零六轮：右页右键 → 菜单锁到右页那张（左页仍锁 cur），互不串数据。
     .onMouse((event: MouseEvent) => this.onPaneMouse(event, LOUPE_PANE_RIGHT, half))
-
-      if (this.showImageName) {
-        this.spreadNameBar(1, this.pageWFitRight(half), half)
-      }
+    // ★ 第二百九十九轮：右页名条同样挪到 fixedNameLayer（固定层），不随拖动平移。
     }
     .width(this.pageWFitRight(half))
     .height(this.pageH(half))
@@ -14051,6 +13746,420 @@ struct Index {
       hilog.warn(DOMAIN, TAG, 'setWindowTitle failed: %{public}s', JSON.stringify(e));
     });
     hilog.info(DOMAIN, TAG, 'window title: %{public}s', name);
+  }
+
+  /** ctxDetailLayer：条件浮层，UI 已迁至 components/OverlayPanels.ets。 */
+  @Builder
+  ctxDetailLayer() {
+    if (this.ctxDetailOn) {
+      ContextDetailPanel({
+        title: this.ctxDetailTitle,
+        fields: this.ctxDetailFields,
+        onClose: () => { this.ctxDetailOn = false; }
+      })
+    }
+  }
+
+  /** fileContextMenuLayer：从 build() 原样抽出的条件浮层，状态仍归 Index。 */
+  @Builder
+  fileContextMenuLayer() {
+    if (fcMenuVisibleOf(this.ctxMenuOn, this.ctxMenuItems.length)) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .onClick(() => {
+            this.ctxMenuOn = false;
+            this.ctxMenuHover = '';
+          })
+        Column() {
+          Text(this.ctxMenuName)
+            .fontSize(11)
+            .fontColor('#8b95a8')
+            .width('100%')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .height(FC_MENU_TITLE_H)
+            .padding({ left: 12, right: 12 })
+          ForEach(this.ctxMenuItems, (it: FcMenuItem) => {
+            Row() {
+              Text(it.label)
+                .fontSize(13)
+                // 第一百二十轮：enabled=false（未选中任何项）时灰显，点也不执行。
+                .fontColor(it.enabled ? '#e8ecf4' : '#59616f')
+            }
+            .width('100%')
+            .height(FC_MENU_ITEM_H)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor(this.ctxMenuHover === it.act && it.enabled ? '#333b4a' : '#00000000')
+            .borderRadius(4)
+            .onHover((on: boolean) => {
+              this.ctxMenuHover = on && it.enabled ? it.act : '';
+            })
+            .onClick(() => {
+              if (!it.enabled) {
+                return;
+              }
+              const act: string = it.act;
+              const idx: number = this.ctxMenuIdx;
+              this.ctxMenuOn = false;
+              this.ctxMenuHover = '';
+              this.onFileContextAction(act, idx);
+            })
+          }, (it: FcMenuItem) => it.act)
+        }
+        .width(FC_MENU_W)
+        .padding({ top: FC_MENU_PAD_V, bottom: FC_MENU_PAD_V })
+        .backgroundColor('#262b35')
+        .border({ width: 1, color: '#3a4150' })
+        .borderRadius(8)
+        .position({ x: this.ctxMenuX, y: this.ctxMenuY })
+      }
+      .width('100%')
+      .height('100%')
+      .position({ x: 0, y: 0 })
+      .zIndex(21)
+    }
+  }
+
+  /** deleteAskLayer：从 build() 原样抽出的条件浮层，状态仍归 Index。 */
+  @Builder
+  deleteAskLayer() {
+    if (this.delAskOn) {
+      Stack({ alignContent: Alignment.Center }) {
+        Column() {
+          Text(tnDeleteAskOf(this.delName))
+            .fontSize(13)
+            .fontColor('#e8ecf4')
+            .textAlign(TextAlign.Center)
+            .margin({ bottom: 14 })
+          Row() {
+            Button('取消')
+              .type(ButtonType.Normal)
+              .fontSize(12)
+              .fontColor('#cfd6e4')
+              .backgroundColor('#333b4a')
+              .borderRadius(6)
+              .height(28)
+              .padding({ left: 14, right: 14 })
+              .margin({ right: 10 })
+              .onClick(() => {
+                this.delAskOn = false;
+                this.delRow = -1;
+                this.status = '已取消删除 · ' + ESC_BUILD_TAG;
+              })
+            Button('删除')
+              .type(ButtonType.Normal)
+              .fontSize(12)
+              .fontColor('#ffffff')
+              .backgroundColor('#a8443f')
+              .borderRadius(6)
+              .height(28)
+              .padding({ left: 14, right: 14 })
+              .onClick(() => {
+                this.confirmDelete();
+              })
+          }
+          .justifyContent(FlexAlign.Center)
+        }
+        .width(280)
+        .padding(16)
+        .backgroundColor('#262b35')
+        .border({ width: 1, color: '#3a4150' })
+        .borderRadius(8)
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor('#00000066')
+      .zIndex(22)
+    }
+  }
+
+  /** pictureMenuLayer：从 build() 原样抽出的条件浮层，状态仍归 Index。 */
+  @Builder
+  pictureMenuLayer() {
+    if (pmMenuVisibleOf(this.pmMenuOn, this.pmMenuItems.length)) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .onClick(() => {
+            this.pmMenuOn = false;
+            this.pmMenuHover = '';
+            this.pmFocusAct = '';
+          })
+        Column() {
+          Text(this.pmMenuName)
+            .fontSize(11)
+            .fontColor('#8b95a8')
+            .width('100%')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .height(PM_MENU_TITLE_H)
+            .padding({ left: PM_MENU_PAD_H, right: PM_MENU_PAD_H })
+          ForEach(this.pmMenuItems, (it: PmMenuItem) => {
+            // 每项外面套一层 Column（沿用 R129 的结构，零回归；行内不再插任何选项行）。
+            Column() {
+            Row() {
+              if (it.sw) {
+                // 左：滑动开关。用原生 Toggle.Switch —— 滑块位移 + 轨道变色由系统绘制
+                // （点击必有明确视觉反馈），并自带键盘可达与「已选中 / 未选中」读屏语义。
+                // 状态读 pmSwitchOnOf（实时真值）：菜单项快照只决定顺序 / 文案 / 可用性，
+                // 开关本身永远显示「此刻真正生效」的状态，不复制第二份影子状态。
+                Toggle({ type: ToggleType.Switch, isOn: this.pmSwitchOnOf(it.act) })
+                  .width(PM_SWITCH_W)
+                  .height(PM_SWITCH_H)
+                  .selectedColor('#3f7fd6')
+                  .switchPointColor('#f2f5fa')
+                  // 开关恒可操作：菜单只在「预览区确有相片」时打开，四个开关此刻必然可用。
+                  // 刻意不写 .enabled(false) —— 全工程既有契约是「控件永不禁用」；
+                  // 纯函数里的 enabled 只用来把文字置灰（不可达状态下的兜底样式）。
+                  // R297 紧凑预设：可视 44×13，热区仍恒等于整行高 22（60×22），
+                  // 且以开关为中心上下对称扩展 (22-13)/2 = 4.5vp；行距减半后相邻行热区不重叠。
+                  // 桌面端鼠标好点，移动端也不会因为开关太细而点不中。
+                  .responseRegion({ x: -8, y: -(PM_MENU_ITEM_H - PM_SWITCH_H) / 2, width: PM_SWITCH_W + 16, height: PM_MENU_ITEM_H })
+                  .focusable(true)
+                  .accessibilityText(it.label)
+                  .accessibilityDescription(pmSwitchDescOf(it.act, this.pmSwitchOnOf(it.act)))
+                  .accessibilityLevel('yes')
+                  .onFocus(() => {
+                    this.pmFocusAct = it.act;
+                  })
+                  .onBlur(() => {
+                    if (this.pmFocusAct === it.act) {
+                      this.pmFocusAct = '';
+                    }
+                  })
+                  .onChange((on: boolean) => {
+                    this.onPmSwitch(it.act, on);
+                  })
+              } else {
+                // 纯动作行：与开关同宽的留白列 —— 七个标签的左边缘严格对齐、不跳。
+                Row()
+                  .width(PM_SWITCH_W)
+                  .height(PM_SWITCH_H)
+              }
+              // 右：功能名称。点文字同样切换（第二处大热区），与开关本体不重叠、不双触发。
+              Text(it.label)
+                .fontSize(13)
+                .fontColor(it.enabled
+                  ? (it.sw && this.pmSwitchOnOf(it.act) ? '#d6e5fb' : '#e8ecf4')
+                  : '#59616f')
+                .fontWeight(it.sw && this.pmSwitchOnOf(it.act) ? FontWeight.Medium : FontWeight.Normal)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+                .height(PM_MENU_ITEM_H)
+                .textAlign(TextAlign.Start)
+                .margin({ left: PM_SWITCH_GAP })
+                .onClick(() => {
+                  // 只有开关行由文字触发切换；动作行（EXIF）由整行 onClick 收口，
+                  // 避免文字 → 行冒泡导致同一次点击被执行两遍。
+                  if (!it.sw || !it.enabled) {
+                    return;
+                  }
+                  this.onPmRowTap(it);
+                })
+            }
+            .width('100%')
+            .height(PM_MENU_ITEM_H)
+            .padding({ left: PM_MENU_PAD_H, right: PM_MENU_PAD_H })
+            .backgroundColor(this.pmMenuHover === it.act ? '#333b4a' : '#00000000')
+            .borderRadius(6)
+            // 键盘焦点框：Tab 到开关时整行有可见描边（读屏之外的第二重可见反馈）。
+            .border({ width: this.pmFocusAct === it.act ? 1 : 0, color: '#5a9bf0' })
+            .onHover((on: boolean) => {
+              // 禁用项不给悬停高亮（点了也没反应，高亮会骗人）
+              this.pmMenuHover = (on && it.enabled) ? it.act : '';
+            })
+            .onClick(() => {
+              // 开关行不接管整行点击：否则与 Toggle 自身的 onChange 叠加，一按翻两次。
+              if (it.sw || !it.enabled) {
+                return;
+              }
+              const act: string = it.act;
+              this.pmMenuOn = false;
+              this.pmMenuHover = '';
+              this.onPictureMenuAction(act);
+            })
+
+            }
+          }, (it: PmMenuItem) => this.pmRowKeyOf(it))
+        }
+        .width(this.pmMenuW)
+        .padding({ top: PM_MENU_PAD_V, bottom: PM_MENU_PAD_V })
+        .backgroundColor('#262b35')
+        .border({ width: 1, color: '#3a4150' })
+        .borderRadius(8)
+        .position({ x: this.pmMenuX, y: this.pmMenuY })
+
+      }
+      .width('100%')
+      .height('100%')
+      .position({ x: 0, y: 0 })
+      .zIndex(21)
+    }
+  }
+
+  /** exifPanelLayer：条件浮层，UI 已迁至 components/OverlayPanels.ets。 */
+  @Builder
+  exifPanelLayer() {
+    if (this.exifPanelOn) {
+      ExifPanel({
+        title: this.exifPanelTitle,
+        fields: this.exifPanelFields,
+        onClose: () => { this.exifPanelOn = false; }
+      })
+    }
+  }
+
+  /** 2026-12-17：图案资料库查看 / 管理面板（zIndex 23，压在其它浮层之上）。
+   *  · 列表 = 最近排序的快照（名称 · 累计停留 · 最近更新），最多 200 行；
+   *  · 每行「删除」→ 单条管理；底部「清空全部」→ 清空；
+   *  · 三个排序切换（累计停留 / 最近更新 / 名称）；
+   *  · 纯读 @State 快照渲染，业务动作回调 Index（不直接改库）。 */
+  @Builder
+  gazeLibraryLayer() {
+    if (this.gazePanelOn) {
+      Stack({ alignContent: Alignment.Center }) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#99000000')
+          .onClick(() => {
+            this.gazePanelOn = false;
+            this.gazePanelResetSession();
+          })
+        Column() {
+          Text('图片浏览时长统计')
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#e8ecf4')
+            .width('100%')
+            .margin({ bottom: 6 })
+          // 2026-12-17：当前计时（实时；面板打开时计时暂停，显示暂停瞬间的值）
+          Text('当前：' + this.browseClockText)
+            .fontSize(12)
+            .fontColor('#d6e5fb')
+            .width('100%')
+            .margin({ bottom: 4 })
+          Text(this.gazePanelSummary + (this.gazePanelTrunc.length > 0 ? ' · ' + this.gazePanelTrunc : ''))
+            .fontSize(12)
+            .fontColor('#8b95a8')
+            .width('100%')
+            .margin({ bottom: 8 })
+          if (this.gazePanelWarn.length > 0) {
+            Text(this.gazePanelWarn)
+              .fontSize(12)
+              .fontColor('#e0a45c')
+              .width('100%')
+              .margin({ bottom: 8 })
+          }
+          Row() {
+            Button('总浏览时长')
+              .type(ButtonType.Normal)
+              .fontSize(12)
+              .fontColor('#e8ecf4')
+              .backgroundColor(this.gazePanelMode === 'time' ? '#3f7fd6' : '#2a2f3a')
+              .borderRadius(6)
+              .height(28)
+              .onClick(() => { this.gazePanelSort('time'); })
+            Button('最近更新')
+              .type(ButtonType.Normal)
+              .fontSize(12)
+              .fontColor('#e8ecf4')
+              .backgroundColor(this.gazePanelMode === 'recent' ? '#3f7fd6' : '#2a2f3a')
+              .borderRadius(6)
+              .height(28)
+              .margin({ left: 8 })
+              .onClick(() => { this.gazePanelSort('recent'); })
+            Button('名称')
+              .type(ButtonType.Normal)
+              .fontSize(12)
+              .fontColor('#e8ecf4')
+              .backgroundColor(this.gazePanelMode === 'name' ? '#3f7fd6' : '#2a2f3a')
+              .borderRadius(6)
+              .height(28)
+              .margin({ left: 8 })
+              .onClick(() => { this.gazePanelSort('name'); })
+          }
+          .width('100%')
+          .margin({ bottom: 8 })
+          if (this.gazePanelLines.length === 0) {
+            Text('暂无浏览时长记录 —— 图片预览停留满 1 秒就会自动计时')
+              .fontSize(12)
+              .fontColor('#8b95a8')
+              .width('100%')
+              .margin({ top: 10, bottom: 10 })
+          } else {
+            List() {
+              ForEach(this.gazePanelIds, (id: string, i: number) => {
+                ListItem() {
+                  Row() {
+                    Text(i < this.gazePanelLines.length ? this.gazePanelLines[i] : id)
+                      .fontSize(12)
+                      .fontColor('#dfe5ef')
+                      .layoutWeight(1)
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Button('删除')
+                      .type(ButtonType.Normal)
+                      .fontSize(11)
+                      .fontColor('#e8ecf4')
+                      .backgroundColor('#2a2f3a')
+                      .borderRadius(5)
+                      .height(24)
+                      .margin({ left: 8 })
+                      .onClick(() => {
+                        if (id.length > 0) {
+                          this.gazePanelDelete(id);
+                        }
+                      })
+                  }
+                  .width('100%')
+                  .padding({ top: 4, bottom: 4 })
+                }
+              }, (id: string) => id)
+            }
+            .width('100%')
+            .height(280)
+            .scrollBar(BarState.Auto)
+          }
+          Row() {
+            Button('清空全部')
+              .type(ButtonType.Normal)
+              .fontSize(12)
+              .fontColor('#f2c0c0')
+              .backgroundColor('#3a2a2a')
+              .borderRadius(6)
+              .height(30)
+              .layoutWeight(1)
+              .onClick(() => { this.gazePanelClear(); })
+            Button('关闭')
+              .type(ButtonType.Normal)
+              .fontSize(12)
+              .fontColor('#e8ecf4')
+              .backgroundColor('#2a2f3a')
+              .borderRadius(6)
+              .height(30)
+              .margin({ left: 8 })
+              .layoutWeight(1)
+              .onClick(() => { this.gazePanelOn = false; this.gazePanelResetSession(); })
+          }
+          .width('100%')
+          .margin({ top: 12 })
+        }
+        .width(520)
+        .padding(20)
+        .backgroundColor('#1c212a')
+        .border({ width: 1, color: '#3a4150' })
+        .borderRadius(10)
+      }
+      .width('100%')
+      .height('100%')
+      .position({ x: 0, y: 0 })
+      .zIndex(23)
+    }
   }
 
   build() {
@@ -14643,6 +14752,14 @@ struct Index {
             .padding(12)
             .hitTestBehavior(HitTestMode.Transparent)
           }
+
+          // ★ 第二百九十九轮：档案名 / EXIF 资料框都改挂**预览区 Stack 的直接子项** ——
+          //  与「会被 translate(tx,ty) 的内容层」平级，所以拖动图片时两者位置恒定；
+          //  坐标天然落在预览框内（左下 / 图片左上角），不会被窗口左栏偏移带歪。
+          if (!this.textMode && this.cur >= 0) {
+            this.fixedNameLayer(this.spreadB >= 0 && this.spreadB < this.items.length, this.cur);
+          }
+          this.exifPanelLayer();
         }
         .layoutWeight(1)
         .height('100%')
@@ -14799,9 +14916,25 @@ struct Index {
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
+          // 2026-12-17：图片浏览时长统计 —— 当前计时（1s 心跳刷新；暂停时带「已暂停」）。
+          // 定宽不压缩：窄窗时先压缩左边的状态文案（layoutWeight(1)），计时永远可见。
+          Text(this.browseClockText)
+            .fontSize(11)
+            .fontColor('#8b95a8')
+            .maxLines(1)
+            .flexShrink(0)
+            .margin({ left: 16 })
           // 可观测：预载 N 张，与右下角角标同源（2026-11-11 起不再显示 MB 占用）。
           // 定宽内容 + 不压缩 + 左留白：与左边状态文案之间永远有一段可见间隔。
           Text('预载 ' + this.cacheCount + ' 张')
+            .fontSize(11)
+            .fontColor('#8b95a8')
+            .maxLines(1)
+            .flexShrink(0)
+            .margin({ left: 16 })
+          // 第三百一十二轮：应用缓存的累计命中次数与当前占用量（含 100MB 上限）。
+          //  定宽不压缩，与预载张数同源状态栏；文案由 AppCache 真值源唯一产出。
+          Text(this.appCacheStat)
             .fontSize(11)
             .fontColor('#8b95a8')
             .maxLines(1)
@@ -14860,366 +14993,29 @@ struct Index {
       // zIndex 20（第九十四轮已删掉旧的 zIndex 10 贴顶唤出层，层级更干净）；
       // 点遮罩或「关闭」即收，纯显示层，
       // 不碰 items / rows / cur / browseBase / 放大镜 / 滚轮 / 任何既有交互。
-      if (this.ctxDetailOn) {
-        Stack({ alignContent: Alignment.Center }) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .backgroundColor('#99000000')
-            .onClick(() => {
-              this.ctxDetailOn = false;
-            })
-          Column() {
-            Text(this.ctxDetailTitle)
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor('#e8ecf4')
-              .width('100%')
-              .margin({ bottom: 12 })
-            ForEach(this.ctxDetailFields, (f: FcDetailField) => {
-              Row() {
-                Text(f.label)
-                  .fontSize(12)
-                  .fontColor('#8b95a8')
-                  .width(84)
-                Text(f.value)
-                  .fontSize(12)
-                  .fontColor('#dfe5ef')
-                  .layoutWeight(1)
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .width('100%')
-              .padding({ top: 5, bottom: 5 })
-            }, (f: FcDetailField) => f.label)
-            Button('关闭')
-              .type(ButtonType.Normal)
-              .fontSize(12)
-              .fontColor('#e8ecf4')
-              .backgroundColor('#2a2f3a')
-              .borderRadius(6)
-              .height(30)
-              .width('100%')
-              .margin({ top: 14 })
-              .onClick(() => {
-                this.ctxDetailOn = false;
-              })
-          }
-          .width(460)
-          .padding(20)
-          .backgroundColor('#1c212a')
-          .border({ width: 1, color: '#3a4150' })
-          .borderRadius(10)
-        }
-        .width('100%')
-        .height('100%')
-        .position({ x: 0, y: 0 })
-        .zIndex(20)
-      }
+      this.ctxDetailLayer();
 
       // 第七十三轮：档案列表右键菜单（应用内条件浮层）。
       // R72 的 bindContextMenu(ResponseType.RightClick) 依赖系统右键手势，2in1 真机实测
       // 「右键完全没反应」；本轮改由 ListItem.onMouse 右键 Press 上抛窗口坐标，这里按坐标
       // 画浮层 —— 与 R72 详情面板同一套机制，零系统手势依赖、零子窗口依赖。
       // zIndex 21 高于详情面板（20）；点遮罩 / 点任一菜单项即收，不接管滚轮与拖拽。
-      if (fcMenuVisibleOf(this.ctxMenuOn, this.ctxMenuItems.length)) {
-        Stack({ alignContent: Alignment.TopStart }) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .onClick(() => {
-              this.ctxMenuOn = false;
-              this.ctxMenuHover = '';
-            })
-          Column() {
-            Text(this.ctxMenuName)
-              .fontSize(11)
-              .fontColor('#8b95a8')
-              .width('100%')
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .height(FC_MENU_TITLE_H)
-              .padding({ left: 12, right: 12 })
-            ForEach(this.ctxMenuItems, (it: FcMenuItem) => {
-              Row() {
-                Text(it.label)
-                  .fontSize(13)
-                  // 第一百二十轮：enabled=false（未选中任何项）时灰显，点也不执行。
-                  .fontColor(it.enabled ? '#e8ecf4' : '#59616f')
-              }
-              .width('100%')
-              .height(FC_MENU_ITEM_H)
-              .padding({ left: 12, right: 12 })
-              .backgroundColor(this.ctxMenuHover === it.act && it.enabled ? '#333b4a' : '#00000000')
-              .borderRadius(4)
-              .onHover((on: boolean) => {
-                this.ctxMenuHover = on && it.enabled ? it.act : '';
-              })
-              .onClick(() => {
-                if (!it.enabled) {
-                  return;
-                }
-                const act: string = it.act;
-                const idx: number = this.ctxMenuIdx;
-                this.ctxMenuOn = false;
-                this.ctxMenuHover = '';
-                this.onFileContextAction(act, idx);
-              })
-            }, (it: FcMenuItem) => it.act)
-          }
-          .width(FC_MENU_W)
-          .padding({ top: FC_MENU_PAD_V, bottom: FC_MENU_PAD_V })
-          .backgroundColor('#262b35')
-          .border({ width: 1, color: '#3a4150' })
-          .borderRadius(8)
-          .position({ x: this.ctxMenuX, y: this.ctxMenuY })
-        }
-        .width('100%')
-        .height('100%')
-        .position({ x: 0, y: 0 })
-        .zIndex(21)
-      }
+      this.fileContextMenuLayer();
 
       // 第一百二十轮：删除二次确认（删除不可撤销，必须显式确认）。
-      if (this.delAskOn) {
-        Stack({ alignContent: Alignment.Center }) {
-          Column() {
-            Text(tnDeleteAskOf(this.delName))
-              .fontSize(13)
-              .fontColor('#e8ecf4')
-              .textAlign(TextAlign.Center)
-              .margin({ bottom: 14 })
-            Row() {
-              Button('取消')
-                .type(ButtonType.Normal)
-                .fontSize(12)
-                .fontColor('#cfd6e4')
-                .backgroundColor('#333b4a')
-                .borderRadius(6)
-                .height(28)
-                .padding({ left: 14, right: 14 })
-                .margin({ right: 10 })
-                .onClick(() => {
-                  this.delAskOn = false;
-                  this.delRow = -1;
-                  this.status = '已取消删除 · ' + ESC_BUILD_TAG;
-                })
-              Button('删除')
-                .type(ButtonType.Normal)
-                .fontSize(12)
-                .fontColor('#ffffff')
-                .backgroundColor('#a8443f')
-                .borderRadius(6)
-                .height(28)
-                .padding({ left: 14, right: 14 })
-                .onClick(() => {
-                  this.confirmDelete();
-                })
-            }
-            .justifyContent(FlexAlign.Center)
-          }
-          .width(280)
-          .padding(16)
-          .backgroundColor('#262b35')
-          .border({ width: 1, color: '#3a4150' })
-          .borderRadius(8)
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#00000066')
-        .zIndex(22)
-      }
+      this.deleteAskLayer();
 
       // 第七十六轮：预览区「相片右键菜单」浮层。只由预览区相片上右键 Press 上抛窗口坐标，
       // 与左栏 R72–R75 五项菜单完全独立；第一百零七轮起恒 5 项（1 个动作 + 4 个滑动开关），
       // 共用同一套几何真值源。zIndex 21 与左栏菜单同级（两者不会同时打开）；
       // 点遮罩即收；动作行点整行即执行；开关行只认开关本体与文字（避免与 Toggle 双触发）。
-      if (pmMenuVisibleOf(this.pmMenuOn, this.pmMenuItems.length)) {
-        Stack({ alignContent: Alignment.TopStart }) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .onClick(() => {
-              this.pmMenuOn = false;
-              this.pmMenuHover = '';
-              this.pmFocusAct = '';
-            })
-          Column() {
-            Text(this.pmMenuName)
-              .fontSize(11)
-              .fontColor('#8b95a8')
-              .width('100%')
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .height(PM_MENU_TITLE_H)
-              .padding({ left: PM_MENU_PAD_H, right: PM_MENU_PAD_H })
-            ForEach(this.pmMenuItems, (it: PmMenuItem) => {
-              // 每项外面套一层 Column（沿用 R129 的结构，零回归；行内不再插任何选项行）。
-              Column() {
-              Row() {
-                if (it.sw) {
-                  // 左：滑动开关。用原生 Toggle.Switch —— 滑块位移 + 轨道变色由系统绘制
-                  // （点击必有明确视觉反馈），并自带键盘可达与「已选中 / 未选中」读屏语义。
-                  // 状态读 pmSwitchOnOf（实时真值）：菜单项快照只决定顺序 / 文案 / 可用性，
-                  // 开关本身永远显示「此刻真正生效」的状态，不复制第二份影子状态。
-                  Toggle({ type: ToggleType.Switch, isOn: this.pmSwitchOnOf(it.act) })
-                    .width(PM_SWITCH_W)
-                    .height(PM_SWITCH_H)
-                    .selectedColor('#3f7fd6')
-                    .switchPointColor('#f2f5fa')
-                    // 开关恒可操作：菜单只在「预览区确有相片」时打开，四个开关此刻必然可用。
-                    // 刻意不写 .enabled(false) —— 全工程既有契约是「控件永不禁用」；
-                    // 纯函数里的 enabled 只用来把文字置灰（不可达状态下的兜底样式）。
-                    // 可点击区域：可视 44×26，热区扩到 60×44（= 整行高）。
-                    // 桌面端鼠标好点，移动端也不会因为开关太细而点不中。
-                    .responseRegion({ x: -8, y: -9, width: PM_SWITCH_W + 16, height: PM_MENU_ITEM_H })
-                    .focusable(true)
-                    .accessibilityText(it.label)
-                    .accessibilityDescription(pmSwitchDescOf(it.act, this.pmSwitchOnOf(it.act)))
-                    .accessibilityLevel('yes')
-                    .onFocus(() => {
-                      this.pmFocusAct = it.act;
-                    })
-                    .onBlur(() => {
-                      if (this.pmFocusAct === it.act) {
-                        this.pmFocusAct = '';
-                      }
-                    })
-                    .onChange((on: boolean) => {
-                      this.onPmSwitch(it.act, on);
-                    })
-                } else {
-                  // 纯动作行：与开关同宽的留白列 —— 七个标签的左边缘严格对齐、不跳。
-                  Row()
-                    .width(PM_SWITCH_W)
-                    .height(PM_SWITCH_H)
-                }
-                // 右：功能名称。点文字同样切换（第二处大热区），与开关本体不重叠、不双触发。
-                Text(it.label)
-                  .fontSize(13)
-                  .fontColor(it.enabled
-                    ? (it.sw && this.pmSwitchOnOf(it.act) ? '#d6e5fb' : '#e8ecf4')
-                    : '#59616f')
-                  .fontWeight(it.sw && this.pmSwitchOnOf(it.act) ? FontWeight.Medium : FontWeight.Normal)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-                  .height(PM_MENU_ITEM_H)
-                  .textAlign(TextAlign.Start)
-                  .margin({ left: PM_SWITCH_GAP })
-                  .onClick(() => {
-                    // 只有开关行由文字触发切换；动作行（EXIF）由整行 onClick 收口，
-                    // 避免文字 → 行冒泡导致同一次点击被执行两遍。
-                    if (!it.sw || !it.enabled) {
-                      return;
-                    }
-                    this.onPmRowTap(it);
-                  })
-              }
-              .width('100%')
-              .height(PM_MENU_ITEM_H)
-              .padding({ left: PM_MENU_PAD_H, right: PM_MENU_PAD_H })
-              .backgroundColor(this.pmMenuHover === it.act ? '#333b4a' : '#00000000')
-              .borderRadius(6)
-              // 键盘焦点框：Tab 到开关时整行有可见描边（读屏之外的第二重可见反馈）。
-              .border({ width: this.pmFocusAct === it.act ? 1 : 0, color: '#5a9bf0' })
-              .onHover((on: boolean) => {
-                // 禁用项不给悬停高亮（点了也没反应，高亮会骗人）
-                this.pmMenuHover = (on && it.enabled) ? it.act : '';
-              })
-              .onClick(() => {
-                // 开关行不接管整行点击：否则与 Toggle 自身的 onChange 叠加，一按翻两次。
-                if (it.sw || !it.enabled) {
-                  return;
-                }
-                const act: string = it.act;
-                this.pmMenuOn = false;
-                this.pmMenuHover = '';
-                this.onPictureMenuAction(act);
-              })
+      this.pictureMenuLayer();
 
-              }
-            }, (it: PmMenuItem) => this.pmRowKeyOf(it))
-          }
-          .width(this.pmMenuW)
-          .padding({ top: PM_MENU_PAD_V, bottom: PM_MENU_PAD_V })
-          .backgroundColor('#262b35')
-          .border({ width: 1, color: '#3a4150' })
-          .borderRadius(8)
-          .position({ x: this.pmMenuX, y: this.pmMenuY })
+      // 第二百九十九轮：EXIF 资料框已移到预览区 Stack 内、固定左下角（白字黑底），
+      //  纯显示层且随切图实时刷新；根层不再重复挂一次，避免双份浮层。
 
-        }
-        .width('100%')
-        .height('100%')
-        .position({ x: 0, y: 0 })
-        .zIndex(21)
-      }
-
-      // 第七十六轮：第一项「显示exif资料框」动作的独立浮层（zIndex 22 高于两套菜单）。
-      // 纯显示层：字段来自 PreviewEntry.exifFields，无字段时给出明确兜底文案，不开天窗。
-      if (this.exifPanelOn) {
-        Stack({ alignContent: Alignment.Center }) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .backgroundColor('#99000000')
-            .onClick(() => {
-              this.exifPanelOn = false;
-            })
-          Column() {
-            Text(this.exifPanelTitle)
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor('#e8ecf4')
-              .width('100%')
-              .margin({ bottom: 12 })
-            if (pmExifEmptyOf(this.exifPanelFields.length)) {
-              Text(PM_EXIF_EMPTY)
-                .fontSize(12)
-                .fontColor('#8b95a8')
-                .width('100%')
-            } else {
-              ForEach(this.exifPanelFields, (f: PmExifField) => {
-                Row() {
-                  Text(f.label)
-                    .fontSize(12)
-                    .fontColor('#8b95a8')
-                    .width(84)
-                  Text(f.value)
-                    .fontSize(12)
-                    .fontColor('#dfe5ef')
-                    .layoutWeight(1)
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-                .width('100%')
-                .padding({ top: 5, bottom: 5 })
-              }, (f: PmExifField) => f.label)
-            }
-            Button('关闭')
-              .type(ButtonType.Normal)
-              .fontSize(12)
-              .fontColor('#e8ecf4')
-              .backgroundColor('#2a2f3a')
-              .borderRadius(6)
-              .height(30)
-              .width('100%')
-              .margin({ top: 14 })
-              .onClick(() => {
-                this.exifPanelOn = false;
-              })
-          }
-          .width(460)
-          .padding(20)
-          .backgroundColor('#1c212a')
-          .border({ width: 1, color: '#3a4150' })
-          .borderRadius(10)
-        }
-        .width('100%')
-        .height('100%')
-        .position({ x: 0, y: 0 })
-        .zIndex(22)
-      }
+      // 2026-12-17：图案资料库查看 / 管理面板（zIndex 23，最高层）。
+      this.gazeLibraryLayer();
     }
     .width('100%')
     .height('100%')
@@ -15375,6 +15171,8 @@ struct Index {
       this.status = '不是可预览的文本文件：' + name;
       return;
     }
+    // 2026-12-17：进入文本预览 = 图片被隐藏 → 暂停浏览计时并结算当前图。
+    this.gazePauseForClose();
     this.textMode = true;
     this.textName = name;
     this.textLang = lang;
@@ -16154,7 +15952,561 @@ struct Index {
   }
 
   private markUserActive(): void {
-    this.lastInputAt = Date.now();
+    // R316：节流到 DC_INPUT_MARK_MIN_MS（500ms）。onRootMouse 对每个 MouseMove
+    //  都会调到这里；不节流的话鼠标一动时间戳就永远新鲜，「用户活跃」变成
+    //  「指针在窗口里」的同义词，后台扫描 / 超分让路都被拖死。
+    const now: number = Date.now();
+    if (this.lastInputAt > 0 && now >= this.lastInputAt &&
+      now - this.lastInputAt < DC_INPUT_MARK_MIN_MS) {
+      return;
+    }
+    this.lastInputAt = now;
+  }
+
+  // ==================================================================
+  // 2026-12-17：图案资料库（眼睛停留时长）—— 页面侧接线
+  //
+  // 数据流（全部经 gazeStore 落盘，全部 try/catch 不外抛）：
+  //   ① startGazeLibrary()：注入 filesDir → 读盘（坏文件降级空库）→ 起 1s 心跳；
+  //   ② 心跳 tickGaze()：每 1s 看「当前是否在看某张图」—— 在看在计时，否则结算并保存；
+  //      空转（上次心跳距现在 > GAZE_TICK_CAP_MS）直接跳过累计，防休眠暴涨；
+  //   ③ 离开（切图 / 切后台 / 退出）：gazeLeaveNow() 立刻结算 + 同步保存；
+  //   ④ 查看 / 管理：右键菜单「图案资料库」→ 面板（排行 / 最近更新 / 删除 / 清空）。
+  // ==================================================================
+
+  /** 注入资料夹根目录（context.filesDir）；拿不到 context 时返回 false（下次再试）。 */
+  private gazeEnsureDir(): boolean {
+    if (this.gazeDirReady) {
+      return true;
+    }
+    try {
+      const ctx: common.Context | undefined = this.getUIContext().getHostContext();
+      const dir: string = ctx !== undefined && ctx !== null ? ctx.filesDir : '';
+      if (dir.length === 0) {
+        return false;
+      }
+      this.gazeStore.setBaseDir(dir);
+      this.gazeDirReady = true;
+      return true;
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'gaze dir resolve failed: %{public}s', JSON.stringify(e));
+      return false;
+    }
+  }
+
+  /** 第三百一十轮：把「功能运行状态」对齐到 gazeStatsOn（幂等，恢复 / 拨动 / 启动多处可调）。
+   *  开 → 注入目录 + 读盘 + 起心跳；关 → 停心跳 + 复位会话与时钟 + 显示「未启用」。
+   *  这是「开关状态与功能运行状态始终一致」的唯一收口。 */
+  private applyGazeStatsState(): void {
+    if (this.gazeStatsOn === true) {
+      this.gazeEnsureDir();
+      this.gazeLoadFromDisk();
+      this.startGazeTimer();
+      this.gazeTickAt = 0;
+      this.refreshBrowseClockText();
+      return;
+    }
+    if (this.gazeTimer !== -1) {
+      clearInterval(this.gazeTimer);
+      this.gazeTimer = -1;
+    }
+    this.gazeTickAt = 0;
+    if (this.gazeSession.on) {
+      sessionLeave(this.gazeSession);
+    }
+    if (this.browseClock.running) {
+      clockPause(this.browseClock, BCK_CLOSED, Date.now());
+    }
+    this.browseClockText = GAZE_STATS_OFF_CLOCK;
+  }
+
+  /** 第三百一十轮：菜单拨动「浏览统计」的唯一收口 —— 立即生效 + 变更即存 + 状态对齐。
+   *  ⚠️ 关闭时先 gazeLeaveNow 结算当前会话（此刻开关仍为开，结算能写库），再翻开关，
+   *     保证已发生的浏览时长不丢，且停用后绝不新增记录。 */
+  private setGazeStatsEnabled(on: boolean): void {
+    if (on === this.gazeStatsOn) {
+      return;
+    }
+    if (!on) {
+      this.gazeLeaveNow('gaze-toggle-off');
+    }
+    this.gazeStatsOn = on;
+    this.saveUiStateNow();
+    this.applyGazeStatsState();
+    this.status = gazeStatsStatusOf(on, ESC_BUILD_TAG);
+  }
+
+  /** 启动：读库 + 起 1s 心跳。延到首帧后（setTimeout 0）不占启动关键路径。
+   *  第三百一十轮：总开关关闭时不读盘、不起心跳（首次运行零统计开销）。 */
+  private startGazeLibrary(): void {
+    if (!this.gazeStatsOn) {
+      return;
+    }
+    setTimeout(() => {
+      if (!this.pageAlive || !this.gazeStatsOn) {
+        return;
+      }
+      if (!this.gazeEnsureDir()) {
+        // 首次拿不到 context（极早期）→ 600ms 后重试一次，仍拿不到就放弃（等菜单点击时再试）。
+        setTimeout(() => {
+          if (!this.gazeStatsOn) {
+            return;
+          }
+          if (this.pageAlive && !this.gazeDirReady) {
+            this.gazeEnsureDir();
+          }
+          this.gazeLoadFromDisk();
+          this.startGazeTimer();
+        }, 600);
+        return;
+      }
+      this.gazeLoadFromDisk();
+      this.startGazeTimer();
+    }, 0);
+  }
+
+  /** 读盘（同一目录只读一次；没目录就跳过）。坏文件不崩：空库 + 警告串。 */
+  private gazeLoadFromDisk(): void {
+    if (!this.gazeDirReady) {
+      return;
+    }
+    const dir: string = this.gazeStore.dirPath();
+    if (this.gazeLoaded && this.gazeLoadedDir === dir) {
+      return;
+    }
+    this.gazeLoadedDir = dir;
+    const out: GazeLoadOutcome = this.gazeStore.load();
+    this.gazeRecords = out.records;
+    this.gazeLoaded = true;
+    this.gazeLoadWarn = out.corrupted ? '资料库文件损坏，已按空库继续' :
+      (out.ok ? '' : '资料库读取失败（稍后重试）');
+    if (out.corrupted || !out.ok) {
+      hilog.warn(DOMAIN, TAG, 'gaze load issue: code=%{public}d corrupted=%{public}d',
+        out.code, out.corrupted ? 1 : 0);
+    }
+    hilog.info(DOMAIN, TAG, 'gaze library loaded: %{public}d records', out.records.length);
+  }
+
+  /** 起 1s 心跳（幂等）。 */
+  private startGazeTimer(): void {
+    if (this.gazeTimer !== -1) {
+      return;
+    }
+    this.gazeTickAt = 0;
+    this.gazeTimer = setInterval(() => {
+      this.tickGaze();
+    }, GAZE_TICK_MS);
+  }
+
+  /** 停心跳（销毁时）：结算当前停留 + 落盘。 */
+  private stopGazeLibrary(): void {
+    if (this.gazeTimer !== -1) {
+      clearInterval(this.gazeTimer);
+      this.gazeTimer = -1;
+    }
+    this.gazeLeaveNow('disappear');
+  }
+
+  /** 当前这页「该记的图」：有上屏图源（非文本预览、有图）时返回它的 uri；否则空串。
+   *  并排时只记当前页（左页）—— 需求口径是「用户视线停留在某个画面」，
+   *  主预览就是当前正在看的那张（右页是附带的对照页，不重复计）。 */
+  private gazeUriNow(): string {
+    if (this.textMode) {
+      return '';
+    }
+    if (this.viewPixelMap === undefined && !this.viewFailed) {
+      return '';
+    }
+    const uri: string = this.pageUriNow(0);
+    return uri.length > 0 ? uri : '';
+  }
+
+  /** 1s 心跳：看 → 累计；不看 → 暂停（不结算、累计保留）；切图 → 结算旧图 + 开新图计时。
+   *  需求（2026-12-17 图片浏览时长统计）：页面在前台且图片预览显示时计时；切后台、
+   *  图片关闭/隐藏、切到其他图片 → 暂停，恢复显示后继续累加。绝不抛。
+   *
+   *  两条状态的关系：
+   *    · browseClock（持续计时器）：running ↔ 暂停；暂停不清零，恢复后继续累加；
+   *    · gazeSession（一次停留 → 写库）：只在「真正离开 / 切图 / 隐藏 / 切后台」时结算。
+   *  ⚠️ 会话「在记谁」由 gazeSession.id 自己记着：用户翻页 / 关图后 gazeUriNow() 立刻
+   *     变空，此时结算必须用会话自己的 id（不能再读 gazeUriNow，否则会「丢了刚看的那张」）。 */
+  private tickGaze(): void {
+    // 第三百一十轮：总开关关闭（或页面/读盘未就绪）时不推进任何计时，只刷新展示文案。
+    if (!gazeStatsTickWantedOf(this.gazeStatsOn, this.pageAlive, this.gazeLoaded)) {
+      this.refreshBrowseClockText();
+      return;
+    }
+    const now: number = Date.now();
+    const counting: boolean = this.browseCountingNow();
+    const uri: string = counting ? this.pageUriNow(0) : '';
+    this.syncBrowseClock(counting, uri, now);
+    this.gazeTickAt = now;
+    this.refreshBrowseClockText();
+  }
+
+  /** 浏览计时时钟与资料库会话的统一推进（单真值源，心跳 / 切图 / 切后台都走这里）。
+   *
+   *  状态组合：
+   *    counting=true  且 已在同 id 会话  → 继续累计（clockTick + sessionTick）
+   *    counting=true  且 会话是别的图 / 没会话 → 旧会话先结算（leave），新图开计时
+   *    counting=false → 暂停（clockPause 得增量并写库；gazeSession 结算复位）
+   *
+   *  为什么「暂停」要同时动两个状态：
+   *    · 需求要求「暂停、恢复后继续累加」→ browseClock 记住已累计（暂停不清零）；
+   *    · 资料库只认「一次停留会话」→ 暂停即离开：此刻把本次增量写进库（不丢），
+   *      恢复后重新进入会话继续写（追加同一 id 的 dwellMs）。
+   *  这样界面「当前计时」连续，库里「总浏览时长」也准确。 */
+  private syncBrowseClock(counting: boolean, uri: string, now: number): void {
+    // 第三百一十轮：停用后既不进入新会话，也不推进时钟 / 会话累计。
+    if (!gazeStatsWriteWantedOf(this.gazeStatsOn)) {
+      return;
+    }
+    const id: string = uri.length > 0 ? gazeIdOf(uri) : '';
+    if (counting && id.length > 0) {
+      if (this.gazeSession.on && this.gazeSession.id !== id) {
+        // ① 切图：旧会话结算（写库）+ 旧时钟暂停（保留旧图累计到 base）；新图开计时。
+        this.browseClockPauseFor(BCK_SWITCHED, now);
+        this.gazeSettleAndSave();
+        this.gazeEnter(uri);
+        this.browseClockEnter(uri, now);
+      } else if (!this.gazeSession.on) {
+        // ② 恢复 / 首次进入：同一张图继续累加；不同图重新 base。
+        this.gazeEnter(uri);
+        if (this.browseClock.id === id) {
+          clockResume(this.browseClock, uri, now);
+        } else {
+          this.browseClockEnter(uri, now);
+        }
+      }
+      // ③ 推进计时（时钟 + 会话各记各的）。
+      clockTick(this.browseClock, now);
+      const delta: number = this.gazeTickAt > 0 ? deltaOf(this.gazeTickAt, now) : GAZE_TICK_MS;
+      sessionTick(this.gazeSession, delta, true, false);
+      return;
+    }
+    // 不在计数：切后台（BCK_HIDDEN）/ 图片关闭隐藏（BCK_CLOSED）→ 暂停。
+    const reason: number = this.pageSuspended ? BCK_HIDDEN : BCK_CLOSED;
+    this.browseClockPauseFor(reason, now);
+    if (this.gazeSession.on) {
+      // 暂停 = 离开：把这次停留结算写库（不丢），gazeSession 复位。
+      this.gazeSettleAndSave();
+    }
+  }
+
+  /** 暂停持续时钟：只把增量并入 base（展示连续），**不写库**。
+   *  ⚠️ R309 根因修复：旧版这里把 clockPause 的累计增量又 gazeApplyDwell 写一次库，
+   *   而随紧接着的 gazeSettleAndSave() 会把同一段停留（session 累计）再写一次 ⇒ 同一段时间双计。
+   *   现在写库只由 gazeSettleAndSave() 一个出口负责；本函数的所有调用点
+   *   （syncBrowseClock 两分支 / gazePauseForHide / Close / Switch / Panel）后面都会结算会话。
+   *   clockCommit 把 elapsed 并入 baseMs，展示值与库值保持一致、不丢不重。 */
+  private browseClockPauseFor(reason: number, now: number): void {
+    if (!this.browseClock.running) {
+      return;
+    }
+    clockPause(this.browseClock, reason, now);
+    clockCommit(this.browseClock);
+  }
+
+  /** 暂停前的最后一段（上次心跳 → 现在）先记进会话，再走统一暂停结算，
+   *  这样「暂停瞬间」不会丢掉不足一个心跳的已看时长（≤ GAZE_TICK_CAP_MS 封顶防休眠暴涨）。 */
+  private gazeSettleBeforePause(): void {
+    const now: number = Date.now();
+    if (this.gazeSession.on && this.gazeTickAt > 0 && now > this.gazeTickAt) {
+      const tail: number = deltaOf(this.gazeTickAt, now);
+      if (tail > 0) {
+        sessionTick(this.gazeSession, tail, true, false);
+      }
+    }
+    this.gazeTickAt = now;
+  }
+
+  /** 切后台（onPageHide）：暂停时钟 + 结算会话 + 写库（同步，进程被杀也不丢）。 */
+  private gazePauseForHide(): void {
+    if (!this.gazeLoaded) {
+      this.gazeTickAt = 0;
+      return;
+    }
+    this.gazeSettleBeforePause();
+    this.browseClockPauseFor(BCK_HIDDEN, Date.now());
+    if (this.gazeSession.on) {
+      this.gazeSettleAndSave();
+    }
+    this.gazeTickAt = 0;
+    this.refreshBrowseClockText();
+  }
+
+  /** 图片被关闭 / 隐藏（文本预览、无图源）：暂停时钟 + 结算会话 + 写库。 */
+  private gazePauseForClose(): void {
+    if (!this.gazeLoaded) {
+      return;
+    }
+    this.gazeSettleBeforePause();
+    this.browseClockPauseFor(BCK_CLOSED, Date.now());
+    if (this.gazeSession.on) {
+      this.gazeSettleAndSave();
+    }
+    this.gazeTickAt = 0;
+    this.refreshBrowseClockText();
+  }
+
+  /** 切图（onCurChanged）：旧图暂停（增量写库 + 累计保留）+ 旧会话结算；
+   *  新图等下一次心跳（新图的上屏图源就绪后）再开计时。 */
+  private gazeSwitchForCur(): void {
+    if (!this.gazeLoaded) {
+      return;
+    }
+    this.gazeSettleBeforePause();
+    this.browseClockPauseFor(BCK_SWITCHED, Date.now());
+    if (this.gazeSession.on) {
+      this.gazeSettleAndSave();
+    }
+    this.gazeTickAt = 0;
+    this.refreshBrowseClockText();
+  }
+
+  /** 状态栏「当前计时」文案刷新（只在变化时写 @State，避免每秒无意义重绘）。 */
+  private refreshBrowseClockText(): void {
+    const text: string = gazeStatsClockTextOf(this.gazeStatsOn, clockStatusOf(this.browseClock));
+    if (text !== this.browseClockText) {
+      this.browseClockText = text;
+    }
+  }
+
+  /** 新图开始计时：base = 该图在资料库里的已有累计（展示「总浏览时长」用）。 */
+  private browseClockEnter(uri: string, now: number): void {
+    const rec: GazeRecord | undefined = findRecordByUri(this.gazeRecords, uri);
+    const base: number = rec !== undefined ? rec.dwellMs : 0;
+    clockEnter(this.browseClock, uri, base, now);
+  }
+
+
+  /** 从标识还原展示路径（gazeIdOf 加的 'gz:' 前缀去掉）。 */
+  private gazePathOfId(id: string): string {
+    return id.startsWith('gz:') ? id.substring(3) : id;
+  }
+
+  /** 开始停留在某张图（如果已同 id 则不动）。 */
+  private gazeEnter(uri: string): void {
+    sessionEnter(this.gazeSession, uri);
+    this.gazeTickAt = Date.now();
+  }
+
+  /** 面板打开时：暂停浏览计时（面板是模态浮层；关面板后若图还在，下一次心跳会继续）。 */
+  private gazePauseForPanel(): void {
+    if (!this.gazeLoaded) {
+      return;
+    }
+    this.browseClockPauseFor(BCK_CLOSED, Date.now());
+    if (this.gazeSession.on) {
+      this.gazeSettleAndSave();
+    }
+    this.gazeTickAt = 0;
+    this.refreshBrowseClockText();
+  }
+
+  /** 结算当前会话：把累计时长并入内存库并同步保存（会话在记谁，用会话自己的 id）。 */
+  private gazeSettleAndSave(): void {
+    if (!this.gazeSession.on) {
+      return;
+    }
+    const id: string = this.gazeSession.id;
+    const ms: number = sessionLeave(this.gazeSession);
+    if (ms <= 0 || id.length === 0) {
+      return;
+    }
+    const uri: string = this.gazePathOfId(id);
+    this.gazeApplyDwell(uri, ms, true);
+  }
+
+  /** 把一次停留并入内存库，然后同步保存。 */
+  private gazeApplyDwell(uri: string, ms: number, save: boolean): void {
+    // 第三百一十轮：停用后不再新增任何统计记录（关闭瞬间已先结算过一次）。
+    if (!gazeStatsWriteWantedOf(this.gazeStatsOn)) {
+      return;
+    }
+    if (!(ms > 0)) {
+      return;
+    }
+    const code: number = addRecord(this.gazeRecords, uri, ms, Date.now());
+    if (code !== GR_OK) {
+      hilog.warn(DOMAIN, TAG, 'gaze add rejected: code=%{public}d', code);
+      return;
+    }
+    if (save) {
+      this.gazeSaveSync();
+    }
+  }
+
+
+  /** 同步保存（原子覆盖写；失败只记日志 + 状态栏标记，绝不抛）。
+   *  ⚠️ R309 根因修复：这里必须用 **overwrite（覆盖）**，不能用 save（合并）。
+   *   内存 gazeRecords 是唯一真值源（启动 load 一次，之后只由 addRecord / 删除 / 清空修改）；
+   *   save 会把「磁盘全库」与「内存全库」按 id **再累加一次 dwellMs**，
+   *   于是每保存一次全库累计就翻着涨 —— 一小时内统计出几千小时的元凶。
+   *   覆盖写让磁盘恒等于内存快照，既不重复累加，也保留原子替换与失败兜底。 */
+  private gazeSaveSync(): void {
+    if (!this.gazeDirReady) {
+      return;
+    }
+    const res: GazeStoreResult = this.gazeStore.overwrite(this.gazeRecords);
+    this.gazeSavedOk = res.ok;
+    if (!res.ok) {
+      hilog.warn(DOMAIN, TAG, 'gaze save failed: code=%{public}d', res.code);
+    }
+  }
+
+  /** 立刻离开当前画面（切图 / 切后台 / 退出）：结算 + 同步保存。
+   *  返回：本次计入的毫秒数（0 = 没计 / 没会话）。
+   *  ⚠️ 刻意**不**读 gazeUriNow 判断「还有没有当前页」：切图那一刻 pageUriNow 可能
+   *     已经指向新图（或为空），而会话记的是**旧图** —— 用会话自己的 id 才不丢时长。 */
+  private gazeLeaveNow(scene: string): number {
+    // 先把持续时钟的尾巴（上次心跳到此刻）并入会话，再统一结算，避免丢最后不足 1s 的部分。
+    if (this.gazeLoaded && this.gazeSession.on && this.browseClock.running) {
+      clockTick(this.browseClock, Date.now());
+    }
+    if (!this.gazeLoaded || !this.gazeSession.on) {
+      this.gazeTickAt = 0;
+      if (this.browseClock.running) {
+        clockPause(this.browseClock, BCK_CLOSED, Date.now());
+      }
+      this.refreshBrowseClockText();
+      return 0;
+    }
+    const id: string = this.gazeSession.id;
+    const ms: number = sessionLeave(this.gazeSession);
+    if (ms > 0 && id.length > 0) {
+      // 保存失败也不丢：保留到内存库（gazeApplyDwell 内部会 gazeSaveSync 并记 savedOk）。
+      this.gazeApplyDwell(this.gazePathOfId(id), ms, true);
+    }
+    if (this.browseClock.running) {
+      // 会话已结算 ⇒ 持续时钟同步暂停（累计保留在 base，供展示）。
+      clockPause(this.browseClock, BCK_CLOSED, Date.now());
+    }
+    hilog.info(DOMAIN, TAG, 'gaze leave: scene=%{public}s ms=%{public}d', scene, ms);
+    this.gazeTickAt = 0;
+    this.refreshBrowseClockText();
+    return ms > 0 ? ms : 0;
+  }
+
+  /** 测试 / 诊断入口：把资料夹换到另一个 root（如沙箱缓存目录）并清空已读标记，
+   *  便于验证「资料夹不存在 / 读写失败 / 重复记录」等异常路径（真机走 filesDir）。 */
+  private gazeUseRoot(root: string): void {
+    this.gazeStore.setBaseDir(root);
+    this.gazeDirReady = root.length > 0;
+    this.gazeLoaded = false;
+    this.gazeLoadedDir = '';
+    this.gazeRecords = [];
+  }
+
+  /** 回到前台：清掉上次心跳时钟（离开期间不应计入）；「恢复显示后继续累加」由
+   *  下一次心跳里 clockResume（同一张图，保留暂停前的累计）/ clockEnter（不同图）完成。
+   *  （切后台时已结算过会话；若还有残留会话，这里复位，绝不把「离开期间」计进去。） */
+  private gazeResume(): void {
+    this.gazeTickAt = 0;
+    if (this.gazeSession.on) {
+      sessionLeave(this.gazeSession);
+    }
+  }
+
+  /** 右键菜单「图案资料库」：刷新内存库（磁盘为准）并打开查看面板。
+   *  ⚠️ 会话的「离开保存」用 save（合并，会与磁盘上所有记录累加）：
+   *     不能先读盘覆盖内存、又保留一个会再被结算的旧会话（否则旧时长被双计）。
+   *     所以这里顺序固定：ensureDir → 结算旧会话（合并进内存）→ 以磁盘为准刷新
+   *     → 面板打开后立刻复位会话（openPanel 之后是「面板里操作」，不再是看图累计）。 */
+  private openGazePanel(): void {
+    if (!this.gazeDirReady && !this.gazeEnsureDir()) {
+      this.status = gazeStoreHintOf(-6) + ' · ' + ESC_BUILD_TAG;
+      return;
+    }
+    // ① 面板是模态浮层：暂停浏览计时 + 结算当前停留（合并进内存并写盘）。
+    this.gazePauseForPanel();
+    // ② 以磁盘为准刷新一次（多实例 / 上次写失败后的重试）；
+    //    读盘失败（!ok，可能文件被删/权限问题）时**保留内存库**，别把界面统计清空。
+    const out: GazeLoadOutcome = this.gazeStore.load();
+    if (out.ok) {
+      this.gazeRecords = out.records;
+    }
+    this.gazeRefreshPanel();
+    this.gazePanelOn = true;
+    this.status = panelStatusOf(this.gazeRecords, this.gazeSavedOk) + ' · ' + ESC_BUILD_TAG;
+  }
+
+  /** 把内存库拍成 @State 快照给面板渲染（2026-12-17：行文本用「总浏览时长」口径）。 */
+  private gazeRefreshPanel(): void {
+    const snap: GazePanelSnapshot = buildPanelOf(this.gazeRecords, this.gazePanelMode,
+      this.gazeLoadWarn);
+    // 行文本改成「名称 · 总浏览 时长 · 最近时间」——需求要求展示每张图片的总浏览时长统计。
+    const sorted: Array<GazeRecord> = sortLibrary(this.gazeRecords, this.gazePanelMode);
+    const shown: Array<string> = [];
+    const ids: Array<string> = [];
+    const n: number = Math.min(sorted.length, GAZE_PANEL_MAX);
+    for (let i = 0; i < n; i++) {
+      shown.push(browseStatLineOf(sorted[i]));
+      ids.push(sorted[i].id);
+    }
+    this.gazePanelSummary = snap.summary;
+    this.gazePanelLines = shown;
+    this.gazePanelIds = ids;
+    this.gazePanelWarn = snap.warning;
+    this.gazePanelTrunc = panelTruncHintOf(this.gazeRecords.length);
+    this.refreshBrowseClockText();
+  }
+
+  /** 面板：切排序（累计停留 / 最近更新 / 名称）。 */
+  private gazePanelSort(mode: string): void {
+    this.gazePanelMode = mode;
+    this.gazeRefreshPanel();
+  }
+
+  /** 面板打开/关闭任意操作前：先复位停留会话（面板期间不累计、离开保存也不会把旧账再记一次）。 */
+  private gazePanelResetSession(): void {
+    if (this.gazeSession.on) {
+      sessionLeave(this.gazeSession);
+    }
+    if (this.browseClock.running) {
+      clockPause(this.browseClock, BCK_CLOSED, Date.now());
+    }
+    this.gazeTickAt = 0;
+    this.refreshBrowseClockText();
+  }
+
+  /** 面板：删除某条（单条管理）。先落盘成功再从内存删，失败保留并提示。 */
+  private gazePanelDelete(id: string): void {
+    this.gazePanelResetSession();
+    const idx: number = this.gazeRecords.findIndex((r: GazeRecord): boolean => r.id === id);
+    if (idx < 0) {
+      return;
+    }
+    const backup: GazeRecord = this.gazeRecords[idx];
+    this.gazeRecords.splice(idx, 1);
+    const res: GazeStoreResult = this.gazeStore.overwrite(this.gazeRecords);
+    if (!res.ok) {
+      // 写盘失败：回滚内存，避免「界面上没了、文件里还在」的不一致。
+      this.gazeRecords.push(backup);
+      this.status = gazeStoreHintOf(res.code) + ' · ' + ESC_BUILD_TAG;
+      return;
+    }
+    this.gazeRefreshPanel();
+    this.status = '已删除 1 条图案记录 · ' + ESC_BUILD_TAG;
+  }
+
+  /** 面板：清空全部（基础管理）。先落盘成功再清内存；失败保留。 */
+  private gazePanelClear(): void {
+    this.gazePanelResetSession();
+    if (this.gazeRecords.length === 0) {
+      this.status = '资料库本来就是空的 · ' + ESC_BUILD_TAG;
+      return;
+    }
+    const backup: Array<GazeRecord> = this.gazeRecords.slice();
+    this.gazeRecords = [];
+    const res: GazeStoreResult = this.gazeStore.overwrite(this.gazeRecords);
+    if (!res.ok) {
+      this.gazeRecords = backup;
+      this.status = gazeStoreHintOf(res.code) + ' · ' + ESC_BUILD_TAG;
+      return;
+    }
+    this.gazeRefreshPanel();
+    this.status = '已清空图案资料库 · ' + ESC_BUILD_TAG;
   }
 
   /** 启动 / TTL 变更后重建心跳（幂等：先清再起）。只排一个定时器，不碰磁盘。 */
@@ -16173,116 +16525,249 @@ struct Index {
       clearInterval(this.dirCountTimer);
       this.dirCountTimer = -1;
     }
+    if (this.dirCountKickTimer !== -1) {
+      clearTimeout(this.dirCountKickTimer);
+      this.dirCountKickTimer = -1;
+    }
     this.dirCountScanToken++;
     this.dirCountScanBusy = false;
   }
 
-  /** 心跳：只在应用空闲时按预算扫描「缺失 / 过期 / 失败待重试」的目录行。
-   *  一次最多 DC_SCAN_PER_TICK 个、串行真异步；任何在途操作一律让路。 */
+  /** R316：换目录 / 回前台 / 改 TTL 后**尽快**踢一次心跳（单次短延时）。
+   *  只是把下一个 tick 提前到 DIR_COUNT_KICK_MS（≈400ms）之后，到点仍完整走
+   *  tickDirCount 的七条闸门 + 两级放行判定；绝不绕过闸门直接开扫。
+   *  幂等：已有挂起的 kick 不再重复排；页面销毁时由 stopDirCountScheduler 清掉。
+   *  byRetry=true 是「mtime 忙窗口补拍」：受 DIR_COUNT_KICK_RETRY_MAX 限次，
+   *  用户主动动作（换目录 / 回前台 / 改 TTL）则把计数清零、照常补。 */
+  private kickDirCountSoon(byRetry: boolean): void {
+    if (byRetry && this.dirCountKickRetries >= DIR_COUNT_KICK_RETRY_MAX) {
+      return;
+    }
+    if (!byRetry) {
+      this.dirCountKickRetries = 0;
+    }
+    if (!this.pageAlive || this.dirCountKickTimer !== -1) {
+      return;
+    }
+    if (byRetry) {
+      this.dirCountKickRetries++;
+    }
+    this.dirCountKickTimer = setTimeout(() => {
+      this.dirCountKickTimer = -1;
+      this.tickDirCount();
+    }, DIR_COUNT_KICK_MS);
+  }
+
+  /** 心跳：按预算自动扫描「缺失 / 过期 / 失败待重试」的目录行。
+   *  R314：一次最多 DC_SCAN_PER_TICK 个，由 DCS_PARALLEL 个 worker 有限并发消费；
+   *  任何在途操作一律让路，但批次一旦启动就不再被回前台 / 自动重扫打断。
+   *  R316：**自动扫描不再被鼠标移动饿死**。
+   *   原来唯一放行条件是「距最后一次用户输入 >= DC_IDLE_MS(1.5s)」，
+   *   而根容器的 onMouse 对每个 MouseMove 都 markUserActive() —— PC 上鼠标一动，
+   *   静默窗口永远凑不齐（模拟：60 秒 20 次心跳 0 次放行），左栏几十个目录长期「…」，
+   *   用户感受就是「没有自动扫描、数字不更新」。
+   *   现在两级放行：静默达标立刻扫；否则距上次扫描 >= DC_AUTO_SCAN_MAX_MS 强制放行一轮。
+   *   其余七条闸门（在途列举 / 幻灯片 / mtime 探测 / picker / 页面 / 恢复链 /
+   *   只读名单态 / 有目录上下文）仍由 dcScanGateOpenOf 严格把关，一条不松。 */
   private tickDirCount(): void {
     if (!this.pageAlive || this.pageSuspended || this.dirCountScanBusy) {
       return;
     }
     const now: number = Date.now();
-    const idle: boolean = dcIdleOf(this.lastInputAt, now, DC_IDLE_MS);
-    const idleOk: boolean = dcAppIdleOf(this.folderBusy, this.playing,
-      this.mtimeBusy, this.pickerBusy, this.pageAlive, this.resumeDone, idle,
-      bulkIoAllowed(this.restoreMode), this.browseBase.length > 0);
     // 新目录行先建 PENDING：纯内存，零 IO；缓存命中的条目保留不动。
     this.syncDirCountTargets();
-    if (!idleOk) {
+    // R315：回填持久化权威数字后**必须重算展示数组**。旧版这里只回填
+    //  dirCountCache（普通字段，不进状态系统），却要等 settleDirCount 才
+    //  rebuildDirCountLabels；扫描被空闲闸门挡住 / 本轮没轮到该目录时，
+    //  左栏就一直显示上一次的「…」——实机症状正是「档案数量不更新」。
+    //  rebuild 自带变化判据，标签没变不会白白重绘整列。
+    this.rebuildDirCountLabels();
+    // R316：先把「不依赖用户是否在动」的七条闸门判掉；再判两级空闲 / 强制放行。
+    const gateOpen: boolean = dcScanGateOpenOf(this.folderBusy, this.playing,
+      this.mtimeBusy, this.pickerBusy, this.pageAlive, this.resumeDone,
+      bulkIoAllowed(this.restoreMode), this.browseBase.length > 0);
+    if (!gateOpen) {
+      // R316：dirPoll 每 1.5s 跑一次 pollMtimeOnce()，await stat 期间 mtimeBusy=true；
+      //  网络目录 stat 慢时心跳很容易**每次**都撞在这个窗口里（模拟：800ms stat ⇒
+      //  30 秒 10 次心跳全部被挡。只因为 mtimeBusy 一条挡住的，短延时补一拍，
+      //  统计到真正开闸为止；其他六条闸门被挡则照旧安静等待，不重试刷定时器。
+      const onlyMtimeBusy: boolean = dcScanGateOpenOf(this.folderBusy, this.playing,
+        false, this.pickerBusy, this.pageAlive, this.resumeDone,
+        bulkIoAllowed(this.restoreMode), this.browseBase.length > 0);
+      if (onlyMtimeBusy) {
+        this.kickDirCountSoon(true);
+      }
+      return;
+    }
+    // R316：走到这里说明七条闸门全开（含 mtime 窗口已过）→ 补拍计数清零。
+    this.dirCountKickRetries = 0;
+    const idle: boolean = dcIdleOf(this.lastInputAt, now, DC_IDLE_MS);
+    const due: boolean = dcAutoScanDueOf(idle, this.lastDirCountScanAt, now,
+      DC_AUTO_SCAN_MAX_MS);
+    if (!due) {
       return;
     }
     const targets: string[] = this.pickDirCountTargets(now);
     if (targets.length === 0) {
       return;
     }
-    if (dcScanActionOf(idleOk, this.dirCountScanBusy, true) !== DC_SCAN_GO) {
-      return;
-    }
     const token: number = ++this.dirCountScanToken;
     this.dirCountScanBusy = true;
-    this.runDirCountBatch(targets, token, 0);
+    // R316：批次启动即记节拍。扫描结果好不好都算「这一轮已经试过了」，
+    //  否则某个慢 / 失败的目录会把强制放行打成每个心跳都重试的洪泛。
+    this.lastDirCountScanAt = now;
+    this.dirCountKickRetries = 0;
+    this.dirCountBatchNext = 0;
+    this.dirCountBatchDone = 0;
+    this.dirCountBatchSettled = [];
+    const workers: number = dcsWorkerCountOf(targets.length, DCS_PARALLEL);
+    for (let w: number = 0; w < workers; w++) {
+      this.runDirCountBatch(targets, token, w);
+    }
   }
 
-  /** 串行跑完一批；代际号过期（换源 / 失效 / 销毁）就静默退出，不碰闸门。
-   *  超时兜底用 setTimeout 推进代际号，不引入竞速等待 / 不占着 scanBusy。 */
-  private runDirCountBatch(targets: string[], token: number, i: number): void {
+  /** R314：一批目标由 DCS_PARALLEL 个 worker 按共享游标领取（有限并发）。
+   *  代际号只在「批次启动 / 页面销毁」时推进；watchdog 超时**不推进代际号**，
+   *  只把当前目录判失败后继续领下一个 —— 旧实现一超时就把整批剩余目标作废，
+   *  这正是「扫描中途停止」的主犯。 */
+  private runDirCountBatch(targets: string[], token: number, worker: number): void {
     if (token !== this.dirCountScanToken || !this.pageAlive) {
       return;
     }
-    if (i >= targets.length) {
-      this.dirCountScanBusy = false;
+    const idx: number = dcsClaimOf(this.dirCountBatchNext, targets.length);
+    if (idx === DCS_CLAIM_END) {
       return;
     }
-    const uri: string = targets[i];
-    // 挂住的 listFile 到点按「失败」落地并放闸；迟到的真实结果因代际号已推进被丢弃。
+    this.dirCountBatchNext = idx + 1;
+    const uri: string = targets[idx];
+    // 挂住的候选列举到点按「失败」落地，但**继续领下一个目标**；
+    // 迟到的真实结果由 dcsSettledOf 幂等判据丢弃，绝不二次落地 / 二次放闸。
     const watchdog: number = setTimeout(() => {
       if (token !== this.dirCountScanToken || !this.pageAlive) {
         return;
       }
-      const fail: DirCountEntry = { state: DC_FAIL, count: 0, images: 0, at: Date.now() };
-      this.settleDirCount(uri, fail);
-      this.dirCountScanToken++;
-      this.dirCountScanBusy = false;
-      hilog.warn(DOMAIN, TAG, 'dirCount: listFile timeout, mark failed: %{public}s',
+      const fail: DirCountEntry = {
+        state: DC_FAIL, count: 0, images: 0,
+        at: dcsRetryAtOf(Date.now(), this.dirCountTtlMs, dcRefreshTickOf(this.dirCountTtlMs))
+      };
+      this.settleDirCountTarget(targets, token, uri, fail);
+      hilog.warn(DOMAIN, TAG, 'dirCount: listFile timeout, continue batch: %{public}s',
         baseName(uri));
     }, DC_SCAN_TIMEOUT_MS);
     this.listDirCount(uri).then((entry: DirCountEntry) => {
       if (token !== this.dirCountScanToken || !this.pageAlive) {
-        return;   // 已被超时 / 换源 / 失效作废
+        return;   // 换源 / 销毁作废
       }
       clearTimeout(watchdog);
-      this.applyDirCount(uri, token, entry);
-      this.runDirCountBatch(targets, token, i + 1);
+      this.settleDirCountTarget(targets, token, uri, entry);
     }).catch(() => {
       if (token !== this.dirCountScanToken || !this.pageAlive) {
         return;
       }
       clearTimeout(watchdog);
-      const fail: DirCountEntry = { state: DC_FAIL, count: 0, images: 0, at: Date.now() };
-      this.applyDirCount(uri, token, fail);
-      this.runDirCountBatch(targets, token, i + 1);
+      const fail: DirCountEntry = {
+        state: DC_FAIL, count: 0, images: 0,
+        at: dcsRetryAtOf(Date.now(), this.dirCountTtlMs, dcRefreshTickOf(this.dirCountTtlMs))
+      };
+      this.settleDirCountTarget(targets, token, uri, fail);
     });
   }
 
-  /** 挑本层需要重扫的目录行（按左栏顺序，最多 DC_SCAN_PER_TICK 个）。 */
+  /** 单个目标的唯一结算入口：幂等（watchdog 与真实结果谁先到算谁），
+   *  落地展示后推进批次，绝不重复放闸 / 重复刷新。 */
+  private settleDirCountTarget(targets: string[], token: number,
+    uri: string, entry: DirCountEntry): void {
+    if (token !== this.dirCountScanToken || !this.pageAlive) {
+      return;
+    }
+    if (dcsSettledOf(this.dirCountBatchSettled, uri)) {
+      return;
+    }
+    this.dirCountBatchSettled = dcsSettleOf(this.dirCountBatchSettled, uri);
+    this.applyDirCount(uri, token, entry);
+    this.finishDirCountTarget(targets, token);
+  }
+
+  /** 一个目标完成后：整批完成才放闸，否则继续领取下一个（批次绝不半途停住）。 */
+  private finishDirCountTarget(targets: string[], token: number): void {
+    if (token !== this.dirCountScanToken || !this.pageAlive) {
+      return;
+    }
+    this.dirCountBatchDone++;
+    if (dcsDoneOf(this.dirCountBatchDone, targets.length)) {
+      this.dirCountScanBusy = false;
+      return;
+    }
+    this.runDirCountBatch(targets, token, 0);
+  }
+
+  /** 挑本层需要重扫的目录行（R314：公平轮转，最多 DC_SCAN_PER_TICK 个）。 */
   private pickDirCountTargets(now: number): string[] {
-    const out: string[] = [];
+    const need: string[] = [];
+    // R313：后台复核优先。这些行的「N 项」仍在显示，只是需要空闲时真列举对账一次，
+    //  绝不因为复核把展示打回「…」；预算仍由 DC_SCAN_PER_TICK 限流。
+    for (let v = 0; v < this.dirCountVerify.length; v++) {
+      const uri: string = this.dirCountVerify[v];
+      if (this.dirCountRowIndexOf(uri) >= 0 && need.indexOf(uri) < 0) {
+        need.push(uri);
+      }
+    }
     for (let i: number = 0; i < this.rows.length; i++) {
       const r: ImageItem = this.rows[i];
       if ((r.kind ?? ROW_IMAGE) !== ROW_FOLDER || r.uri.length === 0) {
         continue;
       }
       const e: DirCountEntry | undefined = this.dirCountCache.get(r.uri);
-      if (e !== undefined && dcNeedRescanOf(e, now, this.dirCountTtlMs)) {
-        out.push(r.uri);
-        if (out.length >= DC_SCAN_PER_TICK) {
-          break;
-        }
+      if (e !== undefined && dcNeedRescanOf(e, now, this.dirCountTtlMs) &&
+        need.indexOf(r.uri) < 0) {
+        need.push(r.uri);
       }
     }
+    // R314：旧实现按 rows 顺序「从头取前 2 个」，一旦在途批次被回前台 / 自动重扫
+    //  打断，下一心跳又重选同样这两个，后面的目录永远轮不到。现在按游标轮转取，
+    //  复核项仍优先，其余项轮流覆盖，整层扫描必然收敛。
+    const out: string[] = [];
+    for (let v = 0; v < this.dirCountVerify.length && out.length < DC_SCAN_PER_TICK; v++) {
+      const uri: string = this.dirCountVerify[v];
+      if (need.indexOf(uri) >= 0 && out.indexOf(uri) < 0) {
+        out.push(uri);
+      }
+    }
+    const rotated: string[] = dcsPickOf(need, DC_SCAN_PER_TICK, this.dirCountCursor);
+    for (let k = 0; k < rotated.length && out.length < DC_SCAN_PER_TICK; k++) {
+      if (out.indexOf(rotated[k]) < 0) {
+        out.push(rotated[k]);
+      }
+    }
+    this.dirCountCursor = dcsNextCursorOf(this.dirCountCursor + rotated.length, need.length);
     return out;
   }
 
-  /** 单个目录的真实列举：多个 URI 写法逐个试，成功结果按现有口径合并去重。
-   *  首个非空列举即可代表这一层（与 openFolder 非全量探索同口径），
-   *  全程 await fs.listFile，绝不 statSync / 绝不递归 / 绝不阻塞主线程。 */
+  /** 单个目录的真实列举：多个 URI 写法**并发**试，成功结果按现有口径合并去重。
+   *  R314：旧版把 dirCandidates 的全部 5~6 种写法串行 await（只在拿到非空时早停），
+   *  网络目录上单目录耗时 ≈ 各写法耗时之和，是「平均扫描一个目录耗时很久」的主因。
+   *  现在按 DCS_CAND_MAX 裁剪后一次性并发发起，耗时 = 最慢的一个；仍合并全部
+   *  成功列举（与 openFolder R35 多写法口径一致，绝不漏兄弟目录），
+   *  全程真异步 fs.listFile，绝不 statSync / 绝不递归 / 绝不阻塞主线程。 */
   private async listDirCount(uri: string): Promise<DirCountEntry> {
-    const candidates: string[] = dirCandidates(uri);
+    const candidates: string[] = dcsCandOf(dirCandidates(uri), DCS_CAND_MAX);
     const groups: Array<Array<string>> = [];
     let ok: boolean = false;
+    const probes: Array<Promise<Array<string>>> = [];
+    const okFlags: boolean[] = [];
     for (let i: number = 0; i < candidates.length; i++) {
-      try {
-        const names: string[] = await fs.listFile(candidates[i],
-          { recursion: false, listNum: 0 });
+      okFlags.push(false);
+      probes.push(fs.listFile(candidates[i], { recursion: false, listNum: 0 })
+        .then((n: Array<string>): Array<string> => { okFlags[i] = true; return n; })
+        .catch((): Array<string> => []));
+    }
+    for (let i: number = 0; i < probes.length; i++) {
+      const names: Array<string> = await probes[i];
+      // 逐 URI 授权下某个写法列不出是常态：只有真成功的写法才并入清单，
+      // 且「成功但 0 项」与「失败」严格区分，空目录不会被误记成失败。
+      if (okFlags[i]) {
         groups.push(names);
         ok = true;
-        if (names.length > 0) {
-          break;
-        }
-      } catch (e) {
-        // 逐 URI 授权下某个写法列不出是常态，继续试下一个
       }
     }
     const merged: string[] = mergeExploreNames(groups);
@@ -16309,6 +16794,13 @@ struct Index {
       return;   // 目录已切走：迟到的旧结果绝不盖回新清单
     }
     this.putDirCountCache(uri, entry);
+    // R311：空闲扫描复核完成，把权威数字同步回持久化缓存并重置复核周期。
+    this.refreshDirCountDiskFromScan(uri, entry);
+    // R313：后台复核销账（不论成功 / 失败都已落地，不在待复核队列里堆积）。
+    const vi: number = this.dirCountVerify.indexOf(uri);
+    if (vi >= 0) {
+      this.dirCountVerify.splice(vi, 1);
+    }
     this.rebuildDirCountLabels();
     this.dataSource.notifyRowChanged(idx);
     hilog.info(DOMAIN, TAG,
@@ -16329,11 +16821,153 @@ struct Index {
     return -1;
   }
 
-  /** 给本层每个目录行建 PENDING 条目（缓存命中则保留），并做 LRU 淘汰。 */
+  // ------------------------------------------------------------------
+  // 第三百一十一轮：目录「内含档案数量」持久化缓存（独立 key / 零额外 IO）
+  //  R64 的会话内 Map 只活一次会话，重开即全丢；TTL 到期也无条件重列举。
+  //  这里让「真实列举」顺手把本层数量落地（rows 已经是合并去重后的权威清单），
+  //  并用「R310 元数据名字集合 + 完整条目数」的签名做变化检测：
+  //    · 签名一致 → 复用 / 只续期，绝不重复 listFile；
+  //    · 签名变化 → 立即失效 + 空闲重扫，档案增删 / 改名不会留旧数字。
+  //  全程纯内存 + 与 upcache 同批落盘，扫描链 / 闸门 / 代际号逐字不动。
+  // ------------------------------------------------------------------
+
+  /** 按目录路径找持久化的内含档案数量（sameDirPath 与 upcache / 元数据同口径）。 */
+  private findDirCountDisk(base: string): DccEntry | undefined {
+    if (base.length === 0) {
+      return undefined;
+    }
+    for (let i: number = 0; i < this.dirCountDisk.length; i++) {
+      if (sameDirPath(this.dirCountDisk[i].path, base)) {
+        return this.dirCountDisk[i];
+      }
+    }
+    return undefined;
+  }
+
+  /** 持久化编码（全可打印字符，总长封顶，与 R310 元数据同批同脏标记写盘）。 */
+  private encodeDirCountForSave(): string {
+    return encodeDccText(this.dirCountDisk, DCC_MAX_CHARS);
+  }
+
+  /** R311 / R315：空闲扫描 / 强制复核落地后，把权威数字同步回持久化缓存（同一 uri 单写入口）。
+   *  · 只认成功态（OK / EMPTY）；失败 / PENDING 不动磁盘，保留旧权威值等重试；
+   *  · 签名与落地口径同源（R310 元数据名字集合 + 完整条目数），心跳派生结果才可比；
+   *    元数据缺失返回空串 = 不可比，绝不拿空名字集合造假签名（R313）；
+   *  · born 重置为 now ⇒ 下一轮强制复核从这次算起，绝不每心跳重扫；
+   *  · 数字没变时零写盘，TTL 内的重复心跳不会反复落 preferences；
+   *  · R315：**old 缺失也允许新建条目**。左栏当前层几十个子目录绝大多数从未被
+   *    openFolder 打开过，旧版 `old === undefined` 直接 return，扫描算出的「N 项」
+   *    只进会话内 Map，TTL 一到回「…」、重开 APP 全丢 —— 这是「不更新」的根因。 */
+  private refreshDirCountDiskFromScan(uri: string, e: DirCountEntry): void {
+    const old: DccEntry | undefined = this.findDirCountDisk(uri);
+    const sig: string = this.dirCountKnownSigOf(uri, e.count);
+    // 元数据被容量上限淘汰时「签名不可比」≠「内容变化」：dccScanWriteOf 会保留
+    //  旧权威签名，否则下次元数据回来算出不同签名会被误判成档案增删、白闪一次「…」。
+    const fresh: DccEntry | undefined = dccScanWriteOf(old, uri, e.state,
+      e.count, e.images, sig, Date.now());
+    if (fresh === undefined) {
+      return;
+    }
+    this.dirCountDisk = dccMergeOf(this.dirCountDisk, fresh, DCC_MAX_ENTRIES);
+    this.upCacheDirty = true;
+  }
+
+  /** 该层可比签名：没有 R310 元数据时返回空串（= 不可比），绝不拿空名字集合
+   *  造出一个假签名 —— 那会被 dccPlanOf 当成「档案全被删光」而误失效重扫。 */
+  private dirCountKnownSigOf(base: string, count: number): string {
+    const names: Array<string> = this.dirCountSigNamesOf(base);
+    return names.length === 0 ? '' : dccSigForCountOf(names, count);
+  }
+
+  /** 该目录当前已知的「名字集合」——取自 R310 元数据（与真实列举同批落地）。
+   *  没有元数据返回空数组：调用方据此退化成 R64 的 TTL 保守重扫，结果依然准确。 */
+  private dirCountSigNamesOf(base: string): Array<string> {
+    const meta: DirMetaEntry | undefined = this.findDirMeta(base);
+    return meta === undefined ? [] : meta.names;
+  }
+
+  /** 从一份**真实列举**的 rows 零 IO 算出本层内含档案数量并写两份缓存。
+   *  · count 用 R64 同口径（隐藏点文件 / . / .. / 空名不计、封顶 DC_ENTRY_CAP）；
+   *    嵌套目录本身只算 1 项，绝不递归进子目录；
+   *  · 空目录 rows=[] ⇒ count=0 ⇒ DC_EMPTY（「空」），签名仍是固定非零值，
+   *    不会被当成「无签名」而每心跳重扫；
+   *  · 只有状态 / 数量 / 图片数 / 签名真的变化才写回并置脏，避免重扫反复落盘；
+   *  · 同路径用旧条目的 path 覆盖（dccMergeOf 精确删旧），多 URI 写法不产生重复层。 */
+  private updateDirCountFromRows(base: string, rows: Array<ImageItem>): void {
+    if (base.length === 0) {
+      return;
+    }
+    const names: Array<string> = [];
+    for (let i: number = 0; i < rows.length; i++) {
+      names.push(rows[i].name);
+    }
+    const count: number = dcCountOf(names, HIDE_DOT_FILES, DC_ENTRY_CAP);
+    const images: number = dcImageCountOf(names, HIDE_DOT_FILES, IMAGE_SUFFIXES);
+    // R315：与 dirCountKnownSigOf / refreshDirCountDiskFromScan 唯一同源。
+    //  元数据被容量上限淘汰时返回空串（不可比），绝不拿空名字集合造出假签名
+    //  被 dccPlanOf 误判成「档案全被删光」而白闪一次「…」。
+    const sig: string = this.dirCountKnownSigOf(base, count);
+    const state: number = dcStateOf(count, true);
+    const old: DccEntry | undefined = this.findDirCountDisk(base);
+    const now: number = Date.now();
+    // born 只在「签名仍一致」时沿用，内容真的变过就从这次列举重新起算复核周期。
+    const born: number = (old !== undefined && old.sig === sig && old.born > 0) ? old.born : now;
+    const fresh: DccEntry = dccEntryOf(old !== undefined ? old.path : base,
+      state, count, images, now, sig, born);
+    if (old !== undefined && old.state === fresh.state && old.count === fresh.count &&
+      old.images === fresh.images && old.sig === fresh.sig) {
+      return;   // 内容确认没变：零写盘、零重算展示
+    }
+    this.dirCountDisk = dccMergeOf(this.dirCountDisk, fresh, DCC_MAX_ENTRIES);
+    this.putDirCountCache(fresh.path, dccToSessionOf(fresh));
+    this.upCacheDirty = true;
+    hilog.info(DOMAIN, TAG,
+      'dirCountCache: learn %{public}s n=%{public}d img=%{public}d st=%{public}d sig=%{public}s',
+      baseName(base), count, images, state, sig);
+  }
+
+  /** 给本层每个目录行建 PENDING 条目（缓存命中则保留），并做 LRU 淘汰。
+   *  R311：先看持久化数量缓存，签名一致就直接复用 / 续期，绝不重复列举；
+   *  签名变化立即把磁盘与会话内两份缓存一起失效，等空闲重扫落地。 */
   private syncDirCountTargets(): void {
+    const now: number = Date.now();
     for (let i: number = 0; i < this.rows.length; i++) {
       const r: ImageItem = this.rows[i];
       if ((r.kind ?? ROW_IMAGE) !== ROW_FOLDER || r.uri.length === 0) {
+        continue;
+      }
+      const disk: DccEntry | undefined = this.findDirCountDisk(r.uri);
+      const known: string = disk === undefined ? '' :
+        this.dirCountKnownSigOf(r.uri, disk.count);
+      const plan: number = dccPlanOf(disk, now, this.dirCountTtlMs, known);
+      if (plan === DCC_REUSE || plan === DCC_TOUCH) {
+        let use: DccEntry = disk!;
+        if (plan === DCC_TOUCH) {
+          use = dccTouchOf(use, now);
+          this.dirCountDisk = dccMergeOf(this.dirCountDisk, use, DCC_MAX_ENTRIES);
+          this.upCacheDirty = true;
+          hilog.info(DOMAIN, TAG, 'dirCountCache: %{public}s %{public}s',
+            baseName(use.path), dccHintOf(plan));
+        }
+        this.putDirCountCache(r.uri, dccToSessionOf(use));
+        // R313：到点强制复核改成「后台复核」——磁盘权威数字继续显示，绝不回「…」；
+        //  空闲心跳按预算真列举一次对账，settleDirCount 回写数字并重置 born。
+        const dueVerify: boolean = dccVerifyWantedOf(use, now);
+        if (dueVerify && this.dirCountVerify.indexOf(r.uri) < 0) {
+          this.dirCountVerify.push(r.uri);
+        }
+        continue;
+      }
+      // 签名变化 = 档案新增 / 删除 / 改名：旧数字不再权威，磁盘与展示同时回「…」，
+      //  由空闲重扫落地新数字。签名不可比 / 缺失 / 失败态则走 R64 既有补扫链。
+      if (plan === DCC_RESCAN && disk !== undefined && disk.state !== DC_PENDING &&
+        known.length > 0 && disk.sig !== known) {
+        this.dirCountDisk = dccMergeOf(this.dirCountDisk, dccInvalidateOf(disk), DCC_MAX_ENTRIES);
+        const pending: DirCountEntry = { state: DC_PENDING, count: 0, images: 0, at: 0 };
+        this.putDirCountCache(r.uri, pending);
+        this.upCacheDirty = true;
+        hilog.info(DOMAIN, TAG, 'dirCountCache: %{public}s %{public}s',
+          baseName(disk.path), dccHintOf(plan));
         continue;
       }
       if (!this.dirCountCache.has(r.uri)) {
@@ -16347,12 +16981,37 @@ struct Index {
     this.trimDirCountCache();
   }
 
-  /** 目录 / 内容变化后让缓存与展示回到真实：本层全部标记失效，等空闲重扫。
-   *  同时作废在途扫描的迟到结果，避免旧数字盖回新清单。 */
+  /** 目录 / 内容变化后让缓存与展示回到真实：**按签名对账**，只失效真变过的层。
+   *  R313：原实现无条件把会话内 + 磁盘两份缓存一起打回 PENDING，
+   *  于是 onPageShow（回前台）与冷启动补刷的 applyItems(keepView=true) 一到，
+   *  刚从持久化缓存恢复的「N 项」立刻被洗成「…」，空闲心跳再逐个 fs.listFile
+   *  重读目录 —— 这正是「再次进入 APP 会重新读取目录，没有立即显示档案数」。
+   *  现在：签名一致 / 不可比 ⇒ 沿用磁盘权威数字（必要时只续期 at），
+   *  签名变化 ⇒ 才失效；1 小时护栏只登记后台复核，不影响当前显示。 */
   private invalidateDirCounts(): void {
+    const now: number = Date.now();
     for (let i: number = 0; i < this.rows.length; i++) {
       const r: ImageItem = this.rows[i];
       if ((r.kind ?? ROW_IMAGE) !== ROW_FOLDER || r.uri.length === 0) {
+        continue;
+      }
+      const disk: DccEntry | undefined = this.findDirCountDisk(r.uri);
+      const known: string = disk === undefined ? '' :
+        this.dirCountKnownSigOf(r.uri, disk.count);
+      const act: number = dccResumeOf(disk, now, this.dirCountTtlMs, known);
+      if (disk !== undefined && act !== DCC_RESUME_DROP) {
+        // 长期缓存命中：把权威数字回填会话内缓存；at 已过期只续期，
+        //  dcEntryLabelOf / dcNeedRescanOf 都与 at 同源 ⇒ 立即显示且不会触发重扫。
+        let use: DccEntry = disk;
+        if (dcExpiredOf(disk.at, now, this.dirCountTtlMs)) {
+          use = dccTouchOf(disk, now);
+          this.dirCountDisk = dccMergeOf(this.dirCountDisk, use, DCC_MAX_ENTRIES);
+          this.upCacheDirty = true;
+        }
+        if (act === DCC_RESUME_VERIFY && this.dirCountVerify.indexOf(r.uri) < 0) {
+          this.dirCountVerify.push(r.uri);
+        }
+        this.putDirCountCache(r.uri, dccToSessionOf(use));
         continue;
       }
       const e: DirCountEntry | undefined = this.dirCountCache.get(r.uri);
@@ -16362,9 +17021,26 @@ struct Index {
         e.count = 0;
         e.images = 0;
       }
+      // 签名证明内容变过：磁盘条目同步失效，重开不会拿旧数字当权威。
+      if (disk !== undefined && disk.state !== DC_PENDING) {
+        this.dirCountDisk = dccMergeOf(this.dirCountDisk, dccInvalidateOf(disk), DCC_MAX_ENTRIES);
+        this.upCacheDirty = true;
+      }
     }
-    this.dirCountScanToken++;
-    this.dirCountScanBusy = false;
+    // 当前层 mtime 变化 = 本层档案增删改，父层显示「本目录」的那一行也要对账；
+    //  同样只有在签名证明变化时失效，等回到父层（或下次真实列举）精确写回新数量。
+    const self: DccEntry | undefined = this.findDirCountDisk(this.browseBase);
+    if (self !== undefined && self.state !== DC_PENDING) {
+      const selfSig: string = this.dirCountKnownSigOf(this.browseBase, self.count);
+      if (dccResumeOf(self, now, this.dirCountTtlMs, selfSig) === DCC_RESUME_DROP) {
+        this.dirCountDisk = dccMergeOf(this.dirCountDisk, dccInvalidateOf(self), DCC_MAX_ENTRIES);
+        this.upCacheDirty = true;
+      }
+    }
+    // R314：绝不推进代际号 / 放闸。回前台、自动重扫、mtime 变化、TTL 变更这四处
+    //  都会调本方法，旧版每调一次就把在途批次整批作废、下一心跳又从头重选头两个
+    //  目录 —— 与 watchdog 一起构成「扫描中途停止」。迟到结果改由 settleDirCount
+    //  的 dirCountRowIndexOf 保位丢弃（目录切走即整段不落地），无需抢断在途批次。
     this.rebuildDirCountLabels();
   }
 
@@ -16383,8 +17059,12 @@ struct Index {
       labels.push(e === undefined ? DC_LABEL_PENDING
         : dcEntryLabelOf(e, now, this.dirCountTtlMs));
     }
-    this.dirCountLabels = labels;
-    this.dirCountVersion = this.dirCountVersion + 1;
+    // R315：只有文案真变了才换引用 + 递增版本号（心跳每 1.5~3s 会重算一次，
+    //  全量赋值会让左栏每心跳重绘，LazyForEach 的滚动 / 悬停态都受影响）。
+    if (dcLabelsChangedOf(this.dirCountLabels, labels)) {
+      this.dirCountLabels = labels;
+      this.dirCountVersion = this.dirCountVersion + 1;
+    }
   }
 
   /** LRU 写入 / 提升最近使用。 */
@@ -16430,6 +17110,8 @@ struct Index {
     }
     this.startDirCountScheduler();
     this.invalidateDirCounts();
+    // R316：改 TTL 后立刻按新周期检查一次（短延时，仍走完整闸门）。
+    this.kickDirCountSoon(false);
   }
 
   /** Ctrl+D 诊断层单击循环切换预设档（1 分 / 5 分 / 15 分 / 1 小时）。 */
@@ -16743,7 +17425,7 @@ struct Index {
     const items: Array<PmMenuItem> = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
       this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn,
-      this.faceBoxOn, this.zoomSel === PM_ACT_FITONE);
+      this.faceBoxOn, this.zoomSel === PM_ACT_FITONE, this.gazeStatsOn);
     const w: number = pmMenuWidthOf(this.lastRootW);
     // 选择器每次打开都是收起态 ⇒ 高度按 7 项算。
     const h: number = pmMenuHeightOf(items.length);
@@ -16789,6 +17471,10 @@ struct Index {
     if (act === PM_ACT_FACEBOX) {
       return this.faceBoxOn;
     }
+    // 第三百一十轮：浏览统计总开关读唯一真值源（与功能运行状态同源）。
+    if (act === PM_ACT_GAZE) {
+      return this.gazeStatsOn;
+    }
     // 第二百九十五轮：缩放选项（互斥 4 选 1）—— 唯一真值 zoomSel。
     if (act === PM_ACT_FITW || act === PM_ACT_FITH || act === PM_ACT_FITAUTO || act === PM_ACT_FITONE) {
       return this.zoomSel === act;
@@ -16806,6 +17492,9 @@ struct Index {
     if (act !== PM_ACT_FITW && act !== PM_ACT_FITH && act !== PM_ACT_FITAUTO && act !== PM_ACT_FITONE) {
       return;
     }
+    // 第三百零三轮：用户手动改缩放预设优先于「切图挂起的 1:1 补算」——
+    // 清掉挂起，避免解码落地时 setViewMeta 又用旧意图覆盖用户刚选的倍率。
+    this.pendingFitOne = false;
     this.zoomSel = act;
     this.tx = 0;
     this.ty = 0;
@@ -16826,6 +17515,9 @@ struct Index {
     this.faceRev++;
     this.zoomRev++;
     this.status = pmSwitchStatusOf(act, true, ESC_BUILD_TAG);
+    // 第二百九十九轮：用户拨动任一缩放开关就「变更即存」（POS_KEY_UI_ZOOM），
+    //  重开由 restoreUiState 恢复勾选与 fitMode，不依赖退出时 onPageHide 是否触发。
+    this.saveUiStateNow();
     this.refreshForCanvasResize();
   }
 
@@ -16914,6 +17606,10 @@ struct Index {
       this.saveUiStateNow();
       this.faceRev++;
       this.status = pmSwitchStatusOf(PM_ACT_FACEBOX, on, ESC_BUILD_TAG);
+    } else if (act === PM_ACT_GAZE) {
+      // 第三百一十轮：拨动立即启用 / 停用整套浏览统计功能，并变更即存。
+      //  结算、停/起心跳、状态文案、磁盘持久化全在 setGazeStatsEnabled 里收口。
+      this.setGazeStatsEnabled(on);
     } else if (act === PM_ACT_FITW || act === PM_ACT_FITH || act === PM_ACT_FITAUTO ||
       act === PM_ACT_FITONE) {
       // 第二百九十五轮：**缩放选项（互斥 4 选 1）** —— 单选语义：
@@ -16939,7 +17635,7 @@ struct Index {
     this.pmMenuItems = pmItemsOf(this.playing, this.spreadShown(),
       this.fullscreen, this.srMode, this.viewPixelMap !== undefined,
       this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn,
-      this.faceBoxOn, this.zoomSel === PM_ACT_FITONE);
+      this.faceBoxOn, this.zoomSel === PM_ACT_FITONE, this.gazeStatsOn);
   }
 
   /** 第一百零七轮：点「功能名称」文字 = 拨同一个开关（第二处大热区）。 */
@@ -16986,7 +17682,7 @@ struct Index {
     return e !== undefined ? e.exifFields : [];
   }
 
-  /** 第一百零七轮：菜单里的**纯动作行**（只剩「显示exif资料框」一项）。
+  /** 第一百零七轮：菜单里的**纯动作行**（只剩「显示EXIF」一项）。
    *  开关项一律走 onPmSwitch —— 保持「改状态只有一条路径」，不会出现
    *  「菜单关掉后状态被改两次」这类隐蔽 bug。越权动作由 pmHasActOf 拒绝。 */
   private onPictureMenuAction(act: string): void {
@@ -16995,6 +17691,16 @@ struct Index {
     //  本函数保留为**兜底入口**（越权动作由 pmHasActOf 拒绝）；
     //  如果想保留「非开关的旧动作」扩展位，也只剩这一条空通道。
     if (!pmHasActOf(act)) {
+      return;
+    }
+    // 2026-12-17：图案资料库（眼睛停留时长）—— 唯一的纯动作行：打开查看 / 管理面板。
+    if (act === PM_ACT_GAZELIB) {
+      // 第三百一十轮：总开关关闭时不给入口，明确提示而不是静默吞掉点击。
+      if (!this.gazeStatsOn) {
+        this.status = gazeStatsOffHintOf();
+        return;
+      }
+      this.openGazePanel();
       return;
     }
   }

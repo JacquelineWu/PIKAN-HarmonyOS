@@ -168,7 +168,7 @@ import { ROW_GAP_MM, MM_TO_VP, ROW_GAP_VP,
   rowGapVpOf, rowGapSameOf, rowGapValidOf } from '../entry/src/main/ets/common/RowGap.ts';
 import { shortcutHintsOf, shortcutHintsTextOf, shortcutListedOf } from '../entry/src/main/ets/common/Shortcuts.ts';
 import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SLIDE, PM_ACT_FACEBOX, PM_LABEL_FACEBOX,
-  PM_ACT_FITW, PM_ACT_FITH, PM_ACT_FITAUTO, PM_ACT_FITONE, PM_LABEL_FITW, PM_LABEL_FITH, PM_LABEL_FITAUTO, PM_LABEL_FITONE, pmFitActOf,
+  PM_ACT_FITW, PM_ACT_FITH, PM_ACT_FITAUTO, PM_ACT_FITONE, PM_ACT_GAZELIB, PM_LABEL_FITW, PM_LABEL_FITH, PM_LABEL_FITAUTO, PM_LABEL_FITONE, pmFitActOf,
   PM_ACT_FULL, PM_ACT_SR, PM_LABEL_FULL, PM_LABEL_SR,
   PM_LABEL_EXIF, PM_LABEL_SPREAD, PM_LABEL_SLIDE,
   PM_EXIF_LABEL, PM_EXIF_MARGIN_VP, PM_EXIF_EMPTY, PM_EXIF_UNKNOWN,
@@ -183,7 +183,8 @@ import { PM_ACT_EXIF, PM_ACT_SPREAD, PM_ACT_SLIDE, PM_ACT_FACEBOX, PM_LABEL_FACE
   pmExifBadgeVisibleOf, pmPhotoReadyOf, pmExifValueOkOf, pmExifValueOf,
   pmExifPresentOf, pmExifFieldOf, pmExifFieldWantedOf,
   pmExifPanelTitleOf, pmExifEmptyOf, pmRightHitOf, pmMenuHeightOf,
-  pmMenuPosOf, pmMenuVisibleOf, pmMenuTitleOf, pmStatusOf } from '../entry/src/main/ets/common/PictureMenu.ts';
+  pmMenuPosOf, pmMenuVisibleOf, pmMenuTitleOf, pmStatusOf,
+  pmZoomSelOf, pmFitOfAct } from '../entry/src/main/ets/common/PictureMenu.ts';
 // 第七十七轮：重启元数据合并 / 补齐、EXIF「有效字段」真值、adaptive 列宽三组真值源。
 import { metaMergeOf, metasPaddedOf, metaChunkPaddedOf } from '../entry/src/main/ets/common/SessionState.ts';
 // 第九十六轮：幻灯片交叉淡化真值源。
@@ -532,15 +533,48 @@ const SRC_FILES = {
   'common/TreeNav.ts': '../entry/src/main/ets/common/TreeNav.ts',
   // 第一百二十一轮
   'common/RowClick.ts': '../entry/src/main/ets/common/RowClick.ts',
+  // 2026-12-17 分组优化 Phase 1/2：头部常量 / 类型纯函数 / 浮层组件迁出 Index.ets。
+  // 静态契约按「逻辑视图」拼接（沿用 R39 Phase 1 的跨文件拼接先例），锚点逐字不变。
+  'config/Constants.ets': '../entry/src/main/ets/config/Constants.ets',
+  'model/IndexSupport.ets': '../entry/src/main/ets/model/IndexSupport.ets',
+  'components/OverlayPanels.ets': '../entry/src/main/ets/components/OverlayPanels.ets',
 };
 const src = (name) => readFileSync(new URL(SRC_FILES[name], import.meta.url), 'utf8');
-const INDEX = src('pages/Index.ets');
+// 顺序：迁出文件在前、Index.ets 在后 —— 「从某标记 slice 到末尾」型断言仍只覆盖 Index 主体。
+const INDEX = src('config/Constants.ets') + src('model/IndexSupport.ets') + src('components/OverlayPanels.ets') + src('pages/Index.ets');
+const PANELS = src('components/OverlayPanels.ets');
 // R39 Phase 1：ArchiveRow 行组件迁 components/、解码链迁 model/ —— 锚点按逻辑所在文件取源码；
 // 跨文件计数型断言（new Promise / fmtBytes / Text(this.name)）用拼接源码保持原语义。
 const ARCHIVE = src('components/ArchiveRow.ets');
 const MODEL = src('model/Preview.ets');
 // R40 Phase 3：左栏迁 components/SidebarView.ets、工具按钮迁 components/ToolButton.ets。
 const SIDEBAR = src('components/SidebarView.ets');
+// 第三百零七轮（R307）：工具行由「名 / 日 / 大 三个排序图案 + ← + ▣」改为
+// 两个文字按钮；排序入口改由固定排序表头（名称 / 大小 / 日期）承接。
+// 第三百零八轮（R308）：文案改「返回上层 / 选择目录」，按钮组与按钮内文字一律靠左对齐，
+//  文字态按钮按文案长度自适应加宽；表头下方「排序：…」状态行整行移除。
+// 历史各轮「三按钮 / 五按钮零回归」契约统一改用此判据：既确认新界面事实，
+// 也确认三个排序图案按钮确已移除，动作码与两个文字按钮仍在。
+const R308_TOOLBAR = (sb) =>
+  (sb.match(/SideToolButton\(\{/g) || []).length === 2 &&
+  sb.includes("label: '返回上层'") && sb.includes("label: '选择目录'") &&
+  sb.includes('justifyContent(FlexAlign.Start)') &&
+  sb.includes('glyph: sortGlyphOf(SF_NAME)') === false &&
+  sb.includes("glyph: '←', act: 'up'") && sb.includes("glyph: '▣', act: 'folder'") &&
+  sb.includes('Text(sortHeaderStatusOf(this.headerState()))') === false;
+// 第三百一十轮（R310）：右键菜单新增「浏览统计」总开关（排在纯动作行之后）⇒
+//  13 个开关 + 1 个纯动作行 = 14 项，菜单总高 14×22+24+6×2 = 344vp。
+// 历轮「零回归护栏」断言统一改用这些常量：检查的性质（顺序 / 数量 / 文案 / 高度）
+// 一条没减，只是把界面事实更新为 R310 的真实形态，绝不删断言、绝不弱化成永真。
+const R310_SWITCH_COUNT = 13;
+const R310_ITEM_COUNT = 14;
+const R310_MENU_H = R310_ITEM_COUNT * PM_MENU_ITEM_H + PM_MENU_TITLE_H + PM_MENU_PAD_V * 2;
+const R310_BASE_ACTS = 'pmExif|pmSpread|pmSr|pmSlide|pmFull|pmLoupe|pmName|pmFaceBox|pmFitW|pmFitH|pmFitAuto|pmFitOne';
+const R310_SWITCH_ACTS = R310_BASE_ACTS + '|pmGazeStats';
+const R310_ACTS = R310_BASE_ACTS + '|pmGazeLib|pmGazeStats';
+const R310_BASE_LABELS = '显示EXIF|左右并排预览|超分辨模式|播放幻灯片|全屏模式|放大镜|显示档案名|人脸识别|适配宽度|适配高度|自动适配|1:1缩放';
+const R310_LABELS = R310_BASE_LABELS + '|图案资料库|浏览统计';
+const R310_LABELS_SWITCH = R310_BASE_LABELS + '|浏览统计';
 // 第一百一十八轮：条目配色 / 日期格式的唯一真值源（跨文件断言直接读这两个模块）。
 const ROWCOLOR = src('common/RowColor.ts');
 const ROWMETA = src('common/RowMeta.ts');
@@ -1037,7 +1071,9 @@ check('用户主动入口置 userActed',
   /this\.userActed = true; \/\/ 用户一动手/.test(INDEX) &&
   /this\.userActed = true; \/\/ 用户主动挑图/.test(INDEX), true);
 check('onPageHide 同步落盘',
-  /onPageHide\(\): void \{\s*this\.flushPosSync\(\);/.test(INDEX), true);
+  // 2026-12-17 图案资料库：onPageHide 开头先 gazeLeaveNow 结算停留，再 flushPosSync；
+  // 断言放宽为「onPageHide 体内第一段 flushPosSync」，语义不变。
+  /onPageHide\(\): void \{\s*[\s\S]{0,200}?this\.flushPosSync\(\);/.test(INDEX), true);
 check('aboutToDisappear 也同步落盘 + 清恢复定时器',
   /this\.flushPosSync\(\); \/\/ 退出前把最后一次位置\*\*同步\*\*落盘/.test(INDEX) &&
   /clearTimeout\(this\.resumeTimer\); \/\/ 别让恢复在页面已经销毁后还去改视图/.test(INDEX), true);
@@ -7839,7 +7875,8 @@ check('R64 dcScanActionOf：空闲 + 无在途扫描 + 需重扫三者齐备才 
   dcScanActionOf(true, false, false) === DC_SCAN_SKIP &&
   dcScanActionOf(false, false, true) === DC_SCAN_SKIP &&
   DC_SCAN_GO !== DC_SCAN_SKIP && DC_IDLE_MS === 1500 &&
-  DC_SCAN_PER_TICK === 2 && DC_SCAN_TIMEOUT_MS === 4000, true);
+  // R314：一次心跳预算由 2 提到 8，由 DCS_PARALLEL 个 worker 有限并发消费。
+  DC_SCAN_PER_TICK === 8 && DC_SCAN_TIMEOUT_MS === 4000, true);
 check('R64 dcVisibleNamesOf / dcCountOf：与 openFolder 同口径过滤隐藏点文件 / . / .. / 空名',
   dcVisibleNamesOf(DC_NAMES64, true, 0).join('|') === 'DSC_1.JPG|notes.txt|2026|a.heic|raw.bin' &&
   dcCountOf(DC_NAMES64, true, 0) === 5 && dcCountOf(DC_NAMES64, false, 0) === 6 &&
@@ -7934,11 +7971,14 @@ check('R64 TTL 设置：独立 preferences 小 key + 夹界读回 + 诊断层循
   INDEX.includes("case 'dcTtl':") &&
   INDEX.includes('store.putSync(POS_KEY_DC_TTL, safe);') &&
   INDEX.includes("ToolButton({ label: '内容量 ' + this.dirCountTtlLabel, act: 'dcTtl'"), true);
-check('R64 空闲闸门：三真值源接线 + 恢复期 / 在途 / 后台让路 + 心跳只排定时器',
-  INDEX.includes('const idle: boolean = dcIdleOf(this.lastInputAt, now, DC_IDLE_MS);') &&
-  INDEX.includes('const idleOk: boolean = dcAppIdleOf(this.folderBusy, this.playing,') &&
-  INDEX.includes('dcScanActionOf(idleOk, this.dirCountScanBusy, true)') &&
+check('R316 自动扫描两级放行：七条闸门 + 静默达标 / DC_AUTO_SCAN_MAX_MS 强制放行 + 心跳仍在',
+  // R316：旧的「空闲才扫」在 PC 上被鼠标移动饿死（onRootMouse 每个 Move 都 markUserActive）。
+  // 现在：七条非空闲闸门 dcScanGateOpenOf 全过 → 静默达标即扫，否则到 DC_AUTO_SCAN_MAX_MS 强制放行。
+  INDEX.includes('const gateOpen: boolean = dcScanGateOpenOf(this.folderBusy, this.playing,') &&
   INDEX.includes('bulkIoAllowed(this.restoreMode), this.browseBase.length > 0);') &&
+  INDEX.includes('const idle: boolean = dcIdleOf(this.lastInputAt, now, DC_IDLE_MS);') &&
+  INDEX.includes('const due: boolean = dcAutoScanDueOf(idle, this.lastDirCountScanAt, now,') &&
+  INDEX.includes('this.lastDirCountScanAt = now;') &&
   INDEX.includes('if (!this.pageAlive || this.pageSuspended || this.dirCountScanBusy)') &&
   /setInterval\(\(\) => \{\s*this\.tickDirCount\(\);/.test(INDEX), true);
 check('R64 用户输入打点覆盖根鼠标 / 工具动作 / 点行 / 翻页 / 幻灯片 / 返回前台',
@@ -7951,8 +7991,11 @@ check('R64 调度器生命周期：aboutToAppear 起 / TTL 变更 + 读回重建
   INDEX.includes('this.stopDirCountScheduler();') &&
   INDEX.includes('private stopDirCountScheduler(): void {') &&
   INDEX.includes('this.dirCountTimer = -1;'), true);
-check('R64 扫描口径：真异步 fs.listFile 非递归 + mergeExploreNames 合并 + 零 statSync',
-  /await fs\.listFile\(candidates\[i\],\s*\{ recursion: false, listNum: 0 \}\)/.test(DC64_METHODS) &&
+check('R314 扫描口径：URI 候选并发发起（上限 DCS_CAND_MAX）+ mergeExploreNames 合并 + 零 statSync',
+  /fs\.listFile\(candidates\[i\],\s*\{ recursion: false, listNum: 0 \}\)/.test(DC64_METHODS) &&
+  DC64_METHODS.includes('dcsCandOf(dirCandidates(uri), DCS_CAND_MAX)') &&
+  DC64_METHODS.includes('await probes[i]') &&
+  DC64_METHODS.includes('okFlags[i]') &&
   DC64_METHODS.includes('mergeExploreNames(groups)') &&
   DC64_METHODS.includes('dcCountOf(merged, HIDE_DOT_FILES, DC_ENTRY_CAP)') &&
   DC64_METHODS.includes('dcImageCountOf(merged, HIDE_DOT_FILES, IMAGE_SUFFIXES)') &&
@@ -7970,7 +8013,7 @@ check('R64 四态展示落地：缺失/过期「…」、空「空」、失败�
   INDEX.includes('dcEntryLabelOf(e, now, this.dirCountTtlMs)') &&
   INDEX.includes('labels.push(e === undefined ? DC_LABEL_PENDING') &&
   INDEX.includes('this.dirCountVersion = this.dirCountVersion + 1;') &&
-  INDEX.split('this.rebuildDirCountLabels();').length - 1 === 4, true);
+  INDEX.split('this.rebuildDirCountLabels();').length - 1 === 5, true);
 check('R64 ArchiveRow 在既有字节列位画内容量，非目录行 fmtBytes 链路逐字保留',
   ARCHIVE.includes("import { DC_LABEL_PENDING } from '../common/DirCount';") &&
   ARCHIVE.includes('@Prop countText: string') &&
@@ -7985,11 +8028,13 @@ check('R64 SidebarView 下传 @Prop 文案数组 + 版本号，按行下标取�
   SIDEBAR.includes('private dirCountLabelOf(idx: number): string {') &&
   SIDEBAR.includes('countText: this.dirCountLabelOf(idx),') &&
   /SidebarView\(\{[\s\S]{0,900}dirCountLabels: this\.dirCountLabels,/.test(INDEX), true);
-check('R64 单行落地只刷一行：GalleryData.notifyRowChanged + settleDirCount 唯一收口',
+check('R64 单行落地只刷一行：GalleryData.notifyRowChanged + settleDirCount 唯一收口（R314 幂等结算）',
   GALLERY64.includes('notifyRowChanged(index: number): void {') &&
   GALLERY64.includes('this.listeners[i].onDataChange(index);') &&
   INDEX.includes('this.dataSource.notifyRowChanged(idx);') &&
-  INDEX.split('this.settleDirCount(').length - 1 === 2, true);
+  INDEX.split('this.settleDirCount(').length - 1 === 1 &&
+  INDEX.split('this.settleDirCountTarget(').length - 1 === 3 &&
+  /private settleDirCountTarget[\s\S]{0,600}dcsSettledOf\(this\.dirCountBatchSettled, uri\)/.test(INDEX), true);
 
 // —— 零回归 ——
 check('R64 零回归：版本 1.0.7/7、R63 旧标记已清除、Promise.race 仍仅 1 处、R63 滚动条门控仍在',
@@ -8001,7 +8046,7 @@ check('R64 零回归：版本 1.0.7/7、R63 旧标记已清除、Promise.race �
   INDEX.includes('.scrollBar(BarState.Off)') &&
   SIDEBAR.includes('.scrollBar(BarState.Auto)'), true);
 check('R64 正式界面零新增常显控件：三按钮 / 三栏 / 行高逐字不变，TTL 入口只在 Ctrl+D 诊断层',
-  (SIDEBAR.match(/ToolButton\(/g) || []).length === 5 &&
+  R308_TOOLBAR(SIDEBAR) &&
   SIDEBAR.includes("SideToolButton({ glyph: '←', act: 'up'") &&
   SIDEBAR.includes("SideToolButton({ glyph: '▣', act: 'folder'") &&
   ARCHIVE.includes('.padding({ right: 6, top: 0.2, bottom: 0.2 })') &&
@@ -8222,7 +8267,7 @@ check('R65 零回归：new Promise 仍恰 2 处、Promise.race 仍 1 处、版�
   INDEX.includes("const ESC_BUILD_TAG: string = 'R64';") === false &&
   INDEX.includes("const ESC_BUILD_TAG: string = 'R296';"), true);
 check('R65 正式界面零新增常显控件：三按钮 / 三栏 / DirCount 四态链 / 文本 scrollbar 全未动',
-  (SIDEBAR.match(/ToolButton\(/g) || []).length === 5 &&
+  R308_TOOLBAR(SIDEBAR) &&
   (BADGE_CODE.match(/^\s*Text\(/gm) || []).length === 3 &&
   // R118：名称列改走 RowColor，upReturnFgOf 只剩字节 / 日期两处。
   (ARCHIVE.match(/upReturnFgOf\(/g) || []).length === 2 &&
@@ -8428,7 +8473,7 @@ check('R66 零回归：构建标记 R66 / 版本 1.0.7/7 / 普通图片 codec �
   MODEL.includes('src = image.createImageSource(raw);') &&
   MODEL.includes('src = image.createImageSource(file.fd);'), true);
 check('R66 正式界面零新增常显控件：三按钮 / 三栏 / 四态统计 / 文本 scrollbar 全未动',
-  (SIDEBAR.match(/ToolButton\(/g) || []).length === 5 &&
+  R308_TOOLBAR(SIDEBAR) &&
   (BADGE_CODE.match(/^\s*Text\(/gm) || []).length === 3 &&
   INDEX.includes('@State textBarShow: boolean = false;') &&
   INDEX.includes('dcImageCountOf(merged, HIDE_DOT_FILES, IMAGE_SUFFIXES)'), true);
@@ -8640,7 +8685,7 @@ check('R67 零回归：构建标记 R67 / R66 旧标记已清 / 版本 1.0.7/7 /
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON) &&
   INDEX.split('.autoResize(false)').length - 1 === 3 &&
-  (SIDEBAR.match(/ToolButton\(/g) || []).length === 5 &&
+  R308_TOOLBAR(SIDEBAR) &&
   (BADGE_CODE.match(/^\s*Text\(/gm) || []).length === 3, true);
 check('R67 并发 / 界面零回归：new Promise 仍恰 2 处 / Promise.race 仍 1 处 / 无 worker / 无新增常显控件',
   ((INDEX + ARCHIVE + MODEL).match(/new Promise/g) || []).length === 2 &&
@@ -9483,9 +9528,9 @@ check('R72 详情面板接线：三 @State + 根 Stack 条件浮层 + 六字段 
   INDEX.includes('@State ctxDetailTitle: string = ' + "''" + ';') &&
   INDEX.includes('@State ctxDetailFields: Array<FcDetailField> = [];') &&
   INDEX.includes('if (this.ctxDetailOn) {') &&
-  INDEX.includes('ForEach(this.ctxDetailFields, (f: FcDetailField) => {') &&
-  INDEX.includes('.zIndex(20)') &&
-  (INDEX.match(/this\.ctxDetailOn = false;/g) || []).length === 2, true);
+  PANELS.includes('ForEach(this.fields, (f: FcDetailField) => {') &&
+  PANELS.includes('.zIndex(20)') &&
+  (INDEX.match(/this\.ctxDetailOn = false;/g) || []).length === 1, true);
 
 // —— ⑨ 零回归 / 版本 / 构建标记 ——
 check('R72 零回归：R71 HDR 保真 / R70 徽标 / R69 行高 / R64 四态 / 版本 1.0.7·7 / Promise 计数不变',
@@ -10129,14 +10174,16 @@ check('④ 标题 / 状态文案 / 浮层接线：与左栏菜单同口径但状
 
 console.log('--- 第七十六轮 ⑤（R107 改版）：菜单顺序固定与动作落地 ---');
 check('⑤ 菜单顺序固定：① exif ② 并排 ③ 超分辨 ④ 幻灯片 ⑤ 全屏 ⑥ 显示档案名（恒 6 项，首项为纯动作；R134 起不再有适配方式行）',
-  pmItemCountOf() === 12 && PM_LABEL_EXIF === '显示exif资料框' &&
+  pmItemCountOf() === R310_SWITCH_COUNT && PM_LABEL_EXIF === '显示EXIF' &&
   PM_LABEL_SPREAD === '左右并排预览' && PM_LABEL_SR === '超分辨模式' &&
   PM_LABEL_SLIDE === '播放幻灯片' && PM_LABEL_FULL === '全屏模式' &&
   pmMenuOrderOkOf(pmItemsOf()) === true &&
+  // 2026-12-17（图案资料库）：12 个开关之后追加 1 个纯动作行「图案资料库」（sw=false），
+  // 开关序列 / 顺序 / 文案一字未改（前 12 项完全一致）。
   pmItemsOf().map(i => i.label).join('|') ===
-    '显示exif资料框|左右并排预览|超分辨模式|播放幻灯片|全屏模式|放大镜|显示档案名|绿框|适配宽度|适配高度|自动适配|1:1缩放' &&
+    R310_LABELS &&
   pmItemsOf(false, true, true, false).filter(i => i.sw).map(i => i.label).join('|') ===
-    '显示exif资料框|左右并排预览|超分辨模式|播放幻灯片|全屏模式|放大镜|显示档案名|绿框|适配宽度|适配高度|自动适配|1:1缩放' &&
+    R310_LABELS_SWITCH &&
   pmItemsOf() !== pmItemsOf(), true);
 check('⑤ 越权动作一律拒绝（左栏动作码 / 空码都不属于相片菜单）',
   pmHasActOf(PM_ACT_EXIF) === true && pmHasActOf(PM_ACT_SPREAD) === true &&
@@ -10157,10 +10204,10 @@ check('⑤ 动作行落地：R287 起 EXIF 走开关分支，仍写 exifPanelOn'
   INDEX.includes('this.exifPanelOn = true;') && INDEX.includes('PM_ACT_EXIF'), true);
 check('⑤ EXIF 资料框独立浮层：标题 / 无字段兜底 / 逐行字段 / 关闭按钮 / zIndex 22（R106 起字段取目标图）',
   INDEX.includes('if (this.exifPanelOn)') &&
-  INDEX.includes('pmExifEmptyOf(this.exifPanelFields.length)') &&
-  INDEX.includes('Text(PM_EXIF_EMPTY)') &&
-  INDEX.includes('ForEach(this.exifPanelFields, (f: PmExifField) =>') &&
-  INDEX.includes('.zIndex(22)') &&
+  PANELS.includes('pmExifEmptyOf(this.fields.length)') &&
+  PANELS.includes('Text(PM_EXIF_EMPTY)') &&
+  PANELS.includes('ForEach(this.fields, (f: PmExifField) =>') &&
+  PANELS.includes('.zIndex(22)') &&
   pmExifPanelTitleOf('a.jpg') === 'EXIF 资料 · a.jpg', true);
 check('⑤ 两个新 common 模块严格零 SDK / 零 IO / 零异步 / 零 throw / 零定时器',
   ROWGAP76_CODE.includes('@ohos') === false && ROWGAP76_CODE.includes('Promise') === false &&
@@ -10186,7 +10233,7 @@ console.log('     右键、左栏档案 / 按钮 / 空白区一律不再翻转�
 console.log('  ⚠️ 真机步骤 R76-C：含 EXIF 的 JPG / HEIC 右上角出现「EXIF」图标，无 EXIF 相片 /');
 console.log('     FITS·XISF / 文本预览 / 空态一律不出现；图标不遮挡主体、滚轮与点击全部穿透。');
 console.log('  ⚠️ 真机步骤 R76-D：相片上方【右键】弹出 picture contact menu，恰好三项且顺序为');
-console.log('     显示exif资料框 / 单张预览 / 左右并排预览；左栏五项右键菜单在同一张图上互不干扰；');
+console.log('     显示EXIF / 单张预览 / 左右并排预览；左栏五项右键菜单在同一张图上互不干扰；');
 console.log('     菜单右下越界内翻、点遮罩 / 点项即收，定位与 R73 浮层一致。');
 console.log('  ⚠️ 真机步骤 R76-E：点第一项显示 EXIF 资料框（字段可读 / 无字段有兜底文案 / 可关闭）；');
 console.log('     点第二项强制单页、点第三项有下一张即左右并排；不选时保留既有竖图自动对开。');
@@ -10288,8 +10335,8 @@ check('② Index.ets：图标显隐取 viewHasExif、资料框取同一份 viewE
   INDEX77.includes('this.viewHasExif = e.hasExif;') &&
   INDEX77.includes('this.viewExifFields = e.exifFields;') &&
   INDEX77.includes('pmExifBadgeVisibleOf(this.viewHasExif,') &&
-  INDEX77.includes('pmExifEmptyOf(this.exifPanelFields.length)') &&
-  INDEX77.includes('ForEach(this.exifPanelFields, (f: PmExifField) =>') &&
+  PANELS.includes('pmExifEmptyOf(this.fields.length)') &&
+  PANELS.includes('ForEach(this.fields, (f: PmExifField) =>') &&
   INDEX77.includes('hasExif: pmExifPresentOf(') === false, true);
 
 console.log('--- 第七十七轮 ③：档案列表 adaptive column width（R77）---');
@@ -10352,7 +10399,7 @@ check('④ 版本 / 构建标记 / HDR / 三项 picture menu / 左栏五项 / �
   INDEX77.includes("const ESC_BUILD_TAG: string = 'R75';") === false &&
   INDEX77.includes('if (hbVisibleOf(this.viewIsHdr, this.viewPixelMap !== undefined, this.textMode))') &&
   INDEX.split('.dynamicRangeMode(').length - 1 === 3 &&
-  pmMenuOrderOkOf(pmItemsOf()) === true && pmItemCountOf() === 12 &&
+  pmMenuOrderOkOf(pmItemsOf()) === true && pmItemCountOf() === R310_SWITCH_COUNT &&
   FC_LABEL_REVEAL === '打开档案所在目录' && fcItemCountOf(FC_KIND_IMAGE) === 8 &&
   INDEX77.includes("import Want from '@ohos.app.ability.Want';") &&
   (INDEX77.match(/ctx\.startAbility\(/g) || []).length === 2 &&
@@ -10426,16 +10473,16 @@ check('② Index 四个 @State 动态宽 + refreshAdaptiveLayout 单点收口零
   (INDEX78.match(/this\.refreshAdaptiveLayout\(/g) || []).length === 7, true);
 
 console.log('--- 第七十八轮 ③：三个按钮仅图案标识、零文字标签 + 按下/未按下反馈（R78）---');
-check('③ SidebarView 三个按钮全部走 SideToolButton，且零文字标签',
-  (SIDEBAR78.match(/SideToolButton\(/g) || []).length === 5 &&
+check('③ R308：工具行只剩「返回上层 / 选择目录」两个文字按钮，三个排序图案按钮已移除',
+  R308_TOOLBAR(SIDEBAR78) &&
   SIDEBAR78.includes("ToolButton({ label: '往上层'") === false &&
   SIDEBAR78.includes("ToolButton({ label: '选择文件夹'") === false &&
   SIDEBAR78.includes('排序 ↑') === false &&
-  SIDEBAR78.includes('glyph: sortGlyphOf(SF_NAME)') &&
-  SIDEBAR78.includes('sub: sortArrowOf(this.nameAsc)') &&
-  SIDEBAR78.includes("glyph: '←', act: 'up'") &&
-  SIDEBAR78.includes("glyph: '▣', act: 'folder'") &&
-  SIDEBAR78.includes('active: this.sortField === SF_NAME'), true);
+  SIDEBAR78.includes('glyph: sortGlyphOf(SF_NAME)') === false &&
+  SIDEBAR78.includes("label: '返回上层', onAction: this.onAction") &&
+  SIDEBAR78.includes("label: '选择目录', onAction: this.onAction") &&
+  // 排序入口由固定表头承接（名称 / 大小 / 日期三列可点）。
+  SIDEBAR78.includes('sortHeaderTextOf(this.headerState(), SF_NAME)'), true);
 check('③ 原有功能 / 点击区域 / 位置逐字保留：act 三动作 + height(30) + padding + margin + layoutWeight',
   SIDE78_CODE.includes('.width(this.side)') &&
   SIDE78_CODE.includes('.height(this.side)') &&
@@ -10443,11 +10490,11 @@ check('③ 原有功能 / 点击区域 / 位置逐字保留：act 三动作 + he
   SIDE78_CODE.includes('.margin(3)') &&
   SIDE78_CODE.includes('.margin(3)') &&
   SIDE78_CODE.includes('.onClick(() => this.onAction(this.act))') &&
-  SIDEBAR78.includes("act: 'sortName'") && SIDEBAR78.includes("act: 'sortDate'") &&
-  SIDEBAR78.includes("act: 'sortSize'") && SIDEBAR78.includes("act: 'up'") &&
-  SIDEBAR78.includes("act: 'folder'") &&
-  // R119：三个排序按钮 + 往上层 + 选择文件夹 = 5 个。
-  (SIDEBAR78.match(/SideToolButton\(\{/g) || []).length === 5, true);
+  SIDEBAR78.includes("act: 'up'") && SIDEBAR78.includes("act: 'folder'") &&
+  SIDEBAR78.includes('sortHeaderActOf(SF_NAME)') && SIDEBAR78.includes('sortHeaderActOf(SF_DATE)') &&
+  SIDEBAR78.includes('sortHeaderActOf(SF_SIZE)') &&
+  // R307：三个排序图案按钮移除，工具行只剩 2 个文字按钮（动作码由表头纯函数产出）。
+  R308_TOOLBAR(SIDEBAR78), true);
 check('③ 按下 / 未按下两态清晰：down 瞬时 + active 持续，常态与旧 ToolButton 同色',
   SIDE78_CODE.includes('@State down: boolean = false;') &&
   SIDE78_CODE.includes('@Prop active: boolean = false;') &&
@@ -10494,7 +10541,7 @@ check('⑤ 版本恒定 1.0.7·7 / 构建标记 R79 / 旧标记 R78 与 R77 与 
 check('⑤ HDR 徽标 / picture menu 三项 / 左栏五项菜单 / 两级 Want / 放大镜左键零回归',
   INDEX78.includes('if (hbVisibleOf(this.viewIsHdr, this.viewPixelMap !== undefined, this.textMode))') &&
   INDEX78.split('.dynamicRangeMode(').length - 1 === 3 &&
-  pmMenuOrderOkOf(pmItemsOf()) === true && pmItemCountOf() === 12 &&
+  pmMenuOrderOkOf(pmItemsOf()) === true && pmItemCountOf() === R310_SWITCH_COUNT &&
   FC_LABEL_REVEAL === '打开档案所在目录' && fcItemCountOf(FC_KIND_IMAGE) === 8 &&
   (INDEX78.match(/ctx\.startAbility\(/g) || []).length === 2 &&
   loupeEnabledAfterLeftClick(false, true) === true, true);
@@ -10591,7 +10638,7 @@ check('③ 只读态防冻结闸门不动：RESTORE_PROBE_LIMIT / probeTakeOf / 
   INDEX79.includes('if (!bulkIoAllowed(this.restoreMode)) {') &&
   INDEX79.includes('if (this.restoreCancelled || !this.pageAlive || this.giveUpDone) {'), true);
 check('③ R78 三个图案按钮 + R77 HDR / picture menu / 左栏五项 / 放大镜左键零回归',
-  SIDEBAR.includes('glyph: sortGlyphOf(SF_NAME)') &&
+  R308_TOOLBAR(SIDEBAR) &&
   SIDEBAR.includes("glyph: '←', act: 'up'") &&
   SIDEBAR.includes("glyph: '▣', act: 'folder'") &&
   INDEX79.includes('if (hbVisibleOf(this.viewIsHdr, this.viewPixelMap !== undefined, this.textMode))') &&
@@ -10686,7 +10733,7 @@ check('③ 版本恒定 1.0.7·7 / 构建标记 R80 / 旧标记 R79 与 R78 已�
 check('③ R79 只读重列举 / R78 三图案按钮 / R77 HDR·adaptive / 左栏五项 / 放大镜左键零回归',
   INDEX80.includes('private async tryReadonlyRelist(base: string): Promise<void> {') &&
   INDEX80.includes('this.scheduleReadonlyRelist();') &&
-  SIDEBAR.includes('glyph: sortGlyphOf(SF_NAME)') &&
+  R308_TOOLBAR(SIDEBAR) &&
   INDEX80.includes('if (hbVisibleOf(this.viewIsHdr, this.viewPixelMap !== undefined, this.textMode))') &&
   INDEX80.split('.dynamicRangeMode(').length - 1 === 3 &&
   pmMenuOrderOkOf(pmItemsOf()) === true && fcItemCountOf(FC_KIND_IMAGE) === 8 &&
@@ -10756,7 +10803,7 @@ check('③ 版本恒定 1.0.7·7 / 构建标记 R82 / 旧标记 R81 与 R80 已�
 check('③ R80 栏宽 / R79 只读重列举 / R78 三图案按钮 / HDR / picture menu / 放大镜全未动',
   AC80_CODE.includes('const cap: number = acSidebarCapOf(rootW);') &&
   INDEX82.includes('private async tryReadonlyRelist(base: string): Promise<void> {') &&
-  SIDEBAR.includes('glyph: sortGlyphOf(SF_NAME)') &&
+  R308_TOOLBAR(SIDEBAR) &&
   INDEX82.includes('if (hbVisibleOf(this.viewIsHdr, this.viewPixelMap !== undefined, this.textMode))') &&
   INDEX82.split('.dynamicRangeMode(').length - 1 === 3 &&
   pmMenuOrderOkOf(pmItemsOf()) === true && fcItemCountOf(FC_KIND_IMAGE) === 8 &&
@@ -10809,7 +10856,7 @@ check('③ 版本恒定 1.0.7·7 / 构建标记 R83 / 旧标记 R82 与 R81 与 
   INDEX83.includes("const ESC_BUILD_TAG: string = 'R80';") === false &&
   /"versionCode":\s*7/.test(APP_JSON) && /"versionName":\s*"1\.0\.7"/.test(APP_JSON), true);
 check('③ 侧边栏其他内容不变：三图案按钮 / 排序码形态 / 列表 / 空态 / R82 全屏重适配全在',
-  SIDEBAR.includes('glyph: sortGlyphOf(SF_NAME)') &&
+  R308_TOOLBAR(SIDEBAR) &&
   SIDEBAR.includes("glyph: '←', act: 'up'") &&
   SIDEBAR.includes("glyph: '▣', act: 'folder'") &&
   SIDEBAR83.includes('List({ scroller: this.scroller, space: LIST_ROW_GAP_VP })') &&
@@ -10871,7 +10918,7 @@ check('③ 版本恒定 1.0.7·7 / 构建标记 R84 / 旧标记 R83 与 R82 已�
 check('③ R83 父路径（R94 随顶栏移除）/ R82 全屏重适配 / 三图案按钮 / HDR / picture menu / 放大镜全未动',
   INDEX84.includes('parentPathOf') === false &&
   INDEX84.includes('private armFullExitRefit(): void {') &&
-  SIDEBAR.includes('glyph: sortGlyphOf(SF_NAME)') &&
+  R308_TOOLBAR(SIDEBAR) &&
   INDEX84.includes('if (hbVisibleOf(this.viewIsHdr, this.viewPixelMap !== undefined, this.textMode))') &&
   INDEX84.split('.dynamicRangeMode(').length - 1 === 3 &&
   pmMenuOrderOkOf(pmItemsOf()) === true && fcItemCountOf(FC_KIND_IMAGE) === 8 &&
@@ -11514,7 +11561,7 @@ check('① 动作码与固定文案：pmSlide / 播放幻灯片（开关项不�
   PM_LABEL_SLIDE === '播放幻灯片' &&
   pmLabelOf(PM_ACT_SLIDE) === '播放幻灯片', true);
 check('① 菜单恒五项：① exif ② 并排 ③ 超分辨 ④ 幻灯片 ⑤ 全屏；开关态取真值',
-  pmItemCountOf() === 12 &&
+  pmItemCountOf() === R310_SWITCH_COUNT &&
   pmMenuOrderOkOf(pmItemsOf()) === true &&
   pmMenuOrderOkOf(pmItemsOf(true, true, true, false)) === true &&
   pmItemByAct(pmItemsOf(false), PM_ACT_SLIDE).act === PM_ACT_SLIDE &&
@@ -11858,7 +11905,8 @@ check('④ 推进前先 clearBlur()：低清模糊层不会混进交叉淡化',
   ADV97.indexOf('this.clearBlur();') < ADV97.indexOf('this.go(1);'), true);
 check('④ 幻灯片推进不复位缩放（新旧两层同 zoom，避免淡化中途尺寸跳变）',
   GO97.includes('if (!this.slideAdvancing) {') &&
-  /if \(!this\.slideAdvancing\) \{\s*this\.resetView\(\);\s*\}/.test(GO97), true);
+  // R303：非幻灯片切图改走 resetViewForTurn()（只复位数值，缩放预设跨图保持）。
+  /if \(!this\.slideAdvancing\) \{\s*this\.resetViewForTurn\(\);\s*\}/.test(GO97), true);
 check('④ 缓存淘汰保护扩到淡化中的两张（两处判据都补上，避免中途被 release → 花屏闪）',
   INDEX97.split('old.px === this.slideOutPx').length - 1 === 1 &&
   INDEX97.split('old.px === this.slideOutRightPx').length - 1 === 1 &&
@@ -11959,7 +12007,7 @@ console.log('  ⚠️ 真机步骤 R98-B（单张进入）：先点「单张预�
 console.log('  ⚠️ 真机步骤 R98-C（自动 + 竖图）：AUTO 下看竖图（自动对开）时开播 → 保持并排，不被压单张。');
 console.log('  ⚠️ 真机步骤 R98-D（从文本页进入）：打开 txt/源码预览后点「播放幻灯片」→ 自动退回图片视图并开始播放，');
 console.log('     不会出现「只在滚文字、画面不动」。');
-console.log('  ⚠️ 真机步骤 R98-E（单片单独用）：不开播时点「单张预览」/「左右并排预览」/「显示exif资料框」，');
+console.log('  ⚠️ 真机步骤 R98-E（单片单独用）：不开播时点「单张预览」/「左右并排预览」/「显示EXIF」，');
 console.log('     行为与 R97 完全一致。');
 
 
@@ -12264,9 +12312,8 @@ check('① Column 的第一个子节点就是三个图案按钮所在的那一�
     return firstRow > 0 && btn > firstRow && between.includes('SideToolButton') === false &&
       between.includes('Text(') === false;
   })(), true);
-check('① 三个图案按钮仍是三个（排序 / 往上层 / 选择文件夹），一个没少',
-  // R119：排序拆成三个按钮 → 三个排序 + 往上层 + 选择文件夹 = 5 个。
-  (SIDEBAR103.match(/SideToolButton\(\{/g) || []).length === 5, true);
+check('① R308：工具行只剩「返回上层 / 选择目录」两个文字按钮（排序图案按钮已移除）',
+  R308_TOOLBAR(SIDEBAR103), true);
 
 console.log('--- 第一百零三轮 ②：只动这一处，其余区域零改动 ---');
 check('② 按钮行自身样式逐字未改（三等分 / 6 边距 / 底部分隔线）',
@@ -12346,13 +12393,12 @@ const BTN105 = stripComments(SRC_FILES === undefined ? '' : readFileSync(
   new URL('../entry/src/main/ets/components/SideToolButton.ets', import.meta.url), 'utf8'));
 
 console.log('\n--- 第一百零五轮 ①：中间那枚按钮的图案是 ← ---');
-check('① 三个按钮顺序未变：排序 → 往上层（←）→ 选择文件夹',
+check('① R308 两个文字按钮顺序：返回上层 → 选择目录，且排序图案按钮已退场',
   (() => {
     const sb = SIDEBAR105;
-    const a = sb.indexOf('glyph: sortGlyphOf(SF_NAME)');
-    const b = sb.indexOf("glyph: '←', act: 'up'");
-    const c = sb.indexOf("glyph: '▣', act: 'folder'");
-    return a > 0 && b > a && c > b;
+    const a = sb.indexOf("label: '返回上层'");
+    const b = sb.indexOf("label: '选择目录'");
+    return a > 0 && b > a && sb.includes('glyph: sortGlyphOf(SF_NAME)') === false;
   })(), true);
 check('① 全工程再无 ⇧ 图案（旧图标彻底退场，不留第二套入口）',
   SIDEBAR105.includes("⇧") === false, true);
@@ -12368,8 +12414,9 @@ check('② 仍走同一组件与同一批属性：height(30) / padding(10) / mar
   BTN105.includes('.padding(0)') &&
   BTN105.includes('.margin(3)') && BTN105.includes('.borderRadius(6)') &&
   BTN105.includes('.margin(3)'), true);
-check('② 仍是纯图案（无文字标签）且点下去仍是 act=up → doAction(\'up\')',
-  SIDEBAR105.includes("SideToolButton({ glyph: '←', act: 'up', onAction: this.onAction })") &&
+check('② R308 返回按钮改为文字标签「返回上层」，act=up → doAction(\'up\') 不变',
+  SIDEBAR105.includes("SideToolButton({ glyph: '←', act: 'up', label: '返回上层', onAction: this.onAction })") &&
+  SIDEBAR105.includes("label: '选择目录'") &&
   SIDEBAR105.includes("onAction: (act: string): void => {") === false &&
   INDEX.includes("case 'up':"), true);
 check('② 状态反馈（按下 / 激活反色）仍由组件内部同一套逻辑提供，未因换图而改动',
@@ -12490,12 +12537,13 @@ const PM107 = stripComments(readFileSync(new URL('../entry/src/main/ets/common/P
 
 console.log('\n--- 第一百零七轮 ①：菜单结构 = 1 个动作 + 4 个滑动开关（单张预览已移除）---');
 check('① 恒 6 项：exif 动作 + 并排 / 超分辨 / 幻灯片 / 全屏 / 显示档案名五个开关（R134 起无适配方式行）',
-  pmItemCountOf() === 12 && pmMenuOrderOkOf(pmItemsOf()) === true &&
+  pmItemCountOf() === R310_SWITCH_COUNT && pmMenuOrderOkOf(pmItemsOf()) === true &&
   pmItemsOf()[0].sw === true && pmItemsOf()[1].sw === true &&
-  pmItemsOf().filter(i => !i.sw).length === 0 &&
-  pmItemsOf().filter(i => i.sw).length === 12 &&
-  pmItemsOf().length === 12 &&
-  pmSwitchActsOf().join('|') === 'pmExif|pmSpread|pmSr|pmSlide|pmFull|pmLoupe|pmName|pmFaceBox|pmFitW|pmFitH|pmFitAuto|pmFitOne', true);
+  // 2026-12-17（图案资料库）：末尾追加 1 个纯动作行（sw=false）⇒ 非开关 1 个、开关仍 12 个。
+  pmItemsOf().filter(i => !i.sw).length === 1 &&
+  pmItemsOf().filter(i => i.sw).length === R310_SWITCH_COUNT &&
+  pmItemsOf().length === R310_ITEM_COUNT &&
+  pmSwitchActsOf().join('|') === R310_SWITCH_ACTS, true);
 check('① 「单张预览」功能项已彻底移除：无动作码 / 无文案 / 无常量残留',
   PM107.includes('pmSingle') === false &&
   PM107.includes('单张预览') === false &&
@@ -12540,12 +12588,15 @@ check('② 拨开关不关菜单（要看得见状态变化）；只有动作行
   INDEX107.includes('private onPmRowTap(it: PmMenuItem): void {'), true);
 
 console.log('--- 第一百零七轮 ③：布局 / 触控目标 / 多屏自适应 ---');
-check('③ 行高 44vp（触控目标达 44）且开关可视 44×26、间距 12、左右内边距 10',
-  PM_MENU_ITEM_H === 44 && PM_SWITCH_W === 44 && PM_SWITCH_H === 26 &&
+check('③ R297 紧凑预设：行高 22vp（原 44 减半）且开关可视 44×13（原 26 减半）、间距 12、左右内边距 10',
+  PM_MENU_ITEM_H === 22 && PM_MENU_ITEM_H * 2 === 44 &&
+  PM_SWITCH_W === 44 && PM_SWITCH_H === 13 && PM_SWITCH_H * 2 === 26 &&
   PM_SWITCH_GAP === 12 && PM_MENU_PAD_H === 10 &&
-  PM_MENU_ITEM_H >= 44 && PM_MENU_ITEM_H > PM_SWITCH_H, true);
-check('③ 热区比可视更大：responseRegion 高度 = 整行高（60×44），移动端也点得中',
-  INDEX107.includes('.responseRegion({ x: -8, y: -9, width: PM_SWITCH_W + 16, height: PM_MENU_ITEM_H })'), true);
+  PM_MENU_TITLE_H === 24 && PM_MENU_PAD_V === 6 &&
+  PM_MENU_ITEM_H > PM_SWITCH_H, true);
+check('③ 热区随行高自适应：responseRegion 高度 = 整行高（60×22），上下对称扩 4.5',
+  INDEX107.includes('.responseRegion({ x: -8, y: -(PM_MENU_ITEM_H - PM_SWITCH_H) / 2, width: PM_SWITCH_W + 16, height: PM_MENU_ITEM_H })') &&
+  (PM_MENU_ITEM_H - PM_SWITCH_H) / 2 === 4.5, true);
 check('③ 菜单宽度随根容器自适应：窄屏收窄、下限 200、脏值退回 232',
   pmMenuWidthOf(1200) === PM_MENU_W && pmMenuWidthOf(360) === PM_MENU_W &&
   pmMenuWidthOf(240) === 224 && pmMenuWidthOf(200) === PM_MENU_W_MIN &&
@@ -12596,12 +12647,12 @@ check('⑤ 左栏五项菜单 / 放大镜 / EXIF 图标 / 幻灯片淡化全部�
   INDEX107.includes('if (pmExifBadgeVisibleOf(this.viewHasExif,') &&
   INDEX107.includes('this.slideOutOpacity = f.out;'), true);
 
-console.log('  ⚠️ 真机步骤 R107-A：右键相片 → 菜单 5 行：①「显示exif资料框」②③④⑤ 每行左边一个滑动开关、右边文字。');
+console.log('  ⚠️ 真机步骤 R107-A：右键相片 → 菜单 5 行：①「显示EXIF」②③④⑤ 每行左边一个滑动开关、右边文字。');
 console.log('  ⚠️ 真机步骤 R107-B：拨「左右并排预览」→ 有下一张即并排、关掉即单页；拨「超分辨模式」→');
 console.log('     关掉左上角 AI 标记消失并回原图、重开同一张会重算；拨「播放幻灯片」→ 立即开始/暂停。');
 console.log('  ⚠️ 真机步骤 R107-C：拨「全屏模式」→ 进/退全屏；四项开关拨动后菜单不关闭，滑块位移 + 轨道变色可见。');
 console.log('  ⚠️ 真机步骤 R107-D：Tab 键走到开关时整行有蓝色描边，空格/回车可切换；读屏播报「功能名 + 已开启/已关闭」。');
-console.log('  ⚠️ 真机步骤 R107-E：窗口拖到手机宽度（或移动端）→ 菜单不超出屏幕，开关仍好点（热区 60×44）。');
+console.log('  ⚠️ 真机步骤 R107-E：窗口拖到手机宽度（或移动端）→ 菜单不超出屏幕，开关仍好点（R297 起热区 60×22）。');
 
 
 // ==================================================================
@@ -12730,7 +12781,7 @@ check('⑥ 既有行为零回归：Ctrl+B 收起 / 三列自适应 / 左栏五�
   INDEX108.includes('this.listCollapsed = !this.listCollapsed;') &&
   INDEX108.includes('this.autoSizeW = acWidthSafeOf(a.sizeW, a.dateW);') &&
   fcItemCountOf(FC_KIND_IMAGE) === 8 &&
-  pmItemCountOf() === 12, true);
+  pmItemCountOf() === R310_SWITCH_COUNT, true);
 
 console.log('  ⚠️ 真机步骤 R108-A：左栏与预览之间那条 14vp 竖条，鼠标移上去变浅色；按住左右拖，左栏实时跟着变宽 / 变窄。');
 console.log('  ⚠️ 真机步骤 R108-B：往右拖到底 → 停在「预览区还剩 240vp 以上」的位置（1440 窗口约 720vp）；往左拖到底停在 140vp。');
@@ -12821,7 +12872,7 @@ check('⑤ 布局与样式未动：分隔条宽度仍 14vp、左栏宽度仍由 
   INDEX109.includes('const SPLIT_W: number = SPLIT_DIVIDER_W;') &&
   INDEX109.includes('.width(SPLIT_W)\n          .height(\'100%\')') &&
   SIDEBAR108.includes('.width(this.listCollapsed ? this.collapsedW : this.listW)') &&
-  pmItemCountOf() === 12 && fcItemCountOf(FC_KIND_IMAGE) === 8, true);
+  pmItemCountOf() === R310_SWITCH_COUNT && fcItemCountOf(FC_KIND_IMAGE) === 8, true);
 check('⑤ 版本恒定 1.0.7·7 / 构建标记 R109 / 旧标记 R108 已清',
   INDEX109.includes("const APP_VERSION: string = '1.0.7';") &&
   INDEX109.includes("const ESC_BUILD_TAG: string = 'R296';") &&
@@ -12911,7 +12962,7 @@ check('④ 版本恒定 1.0.7·7 / 构建标记 R110 / 旧标记 R109 已清',
 check('④ 既有布局与交互零回归：分隔条 14vp / 三列自适应 / 左栏五项菜单 / 相片菜单五开关',
   INDEX110.includes('const SPLIT_W: number = SPLIT_DIVIDER_W;') &&
   INDEX110.includes('this.autoSizeW = acWidthSafeOf(a.sizeW, a.dateW);') &&
-  fcItemCountOf(FC_KIND_IMAGE) === 8 && pmItemCountOf() === 12, true);
+  fcItemCountOf(FC_KIND_IMAGE) === 8 && pmItemCountOf() === R310_SWITCH_COUNT, true);
 
 console.log('  ⚠️ 真机步骤 R110-A：展开态把左栏拖窄到「档案名 + 大小 + 日期」放不下 → 大小 / 日期两列**自动消失**，宽度全给名称。');
 console.log('  ⚠️ 真机步骤 R110-B：继续拖窄 → 名称单行、末尾省略号截断；行高不变、列表不跳。拖宽回原宽度 → 两列自动回来。');
@@ -13115,7 +13166,7 @@ check('③ 边界一（按钮边缘）：点击区就是按钮可视框 12×40�
   INDEX115.includes('.width(SPLIT_W - 2)') &&
   INDEX115.includes('.height(40)') &&
   INDEX115.includes('.responseRegion({ x: -SPLIT') === false &&
-  INDEX115.includes('.responseRegion({ x: -8, y: -9') , true);
+  INDEX115.includes('.responseRegion({ x: -8, y: -(PM_MENU_ITEM_H - PM_SWITCH_H) / 2') , true);
 check('③ 边界二（拖动经过按钮）：手势捕获指针 + 拖动中闸门挡 click ⇒ 只拖动、不缩放、不中断',
   INDEX115.includes('this.onSplitGestureUpdate(event.offsetX);') &&
   INDEX115.includes('const w: number = splitDragWOf(this.splitStartW, offsetX, this.lastRootW);') &&
@@ -13405,7 +13456,7 @@ check('⑤ 三栏 / 条纹 / 悬停 / 点击 / 拖动 / 模式开关全部未动
   ARCHIVE118.includes('.bindPopup(this.showHover, {') &&
   ARCHIVE118.includes('ROW_STRIPE_EVEN') &&
   INDEX118.includes("const ESC_BUILD_TAG: string = 'R296';") &&
-  pmItemCountOf() === 12, true);
+  pmItemCountOf() === R310_SWITCH_COUNT, true);
 
 console.log('  ⚠️ 真机步骤 R118-A：目录行名称为黄色、可预览文字为蓝色、图片为灰色、不支持预览为默认色；任一行只能是一种颜色。');
 console.log('  ⚠️ 真机步骤 R118-B：把一个目录改名成 xxx.txt 之类的名字 → 仍然是黄色（目录判定优先）。');
@@ -13429,9 +13480,9 @@ check('① 按钮宽高都用同一个 side（1:1），默认 30；不再有 lay
   BTN119.includes('.height(this.side)') &&
   BTN119.includes('layoutWeight') === false &&
   BTN119.includes('flex') === false, true);
-check('① 五个按钮并排、居中；栏不够宽时横向滚动而不是压缩按钮',
-  (SIDEBAR119.match(/SideToolButton\(\{/g) || []).length === 5 &&
-  SIDEBAR119.includes('justifyContent(FlexAlign.Center)') &&
+check('① R308 两个文字按钮并排、靠左；栏不够宽时横向滚动而不是压缩按钮',
+  R308_TOOLBAR(SIDEBAR119) &&
+  SIDEBAR119.includes('justifyContent(FlexAlign.Start)') &&
   SIDEBAR119.includes("constraintSize({ minWidth: '100%' })") &&
   SIDEBAR119.includes('Scroll() {') &&
   SIDEBAR119.includes('scrollable(ScrollDirection.Horizontal)') &&
@@ -13442,10 +13493,12 @@ check('① 几何与视觉风格沿用原按钮：margin(3) / borderRadius(6) / 
   BTN119.includes("'#40507a'"), true);
 
 console.log('--- 第一百一十九轮 ②：三个排序按钮 + 每列独立方向 ---');
-check('② 三个独立按钮：图案分别是 名 / 日 / 大，act 分别是 sortName / sortDate / sortSize',
+check('② R307：三个排序图案按钮已移除，排序动作码改由表头纯函数产出',
   sortGlyphOf(SF_NAME) === '名' && sortGlyphOf(SF_DATE) === '日' && sortGlyphOf(SF_SIZE) === '大' &&
-  SIDEBAR119.includes("act: 'sortName'") && SIDEBAR119.includes("act: 'sortDate'") &&
-  SIDEBAR119.includes("act: 'sortSize'") &&
+  SIDEBAR119.includes("act: 'sortName'") === false && SIDEBAR119.includes("act: 'sortDate'") === false &&
+  SIDEBAR119.includes("act: 'sortSize'") === false &&
+  SIDEBAR119.includes('sortHeaderActOf(SF_NAME)') && SIDEBAR119.includes('sortHeaderActOf(SF_SIZE)') &&
+  SIDEBAR119.includes('sortHeaderActOf(SF_DATE)') &&
   SIDEBAR119.includes("act: 'sort'") === false, true);
 check('② 点别的列只切字段，三个方向都原样保留（互不影响）',
   (() => {
@@ -13469,12 +13522,14 @@ check('② 点当前列只翻它自己的方向，另外两个方向一个都不
     const b = sortAfterTapOf(a, SF_NAME);
     return b.nameAsc === false && b.dateAsc === false && b.sizeAsc === true;
   })(), true);
-check('② 方向反馈：箭头 ↑ / ↓ 就在同一个按钮里；active 高亮标出当前排序列',
+check('② R308 方向反馈：表头当前列显示 ↑ / ↓，状态行整行移除且不留空白',
   sortArrowOf(true) === '↑' && sortArrowOf(false) === '↓' &&
   sortActiveOf({ field: SF_DATE, nameAsc: true, dateAsc: true, sizeAsc: true }, SF_DATE) === true &&
   sortActiveOf({ field: SF_DATE, nameAsc: true, dateAsc: true, sizeAsc: true }, SF_SIZE) === false &&
-  SIDEBAR119.includes('sub: sortArrowOf(this.dateAsc)') &&
-  SIDEBAR119.includes('active: this.sortField === SF_DATE'), true);
+  SIDEBAR119.includes('sub: sortArrowOf(this.dateAsc)') === false &&
+  SIDEBAR119.includes('sortHeaderTextOf(this.headerState(), SF_NAME)') &&
+  SIDEBAR119.includes('Text(sortHeaderStatusOf(this.headerState()))') === false &&
+  SIDEBAR119.includes('.height(26)'), true);
 check('② 状态栏 / 读屏文案跟着字段与方向走',
   sortLabelOf(SF_NAME) === '档案名' && sortLabelOf(SF_DATE) === '日期' && sortLabelOf(SF_SIZE) === '大小' &&
   sortStatusOf({ field: SF_DATE, nameAsc: true, dateAsc: false, sizeAsc: true }) === '排序：日期 · 降序 ↓' &&
@@ -13512,7 +13567,7 @@ check('④ 列表 / 三栏 / 拖动 / 模式开关 / 菜单全部未动；版本
   ARCHIVE118.includes('if (!this.collapsed) {') &&
   INDEX119.includes('const SPLIT_DRAG_SLOP: number = 4;') &&
   INDEX119.includes('this.resetEnteredModeWidth();') &&
-  pmItemCountOf() === 12 &&
+  pmItemCountOf() === R310_SWITCH_COUNT &&
   INDEX119.includes("const ESC_BUILD_TAG: string = 'R296';"), true);
 
 console.log('  ⚠️ 真机步骤 R119-A：把左栏从最窄拖到很宽 → 顶部按钮始终是正方形，不变成细长条；整体仍居中。');
@@ -14061,10 +14116,10 @@ const MENU_UI129 = INDEX129.slice(INDEX129.indexOf('ForEach(this.pmMenuItems'),
 console.log('\n--- 第一百二十九轮 ①：菜单新增两项，原有五项零改动 ---');
 check('① 菜单恒 6 项：前五项顺序与语义一字未改，第 ⑥ 项是「显示档案名」开关',
   // R134 起菜单不再有「预览适配方式」文字行（下拉菜单已移除）。
-  pmItemCountOf() === 12 &&
+  pmItemCountOf() === R310_SWITCH_COUNT &&
   pmMenuOrderOkOf(pmItemsOf()) === true &&
   pmItemsOf().map(i => i.act).join('|') ===
-    'pmExif|pmSpread|pmSr|pmSlide|pmFull|pmLoupe|pmName|pmFaceBox|pmFitW|pmFitH|pmFitAuto|pmFitOne' &&
+    R310_ACTS &&
   pmItemByAct(pmItemsOf(), PM_ACT_NAME).kind === 'toggle', true);
 check('② 开关默认开 / 适配默认「按比例」；脏值一律回落（不崩、不越界）',
   pmSwitchDefaultOf(PM_ACT_NAME) === true &&
@@ -14080,12 +14135,13 @@ check('③ 三个选项文案带序号：1. 按比例适配 / 2. 适配高度 / 
 check('④ 菜单里不再出现「预览适配方式」文字（R134：该行已按用户要求删除）',
   pmItemsOf().every(i => i.label.indexOf('预览适配方式') < 0) &&
   pmItemsOf().every(i => i.act !== PM_ACT_FIT) &&
-  pmItemsOf(false, false, false, true, true, true, PM_FIT_HEIGHT).length === 12, true);
+  // 2026-12-17 图案资料库：12 开关 + 1 纯动作行 = 13 项。
+  pmItemsOf(false, false, false, true, true, true, PM_FIT_HEIGHT).length === R310_ITEM_COUNT, true);
 
 console.log('--- 第一百二十九轮 ②：接线（开关 / 选择器 → 预览立即生效）---');
 check('⑤ 显示档案名：@State showImageName 同时喂给菜单与名条渲染',
   INDEX129.includes('@State showImageName: boolean = true;') &&
-  INDEX129.includes('this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn,\n      this.faceBoxOn, this.zoomSel === PM_ACT_FITONE);') &&
+  INDEX129.includes('this.showImageName, this.fitMode, true, this.loupeEnabled, true, this.exifPanelOn,\n      this.faceBoxOn, this.zoomSel === PM_ACT_FITONE, this.gazeStatsOn);') &&
   INDEX129.includes('if (this.showImageName) {') &&
   /if \(this\.showImageName\) \{\s*\n\s*this\.spreadNameBar/.test(INDEX129), true);
 check('⑥ 开关处理写状态 + 状态栏反馈；不做影子状态（开关读 pmSwitchOnOf 真值）',
@@ -14101,7 +14157,7 @@ check('⑦ 选择器：下拉菜单与三项选项已在 R132 按要求整块移
   INDEX129.indexOf('pmFitDdX') < 0 &&
   INDEX129.indexOf('ForEach(this.pmFitDdOptions') < 0 &&
   INDEX129.indexOf('FIT_DD_') < 0 &&
-  INDEX129.includes('@State fitMode: number = PM_FIT_HEIGHT;'), true);
+  INDEX129.includes('@State fitMode: number = PM_FIT_CONTAIN;'), true);
 check('⑧ 预览按适配方式改尺寸 / 裁切：pageWFit* + previewObjectFit + 预览区 clip',
   // R130：框尺寸改由 common/PreviewFit 统一算（单页 paneBoxOf / 并排 spreadBoxOf），
   // previewObjectFit 恒 Contain（差异全部落在框上，避免 Cover 二次裁切）。
@@ -14231,7 +14287,7 @@ check('⑮ 菜单行结构回到「开关 / 动作」两种：picker 分支、�
   INDEX130.indexOf('pmRowIsPickerOf') < 0 &&
   /if \(it\.sw\) \{[\s\S]{0,3200}?\} else \{[\s\S]{0,200}?\}/.test(INDEX130), true);
 check('⑯ 适配能力本身零回归：fitMode 仍在、几何与文案仍由 PreviewFit 提供',
-  INDEX130.includes('@State fitMode: number = PM_FIT_HEIGHT;') &&
+  INDEX130.includes('@State fitMode: number = PM_FIT_CONTAIN;') &&
   // 下拉菜单移除后它唯一的状态栏调用点（onPmFitPick）一并删掉，因此 Index 不再引用 fitStatusOf；
   // 纯函数 fitStatusOf 保留在 common/PreviewFit 供后续入口复用（不参与本次 UI）。
   INDEX130.includes('private previewObjectFit(): ImageFit {') &&
@@ -14469,14 +14525,15 @@ const PM134 = stripComments(readFileSync(new URL('../entry/src/main/ets/common/P
 
 console.log('\n--- 第一百三十四轮 ①：相片菜单不再出现「预览适配方式」文字 ---');
 check('① 菜单恒 6 项，且任何一项的文案都不含「预览适配方式」/ 适配值',
-  pmItemCountOf() === 12 &&
+  pmItemCountOf() === R310_SWITCH_COUNT &&
   pmItemsOf().every(i => i.label.indexOf('预览适配方式') < 0) &&
   pmItemsOf().every(i => i.label.indexOf('按比例适配') < 0), true);
 check('② 菜单项动作码不再含 pmFit；pmItemsOf 的第 7 个参数不再产生任何行',
   pmItemsOf().map(i => i.act).join('|') ===
-    'pmExif|pmSpread|pmSr|pmSlide|pmFull|pmLoupe|pmName|pmFaceBox|pmFitW|pmFitH|pmFitAuto|pmFitOne' &&
+    R310_ACTS &&
   pmHasActOf(PM_ACT_FIT) === false &&
-  pmItemsOf(false, false, false, true, true, true, PM_FIT_WIDTH).length === 12, true);
+  // 2026-12-17 图案资料库：12 开关 + 1 纯动作行 = 13 项。
+  pmItemsOf(false, false, false, true, true, true, PM_FIT_WIDTH).length === R310_ITEM_COUNT, true);
 check('③ PictureMenu 里已无「预览适配方式：…」的拼接点（文案不再随适配值变化）',
   PM134.indexOf('PM_LABEL_FIT + ') < 0 &&
   PM134.indexOf("'：' + pmFitLabelOf") < 0, true);
@@ -14672,8 +14729,10 @@ check('⑧ Index：标签坐标与宽度统一由 nameSpotOf（→ labelSpotOf�
   INDEX136.includes('.width(this.nameSpotOf(side, w, halfMode).w)') &&
   INDEX136.includes('y: this.nameSpotOf(side, w, halfMode).y }') &&
   /position\(\{ x: SPREAD_NAME_INSET_MM, y: SPREAD_NAME_INSET_MM \}\)/.test(INDEX136) === false, true);
-check('⑨ Index：可见高度不足时整条标签 Hidden（不占位、不可点、不进无障碍树）',
-  INDEX136.includes('.visibility(labelFitsOf(this.pageH(halfMode), this.contHOf(halfMode),') &&
+check('⑨ Index：可见高度不足时整条标签 Hidden；R299 起单张不画右页名条，且高度判定减去画布原点',
+  INDEX136.includes('.visibility((side === 0 || halfMode) &&') &&
+  INDEX136.includes('labelFitsOf(this.pageH(halfMode), this.contHOf(halfMode),') &&
+  INDEX136.includes('this.nameSpotOf(side, w, halfMode).y - this.nameLayerYOf(halfMode))') &&
   INDEX136.includes('? Visibility.Visible : Visibility.Hidden)'), true);
 check('⑩ 不截事件 / 不参与命中：hitTestBehavior 仍是 Transparent（放大镜与右键菜单零影响）',
   INDEX136.includes('.hitTestBehavior(HitTestMode.Transparent)') &&
@@ -16827,7 +16886,7 @@ check('② 名条在 builder 内部现读状态：nameOnPageOf(pageUriNow(side))
   IDX216.includes('Text(this.nameOnPageOf(this.pageUriNow(side)))'), true);
 check('③ nameSpotOf 仍接收 side；R288 起宽度上限走可见区（maxLabelW=0），不再按估算宽提前折行',
   IDX216.includes('private nameSpotOf(side: number, pageW: number, half: boolean): LabelSpot {') &&
-  IDX216.includes('SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP, 0);'), true);
+  IDX216.includes('SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP, 0,'), true);
 check('④ 新增 pageUriNow：左页读 curItem、右页读 items[spreadB]（都是 @State 派生）',
   IDX216.includes('private pageUriNow(side: number): string {') &&
   IDX216.includes('const cur: ImageItem | undefined = this.curItem();') &&
@@ -17447,7 +17506,7 @@ check('⑦ setLoupeEnabled 是**设值**语义（不是 toggle，避免连点错
   IDX232.includes('private setLoupeEnabled(on: boolean): void {') &&
   IDX232.includes('if (this.loupeEnabled === on) {'), true);
 check('⑧ 两处 pmItemsOf 都传了 loupeEnabled + exifPanelOn',
-  (IDX232.match(/this\.showImageName, this\.fitMode, true, this\.loupeEnabled, true, this\.exifPanelOn,\n      this\.faceBoxOn, this\.zoomSel === PM_ACT_FITONE\)/g) || []).length === 2, true);
+  (IDX232.match(/this\.showImageName, this\.fitMode, true, this\.loupeEnabled, true, this\.exifPanelOn,\n      this\.faceBoxOn, this\.zoomSel === PM_ACT_FITONE, this\.gazeStatsOn\)/g) || []).length === 2, true);
 check('⑨ 版本 R232', IDX232.includes("const ESC_BUILD_TAG: string = 'R296';"), true);
 
 console.log('\n--- 第二百三十二轮 ④：逻辑实跑 ---');
@@ -19233,7 +19292,7 @@ check('④ 两条切图路径都同步清框（go 与 select）',
       IDX265.slice(gi, gEnd).includes('this.dropFaceForTurn(');
     const si = IDX265.indexOf('private select((');
     const sel = si >= 0 ? si : IDX265.indexOf('private select(');
-    const sEnd = IDX265.indexOf('this.resetView();', sel);
+    const sEnd = IDX265.indexOf('this.resetViewForTurn();', sel);
     const sOk = sel > 0 && sEnd > sel &&
       IDX265.slice(sel, sEnd).includes('this.dropFaceForTurn(');
     return gOk && sOk;
@@ -19584,7 +19643,7 @@ check('① 菜单不再有「批量超分本目录」（PM_ACT_BATCH / 标签 / 
   PM281.indexOf('PM_ACT_BATCH') < 0 && PM281.indexOf('批量超分本目录') < 0 &&
   IDX281.indexOf('PM_ACT_BATCH') < 0, true);
 check('② 菜单项数回到 8（2 动作 + 6 开关），pmMenuOrderOkOf 通过',
-  pmItemCountOf() === 12 && pmMenuOrderOkOf(pmItemsOf()) === true, true);
+  pmItemCountOf() === R310_SWITCH_COUNT && pmMenuOrderOkOf(pmItemsOf()) === true, true);
 check('③ applyItems 不再挂自动批量',
   (() => {
     const i = IDX281.indexOf('this.switchSrCacheDir(this.browseBase);');
@@ -19830,7 +19889,11 @@ check('① PM_ACT_PROBE / PM_LABEL_PROBE 已删除（无该入口）',
   PM287.indexOf('PM_ACT_PROBE') < 0 && PM287.indexOf('PM_LABEL_PROBE') < 0 &&
   PM287.indexOf('导出人脸检测图') < 0, true);
 check('② 菜单里不再有「导出人脸检测图」项（7 项全为开关）',
-  pmItemCountOf() === 12 && pmItemsOf().every(i => i.sw === true), true);
+  // 2026-12-17 图案资料库：1 个纯动作行，12 个开关。
+  pmItemCountOf() === R310_SWITCH_COUNT && pmItemsOf().filter(i => i.sw).length === R310_SWITCH_COUNT &&
+  pmItemsOf().filter(i => !i.sw).length === 1 &&
+  pmItemsOf().filter(i => !i.sw)[0].act === 'pmGazeLib' &&
+  pmItemsOf().filter(i => !i.sw)[0].label === '图案资料库', true);
 check('③ Index 里不再引用 PM_ACT_PROBE',
   IDX287.indexOf('PM_ACT_PROBE') < 0, true);
 
@@ -19839,7 +19902,7 @@ check('④ 菜单第一项是 EXIF，sw=true / kind=toggle',
   pmItemsOf()[0].act === PM_ACT_EXIF && pmItemsOf()[0].sw === true &&
   pmItemsOf()[0].kind === 'toggle', true);
 check('⑤ pmSwitchActsOf 含 EXIF',
-  pmSwitchActsOf().join('|') === 'pmExif|pmSpread|pmSr|pmSlide|pmFull|pmLoupe|pmName|pmFaceBox|pmFitW|pmFitH|pmFitAuto|pmFitOne', true);
+  pmSwitchActsOf().join('|') === R310_SWITCH_ACTS, true);
 check('⑥ pmItemsOf(exifOn=true) → EXIF checked=true；默认 false',
   pmItemByAct(pmItemsOf(false, false, false, true, true, true, PM_FIT_CONTAIN, true, false, true, true), PM_ACT_EXIF).checked === true &&
   pmItemByAct(pmItemsOf(), PM_ACT_EXIF).checked === false, true);
@@ -19859,7 +19922,7 @@ const IDX288 = stripComments(INDEX);
 
 console.log('\n--- 第二百八十八轮 ①：nameSpotOf 不再按估算宽提前折行 ---');
 check('① nameSpotOf 的 labelSpotOf 末参为 0（不限制，宽度交给可见区）',
-  IDX288.includes('SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP, 0);') &&
+  IDX288.includes('SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP, 0,') &&
   IDX288.indexOf('this.nameTextWOf(this.nameOnPageOf(this.pageUriNow(side)))') < 0, true);
 check('② 同一行优先：maxLines 仍 2、字号字号仍 11、描边仍 3（样式不变）',
   IDX288.includes('const SPREAD_NAME_FONT: number = 11;') &&
@@ -19868,7 +19931,7 @@ check('② 同一行优先：maxLines 仍 2、字号字号仍 11、描边仍 3�
 check('③ nameTextWOf / SPREAD_NAME_MAX_W_VP 保留（回归引用），但不再参与宽度计算',
   IDX288.includes('private nameTextWOf(name: string): number {') &&
   IDX288.includes('const SPREAD_NAME_MAX_W_VP: number = 220;') &&
-  IDX288.includes('SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP, 0);'), true);
+  IDX288.includes('SPREAD_NAME_INSET_MM, SPREAD_NAME_RIGHT_GAP, 0,'), true);
 check('④ 版本 R288', IDX288.includes("const ESC_BUILD_TAG: string = 'R296';"), true);
 
 console.log('\n--- 第二百八十八轮 ②：实跑（截图名）---');
@@ -19992,24 +20055,24 @@ console.log('\n--- 第二百九十轮 ③：时序实跑 ---');
 const IDX291 = stripComments(INDEX);
 const PM291 = stripComments(readFileSync(new URL('../entry/src/main/ets/common/PictureMenu.ts', import.meta.url), 'utf8'));
 
-console.log('\n--- 第二百九十轮 ①：菜单项「绿框」 ---');
-check('① PictureMenu 有 PM_ACT_FACEBOX / PM_LABEL_FACEBOX 且文案是「绿框」',
+console.log('\n--- 第二百九十轮 ①：菜单项「人脸识别」（R299 前叫「绿框」） ---');
+check('① PictureMenu 有 PM_ACT_FACEBOX / PM_LABEL_FACEBOX 且文案是「人脸识别」',
   PM291.includes("export const PM_ACT_FACEBOX: string = 'pmFaceBox';") &&
-  PM291.includes("export const PM_LABEL_FACEBOX: string = '绿框';"), true);
-check('② 菜单 8 项全开关，最后一项是「绿框」toggle',
-  pmItemCountOf() === 12 && pmMenuOrderOkOf(pmItemsOf()) === true &&
+  PM291.includes("export const PM_LABEL_FACEBOX: string = '人脸识别';"), true);
+check('② 菜单 8 项全开关，第 8 项是「人脸识别」toggle（动作码不变）',
+  pmItemCountOf() === R310_SWITCH_COUNT && pmMenuOrderOkOf(pmItemsOf()) === true &&
   pmItemsOf()[7].act === PM_ACT_FACEBOX && pmItemsOf()[7].sw === true &&
-  pmItemsOf()[7].kind === 'toggle' && pmItemsOf()[7].label === '绿框', true);
+  pmItemsOf()[7].kind === 'toggle' && pmItemsOf()[7].label === '人脸识别', true);
 check('③ pmSwitchActsOf 末尾是 pmFaceBox',
-  pmSwitchActsOf().join('|') === 'pmExif|pmSpread|pmSr|pmSlide|pmFull|pmLoupe|pmName|pmFaceBox|pmFitW|pmFitH|pmFitAuto|pmFitOne', true);
+  pmSwitchActsOf().join('|') === R310_SWITCH_ACTS, true);
 check('④ 默认关闭：pmSwitchDefaultOf(FACEBOX)=false；pmItemsOf(faceBoxOn=true) checked=true',
   pmSwitchDefaultOf(PM_ACT_FACEBOX) === false &&
   pmItemByAct(pmItemsOf(), PM_ACT_FACEBOX).checked === false &&
   pmItemByAct(pmItemsOf(false, false, false, true, true, true, PM_FIT_CONTAIN, true, false, true, false, true), PM_ACT_FACEBOX).checked === true, true);
-check('⑤ pmSwitchStatusOf 有绿框文案；pmLabelOf 有绿框',
-  pmSwitchStatusOf(PM_ACT_FACEBOX, true, 'R296').includes('绿框') &&
-  pmSwitchStatusOf(PM_ACT_FACEBOX, false, 'R296').includes('绿框') &&
-  pmLabelOf(PM_ACT_FACEBOX) === '绿框', true);
+check('⑤ pmSwitchStatusOf / pmLabelOf 文案同步为「人脸识别」（状态 / 持久化零回归）',
+  pmSwitchStatusOf(PM_ACT_FACEBOX, true, 'R296').includes('人脸识别') &&
+  pmSwitchStatusOf(PM_ACT_FACEBOX, false, 'R296').includes('人脸识别') &&
+  pmLabelOf(PM_ACT_FACEBOX) === '人脸识别', true);
 
 console.log('\n--- 第二百九十轮 ②：Index 接线 + 持久化 ---');
 check('⑥ @State faceBoxOn 默认 false；POS 键 uiFaceBox；putUiStateSync 写、restoreUiState 读（默认 false）',
@@ -20032,7 +20095,7 @@ check('⑧ faceBoxLayer / rightFaceBoxLayer 都受 faceBoxOn 控制（关闭时�
   IDX291.includes('if (this.faceBoxOn && rev >= 0 && this.faceBoxesFor(uri).length > 0) {') &&
   IDX291.includes('if (this.faceBoxOn && rev >= 0 && this.rightFaceBoxesFor(this.pageUriNow(1)).length > 0) {'), true);
 check('⑨ 两处 pmItemsOf 都传了 faceBoxOn；版本 R291',
-  (IDX291.match(/this\.faceBoxOn, this\.zoomSel === PM_ACT_FITONE\);/g) || []).length >= 2 &&
+  (IDX291.match(/this\.faceBoxOn, this\.zoomSel === PM_ACT_FITONE, this\.gazeStatsOn\);/g) || []).length >= 2 &&
   IDX291.includes("const ESC_BUILD_TAG: string = 'R296';"), true);
 
 // ==================================================================
@@ -20053,12 +20116,13 @@ check('① PictureMenu 有 4 个缩放选项动作码 / 文案：适配宽度 / 
   PM292.includes("export const PM_LABEL_FITAUTO: string = '自动适配';") &&
   PM292.includes("export const PM_LABEL_FITONE: string = '1:1缩放';"), true);
 check('② 菜单 12 项全开关，末尾 4 项是缩放选项（顺序：适配宽度/适配高度/自动适配/1:1缩放）',
-  pmItemCountOf() === 12 && pmMenuOrderOkOf(pmItemsOf()) === true &&
+  pmItemCountOf() === R310_SWITCH_COUNT && pmMenuOrderOkOf(pmItemsOf()) === true &&
   pmItemsOf()[8].act === PM_ACT_FITW && pmItemsOf()[8].label === '适配宽度' &&
   pmItemsOf()[9].act === PM_ACT_FITH && pmItemsOf()[9].label === '适配高度' &&
   pmItemsOf()[10].act === PM_ACT_FITAUTO && pmItemsOf()[10].label === '自动适配' &&
   pmItemsOf()[11].act === PM_ACT_FITONE && pmItemsOf()[11].label === '1:1缩放' &&
-  pmItemsOf().slice(8).every(i => i.sw === true && i.kind === 'toggle'), true);
+  // 2026-12-17 图案资料库：第 13 项是纯动作行 ⇒ 开关段只取 8..11。
+  pmItemsOf().slice(8, 12).every(i => i.sw === true && i.kind === 'toggle'), true);
 check('③ 互斥：同一时刻 4 个缩放选项中恰有 1 个 checked（fit 参数决定是哪个）',
   (() => {
     const cnt = (items) => items.filter(i => [PM_ACT_FITW, PM_ACT_FITH, PM_ACT_FITAUTO, PM_ACT_FITONE].includes(i.act) && i.checked).length;
@@ -20072,13 +20136,13 @@ check('③ 互斥：同一时刻 4 个缩放选项中恰有 1 个 checked（fit 
       cnt(o) === 1 && pmItemByAct(o, PM_ACT_FITONE).checked === true &&
       pmItemByAct(o, PM_ACT_FITH).checked === false && pmItemByAct(o, PM_ACT_FITW).checked === false;
   })(), true);
-check('④ 默认：pmSwitchDefaultOf 仅 FITH=true（沿用 fit to height 预设），其余 3 项 false；Index zoomSel 初值 = PM_ACT_FITH',
-  pmSwitchDefaultOf(PM_ACT_FITH) === true &&
-  pmSwitchDefaultOf(PM_ACT_FITW) === false && pmSwitchDefaultOf(PM_ACT_FITAUTO) === false &&
-  pmSwitchDefaultOf(PM_ACT_FITONE) === false &&
-  IDX292.includes('@State zoomSel: string = PM_ACT_FITH;'), true);
+check('④ ★ R299 默认对调：pmSwitchDefaultOf 仅 FITAUTO=true（适配高度关 / 自动适配开）；Index zoomSel 初值 = PM_ACT_FITAUTO',
+  pmSwitchDefaultOf(PM_ACT_FITAUTO) === true &&
+  pmSwitchDefaultOf(PM_ACT_FITH) === false &&
+  pmSwitchDefaultOf(PM_ACT_FITW) === false && pmSwitchDefaultOf(PM_ACT_FITONE) === false &&
+  IDX292.includes('@State zoomSel: string = PM_ACT_FITAUTO;'), true);
 check('⑤ pmSwitchActsOf 末尾 4 项是 pmFitW|pmFitH|pmFitAuto|pmFitOne；pmLabelOf / pmSwitchStatusOf 配套',
-  pmSwitchActsOf().join('|') === 'pmExif|pmSpread|pmSr|pmSlide|pmFull|pmLoupe|pmName|pmFaceBox|pmFitW|pmFitH|pmFitAuto|pmFitOne' &&
+  pmSwitchActsOf().join('|') === R310_SWITCH_ACTS &&
   pmLabelOf(PM_ACT_FITW) === '适配宽度' && pmLabelOf(PM_ACT_FITH) === '适配高度' &&
   pmLabelOf(PM_ACT_FITAUTO) === '自动适配' && pmLabelOf(PM_ACT_FITONE) === '1:1缩放' &&
   pmSwitchStatusOf(PM_ACT_FITW, true, 'R296').includes('适配宽度') &&
@@ -20116,7 +20180,7 @@ check('⑨ 缩放/复位路径 syncZoomSel：zoomBy / setZoomTo / zoomAt / pinch
   IDX292.includes('this.zoomSel = pmFitActOf(this.fitMode);') &&
   IDX292.includes('private syncZoomSel(): void {'), true);
 check('⑩ 两处 pmItemsOf 都传了 zoomSel === PM_ACT_FITONE（1:1 状态）',
-  (IDX292.match(/this\.faceBoxOn, this\.zoomSel === PM_ACT_FITONE\);/g) || []).length === 2, true);
+  (IDX292.match(/this\.faceBoxOn, this\.zoomSel === PM_ACT_FITONE, this\.gazeStatsOn\);/g) || []).length === 2, true);
 check('⑪ 单选同项重点：zoomRev++ + 缩选项 ForEach key 带 zoomRev（重建 Toggle，isOn 重新读回 zoomSel）',
   IDX292.includes('@State zoomRev: number = 0;') &&
   IDX292.includes('this.zoomRev++;') &&
@@ -20299,6 +20363,355 @@ console.log('\n--- 第二百九十六轮 ②：几何实跑（1:1 下框落点 =
   }
   check('任意 zoom（0.5/1/2/5/16）同 scale 均对齐', okAll, true);
 }
+
+// ==================================================================
+// 第二百九十七轮：右键菜单「自动适配」紧凑预设（R297）
+//   · 所有拨动开关的高度 26 → 13、界面行距（行高）44 → 22，恰为原来的一半；
+//   · 其他控件尺寸（菜单宽 / 标题高 / 内边距 / 开关宽 / 间距 / 字号）与交互逻辑零改动；
+//   · 热区随行高自适应，开关点击 / 状态切换 / 菜单操作接线逐字保留。
+// ==================================================================
+const IDX297 = stripComments(INDEX);
+console.log('\n--- 第二百九十七轮 ①：几何减半（拨动开关高度 / 界面行距）---');
+check('① 开关高度与行距恰为原来的一半，其余几何尺寸一字未改',
+  PM_SWITCH_H * 2 === 26 && PM_MENU_ITEM_H * 2 === 44 &&
+  PM_MENU_W === 232 && PM_MENU_TITLE_H === 24 && PM_MENU_PAD_V === 6 &&
+  PM_MENU_PAD_H === 10 && PM_MENU_EDGE_V === 8 && PM_SWITCH_W === 44 &&
+  PM_SWITCH_GAP === 12 && PM_MENU_W_MIN === 200 && PM_MENU_NAME_MAX === 28, true);
+check('② 13 项菜单总高 322vp（行距减半后，矮窗口自动适配），高度算法与裁剪同源',
+  pmItemsOf().length === R310_ITEM_COUNT && pmMenuHeightOf(R310_ITEM_COUNT) === R310_MENU_H &&
+  pmMenuHeightOf(R310_ITEM_COUNT) === pmMenuHeightOf(R310_ITEM_COUNT - 1) + PM_MENU_ITEM_H &&
+  IDX297.includes('const h: number = pmMenuHeightOf(items.length);') &&
+  IDX297.includes('const h: number = pmMenuHeightOf(rows);'), true);
+check('③ 热区高度恒等于行高、上下对称扩展，紧凑行距下不抢邻行点击',
+  IDX297.includes('y: -(PM_MENU_ITEM_H - PM_SWITCH_H) / 2, width: PM_SWITCH_W + 16, height: PM_MENU_ITEM_H') &&
+  (PM_MENU_ITEM_H - PM_SWITCH_H) / 2 === 4.5 &&
+  IDX297.includes('.height(PM_SWITCH_H)') && IDX297.includes('.height(PM_MENU_ITEM_H)'), true);
+
+console.log('--- 第二百九十七轮 ②：开关点击 / 状态切换 / 菜单操作零回归 ---');
+check('④ 开关本体 onChange → onPmSwitch；文字热区 onPmRowTap；两处不重叠不双触发',
+  IDX297.includes('.onChange((on: boolean) => {') &&
+  IDX297.includes('this.onPmSwitch(it.act, on);') &&
+  IDX297.includes('this.onPmRowTap(it);') &&
+  IDX297.includes('if (it.sw || !it.enabled) {') &&
+  pmSwitchDescOf(PM_ACT_FITAUTO, true) === '自动适配，当前已开启，按空格或回车切换', true);
+check('⑤ 12 个开关 + 1 个动作行，顺序 / 缩放 4 选 1 / 默认预设均不变',
+  pmSwitchActsOf().length === R310_SWITCH_COUNT && pmMenuOrderOkOf(pmItemsOf()) &&
+  pmItemsOf()[10].label === '自动适配' && pmItemsOf()[12].act === PM_ACT_GAZELIB &&
+  pmSwitchDefaultOf(PM_ACT_FITH) === false && pmSwitchDefaultOf(PM_ACT_FITAUTO) === true, true);
+check('⑥ 拨开关不关菜单；遮罩 / 动作行才收浮层；状态仍取 pmSwitchOnOf 实时真值',
+  IDX297.includes('Toggle({ type: ToggleType.Switch, isOn: this.pmSwitchOnOf(it.act) })') &&
+  IDX297.includes('private onPmSwitch(act: string, on: boolean): void {') &&
+  IDX297.includes('this.onPictureMenuAction(act);') &&
+  IDX297.includes('this.pmMenuOn = false;'), true);
+
+// ==================================================================
+// 第二百九十九轮：缩放默认态 / 名称固定 / 人脸识别 / EXIF 左下角（R299）
+// ==================================================================
+const IDX299 = stripComments(INDEX);
+
+console.log('\n--- 第二百九十九轮 ①：缩放单选组默认态对调 + 落盘恢复 ---');
+check('① 适配高度默认关 / 自动适配默认开：真值源、菜单 checked、fitMode 与 zoomSel 初值四处一致',
+  pmSwitchDefaultOf(PM_ACT_FITH) === false && pmSwitchDefaultOf(PM_ACT_FITAUTO) === true &&
+  pmItemByAct(pmItemsOf(), PM_ACT_FITAUTO).checked === true &&
+  pmItemByAct(pmItemsOf(), PM_ACT_FITH).checked === false &&
+  IDX299.includes('@State fitMode: number = PM_FIT_CONTAIN;') &&
+  IDX299.includes('@State zoomSel: string = PM_ACT_FITAUTO;'), true);
+check('② 用户拨动即存 + 重开恢复：uiZoomSel key / put / get / 变更即存 / 脏值护栏 / 动作码→fitMode',
+  IDX299.includes("export const POS_KEY_UI_ZOOM: string = 'uiZoomSel';") &&
+  IDX299.includes('store.putSync(POS_KEY_UI_ZOOM, this.zoomSel);') &&
+  IDX299.includes('store.getSync(POS_KEY_UI_ZOOM, PM_ACT_FITAUTO)') &&
+  (() => {
+    const i = IDX299.indexOf('private selectZoomMode(act: string): void {');
+    const seg = i >= 0 ? IDX299.slice(i, i + 1500) : '';
+    return seg.includes('this.saveUiStateNow();');
+  })() &&
+  pmZoomSelOf('bad') === PM_ACT_FITAUTO && pmZoomSelOf(PM_ACT_FITH) === PM_ACT_FITH &&
+  pmFitOfAct(PM_ACT_FITH) === PM_FIT_HEIGHT && pmFitOfAct(PM_ACT_FITAUTO) === PM_FIT_CONTAIN &&
+  pmFitOfAct(PM_ACT_FITONE) === -1, true);
+check('③ 恢复链把动作码翻译回 fitMode；1:1 挂起到首张上屏再补算 zoom',
+  IDX299.includes('const sel: string = pmZoomSelOf(z);') &&
+  IDX299.includes('const f: number = pmFitOfAct(sel);') &&
+  IDX299.includes('this.pendingFitOne = true;') &&
+  IDX299.includes('if (this.pendingFitOne) {') &&
+  IDX299.includes('this.zoom = f > 0 ? clamp(1 / f, MIN_SCALE, MAX_SCALE) : 1;'), true);
+
+console.log('\n--- 第二百九十九轮 ②：档案名固定在图片左上角、不随拖动 ---');
+check('④ labelSpotOf 原点参数：只平移 x/y、宽度不变；默认参数零回归（实跑）',
+  (() => {
+    const a = labelSpotOf(600, 800, 900, 900, 0.5, 12, 0);
+    const b = labelSpotOf(600, 800, 900, 900, 0.5, 12, 0, 120, -40);
+    return b.x === a.x + 120 && b.y === a.y - 40 && b.w === a.w &&
+      labelSpotOf(600, 800, 900, 900, 0.5, 12, 0, 0, 0).x === a.x;
+  })(), true);
+check('⑤ 名条挂预览区固定层：画布原点坐标不含 tx/ty/zoom/rot，平移层仍在内容层',
+  IDX299.includes('fixedNameLayer(half: boolean, rev: number) {') &&
+  IDX299.includes('this.fixedNameLayer(this.spreadB >= 0 && this.spreadB < this.items.length, this.cur);') &&
+  IDX299.includes('this.nameLayerXOf(side, half), this.nameLayerYOf(half));') &&
+  IDX299.includes('private nameLayerXOf(side: number, half: boolean): number {') &&
+  IDX299.includes('private nameLayerYOf(half: boolean): number {') &&
+  IDX299.includes('.translate({ x: this.tx, y: this.ty })') &&
+  (() => {
+    const i = IDX299.indexOf('private nameLayerXOf(');
+    const j = IDX299.indexOf('private nameLayerYOf(');
+    const seg = i >= 0 && j > i ? IDX299.slice(i, j + 260) : '';
+    return seg.includes('this.tx') === false && seg.includes('this.ty') === false &&
+      seg.includes('this.zoom') === false && seg.includes('this.rot') === false;
+  })(), true);
+
+console.log('\n--- 第二百九十九轮 ③：人脸识别 + EXIF 左下角白字黑底 ---');
+check('⑥ 菜单文字「人脸识别」：动作码 / 顺序 / 状态文案同步，功能与持久化零回归',
+  PM_LABEL_FACEBOX === '人脸识别' && pmItemsOf()[7].act === PM_ACT_FACEBOX &&
+  pmItemsOf()[7].label === '人脸识别' &&
+  pmSwitchStatusOf(PM_ACT_FACEBOX, true, 'R296').includes('人脸识别') &&
+  PM291.includes("export const PM_ACT_FACEBOX: string = 'pmFaceBox';"), true);
+check('⑦ EXIF 面板：左下角 + 白字纯黑底 + 无遮罩 + 空态 / 逐行字段 / zIndex 22 全在',
+  (() => {
+    const i = PANELS.indexOf('export struct ExifPanel {');
+    const seg = i >= 0 ? PANELS.slice(i) : '';
+    return seg.includes('.justifyContent(FlexAlign.End)') &&
+      seg.includes('.alignItems(HorizontalAlign.Start)') &&
+      seg.includes(".backgroundColor('#000000')") &&
+      (seg.match(/\.fontColor\('#ffffff'\)/g) || []).length >= 3 &&
+      seg.includes("backgroundColor('#99000000')") === false &&
+      seg.includes('pmExifEmptyOf(this.fields.length)') &&
+      seg.includes('Text(PM_EXIF_EMPTY)') &&
+      seg.includes('ForEach(this.fields, (f: PmExifField) =>') &&
+      seg.includes('.zIndex(22)') &&
+      seg.includes('.hitTestBehavior(HitTestMode.Transparent)');
+  })(), true);
+check('⑧ 切图实时同步：面板不因换图关闭、setViewMeta 刷新字段、只挂预览区固定层一次',
+  IDX299.includes('private syncExifPanelOf(uri: string, fields: Array<PmExifField>): void {') &&
+  IDX299.includes('this.syncExifPanelOf(e.uri, e.exifFields);') &&
+  IDX299.includes('this.exifPanelFields = [];') &&
+  IDX299.includes('this.exifPanelTitle = pmExifPanelTitleOf') &&
+  (IDX299.match(/this\.exifPanelLayer\(\);/g) || []).length === 1 &&
+  (() => {
+    const i = IDX299.indexOf('private showPreviewOf(idx: number): void {');
+    const j = IDX299.indexOf('private showDecoded(e: PreviewEntry): void {');
+    const seg = i >= 0 && j > i ? IDX299.slice(i, j) : '';
+    return seg.includes('this.exifPanelOn = false;') === false;
+  })(), true);
+
+// ==================================================================
+// 第三百零一轮：移除右键菜单「自动适应」，仅保留「自动适配」（R301）
+//   · 动作码 / 菜单项 / 点击分发 / 状态 / 持久化 key / 几何覆盖 / 文案全部清干净；
+//   · 「自动适配」（PM_ACT_FITAUTO，缩放单选组之一）的默认态、几何、落盘恢复零回归。
+// ==================================================================
+const IDX301 = stripComments(INDEX);
+const PM301 = stripComments(readFileSync(new URL('../entry/src/main/ets/common/PictureMenu.ts', import.meta.url), 'utf8'));
+const PF301 = stripComments(readFileSync(new URL('../entry/src/main/ets/common/PreviewFit.ts', import.meta.url), 'utf8'));
+const SRC301 = PM301 + PF301 + IDX301;
+
+console.log('\n--- 第三百零一轮 ①：「自动适应」彻底移除 ---');
+check('① 无任何残留：动作码 / 菜单项 / 文案 / 默认态 / 状态文案 / 读屏 / 源码引用',
+  pmHasActOf('pmAutoFit') === false &&
+  pmItemsOf().every(i => i.act !== 'pmAutoFit' && i.label !== '自动适应') &&
+  pmLabelOf('pmAutoFit') === '' &&
+  pmSwitchStatusOf('pmAutoFit', true, 'R301') === '' &&
+  pmSwitchStatusOf('pmAutoFit', false, 'R301') === '' &&
+  pmSwitchDescOf('pmAutoFit', true) === '' &&
+  pmSwitchDefaultOf('pmAutoFit') === false &&
+  /PM_ACT_AUTOFIT|PM_LABEL_AUTOFIT|autoFitOn|POS_KEY_UI_AUTOFIT|setAutoFit|forceContain|uiAutoFit|自动适应/.test(SRC301) === false, true);
+check('② 菜单回到 12 开关 + 1 动作行 = 13 项；顺序判据与两处快照调用尾参同步',
+  pmItemCountOf() === R310_SWITCH_COUNT && pmItemsOf().length === R310_ITEM_COUNT &&
+  pmItemsOf().filter(i => i.sw).length === R310_SWITCH_COUNT &&
+  pmMenuOrderOkOf(pmItemsOf()) === true &&
+  pmItemsOf()[11].act === PM_ACT_FITONE && pmItemsOf()[12].act === PM_ACT_GAZELIB &&
+  (IDX301.match(/this\.faceBoxOn, this\.zoomSel === PM_ACT_FITONE, this\.gazeStatsOn\);/g) || []).length === 2 &&
+  pmMenuHeightOf(R310_ITEM_COUNT) === R310_MENU_H, true);
+
+console.log('\n--- 第三百零一轮 ②：保留的「自动适配」行为零回归 ---');
+check('③ 自动适配：动作码 / 文案 / 默认开 / 菜单 checked / 状态文案 / 读屏 / 脏值护栏',
+  PM_LABEL_FITAUTO === '自动适配' && pmLabelOf(PM_ACT_FITAUTO) === '自动适配' &&
+  pmSwitchDefaultOf(PM_ACT_FITAUTO) === true &&
+  pmItemByAct(pmItemsOf(), PM_ACT_FITAUTO).checked === true &&
+  pmItemByAct(pmItemsOf(), PM_ACT_FITAUTO).sw === true &&
+  pmSwitchStatusOf(PM_ACT_FITAUTO, true, 'R301').includes('整张图片完整显示') &&
+  pmSwitchDescOf(PM_ACT_FITAUTO, true) === '自动适配，当前已开启，按空格或回车切换' &&
+  pmZoomSelOf('bad') === PM_ACT_FITAUTO && pmFitOfAct(PM_ACT_FITAUTO) === PM_FIT_CONTAIN, true);
+check('④ 几何零回归：CONTAIN 顶满一边且完整不溢出；spreadBoxOf 回到 5 参既有判据',
+  (() => {
+    const tw = 1200, th = 800;
+    const wide = paneBoxOf(PM_FIT_CONTAIN, tw, th, 2);
+    const tall = paneBoxOf(PM_FIT_CONTAIN, tw, th, 0.5);
+    return wide.w === tw && wide.h === 600 && tall.w === 400 && tall.h === th &&
+      Math.abs(wide.w / wide.h - 2) < 1e-9 && Math.abs(tall.w / tall.h - 0.5) < 1e-9 &&
+      spreadBoxOf.length === 5 && portraitPairOf(0.6, 0.6) === true &&
+      spreadBoxOf(PM_FIT_CONTAIN, tw, th, 0.6, 0.6).h > th &&
+      spreadBoxOf(PM_FIT_HEIGHT, tw, th, 1, 1).h === th &&
+      PF301.indexOf('forceContain') < 0;
+  })(), true);
+check('⑤ 接线与持久化不变：fitMode 直传几何、uiZoomSel 仍落盘恢复、无覆盖分支',
+  IDX301.includes('return paneBoxOf(this.fitMode, this.frameW(), this.frameH(), this.paneAspectOf(pane));') &&
+  IDX301.includes('return spreadBoxOf(this.fitMode, this.frameW(), this.frameH(),') &&
+  IDX301.includes("export const POS_KEY_UI_ZOOM: string = 'uiZoomSel';") &&
+  IDX301.includes('store.putSync(POS_KEY_UI_ZOOM, this.zoomSel);') &&
+  IDX301.includes('store.getSync(POS_KEY_UI_ZOOM, PM_ACT_FITAUTO)') &&
+  IDX301.includes('this.setAutoFit(') === false &&
+  IDX301.includes('const fit: number = this.autoFitOn') === false, true);
+
+// ==================================================================
+// 第三百零二轮：菜单文案「显示EXIF」+ 滚动切图 EXIF 资料框实时刷新（R302）
+//   · 根因：EXIF 标签固定 8 个，切图往往只有 value 变；ForEach 以 f.label 为 key
+//     会复用同 key 行组件 ⇒ 资料框仍显示上一张的数值。
+//   · 修复：key 带 value；切图统一落点即时刷新 + 解码落地二次刷新 + uri 归属校验。
+// ==================================================================
+const IDX302 = stripComments(INDEX);
+
+console.log('\n--- 第三百零二轮 ①：菜单文案改为「显示EXIF」---');
+check('① 文案真值源 / 菜单项 / pmLabelOf / 读屏描述三项一致，旧文案零残留',
+  PM_LABEL_EXIF === '显示EXIF' &&
+  pmItemByAct(pmItemsOf(), PM_ACT_EXIF).label === '显示EXIF' &&
+  pmLabelOf(PM_ACT_EXIF) === '显示EXIF' &&
+  pmSwitchDescOf(PM_ACT_EXIF, true) === '显示EXIF，当前已开启，按空格或回车切换' &&
+  pmItemsOf().map(i => i.label).join('|') ===
+    R310_LABELS &&
+  PM291.indexOf('显示exif资料框') < 0 && IDX302.indexOf('显示exif资料框') < 0, true);
+check('② 只改菜单文案：状态栏文案 / 默认态 / 菜单结构 / 开关真值全部不变',
+  pmSwitchStatusOf(PM_ACT_EXIF, true, 'R296') === 'EXIF 资料框：已显示 · R296' &&
+  pmSwitchStatusOf(PM_ACT_EXIF, false, 'R296') === 'EXIF 资料框：已隐藏 · R296' &&
+  pmSwitchDefaultOf(PM_ACT_EXIF) === false &&
+  pmItemByAct(pmItemsOf(), PM_ACT_EXIF).checked === false &&
+  pmItemByAct(pmItemsOf(), PM_ACT_EXIF).sw === true &&
+  pmItemsOf().length === R310_ITEM_COUNT && pmMenuOrderOkOf(pmItemsOf()) === true, true);
+
+console.log('\n--- 第三百零二轮 ②：资料框字段随图刷新 ---');
+check('③ ForEach key 带 value：同标签不同值必换 key（逻辑实跑复现并验证修复）',
+  PANELS.includes("(f: PmExifField) => f.label + '#' + f.value") &&
+  PANELS.indexOf('}, (f: PmExifField) => f.label)') < 0 &&
+  (() => {
+    const a = PM_EXIF_LABELS.map((l, i) => pmExifFieldOf(l,
+      ['2020:01:01 10:00:00', '1/125', 'f/2.8', '100', '50mm', 'Canon', 'EOS R6', 'Auto'][i]));
+    const b = PM_EXIF_LABELS.map((l, i) => pmExifFieldOf(l,
+      ['2021:06:06 11:00:00', '1/250', 'f/4', '400', '85mm', 'Nikon', 'Z7', 'Manual'][i]));
+    const oldA = a.map(f => f.label).join('|');
+    const oldB = b.map(f => f.label).join('|');
+    const newA = a.map(f => f.label + '#' + f.value).join('|');
+    const newB = b.map(f => f.label + '#' + f.value).join('|');
+    // 旧 key 完全相同（ForEach 复用 ⇒ bug），新 key 完全不同（逐行重建 ⇒ 修复）
+    return a.every(f => pmExifFieldWantedOf(f)) && b.every(f => pmExifFieldWantedOf(f)) &&
+      oldA === oldB && newA !== newB;
+  })(), true);
+check('④ 双保险同步链：切图统一落点 + 只读分支 + 解码落地；归属校验防旧回调覆盖',
+  IDX302.includes('private refreshExifPanelNow(): void {') &&
+  IDX302.includes('this.syncExifPanelOf(e.uri, e.exifFields);') &&
+  (IDX302.match(/this\.refreshExifPanelNow\(\);/g) || []).length === 2 &&
+  IDX302.includes('if (uri !== curUri) {') &&
+  IDX302.includes('this.exifPanelFields = fields.length > 0 ? fields : this.exifFieldsAt(this.cur);') &&
+  (() => {
+    const i = IDX302.indexOf('private showPreviewOf(idx: number): void {');
+    const seg = i >= 0 ? IDX302.slice(i, i + 2600) : '';
+    return seg.includes('this.refreshExifPanelNow();') && seg.includes('this.exifPanelFields = [];');
+  })(), true);
+check('⑤ 显示 / 隐藏交互与浮层属性零回归（开关仍唯一入口、切图不弹也不关面板）',
+  IDX302.includes('this.exifPanelOn = true;') && IDX302.includes('this.exifPanelOn = false;') &&
+  (IDX302.match(/this\.exifPanelLayer\(\);/g) || []).length === 1 &&
+  IDX302.includes('this.exifPanelFields = this.exifFieldsAt(idx);') &&
+  PANELS.includes(".backgroundColor('#000000')") &&
+  PANELS.includes('.justifyContent(FlexAlign.End)') &&
+  PANELS.includes('.alignItems(HorizontalAlign.Start)') &&
+  PANELS.includes('.hitTestBehavior(HitTestMode.Transparent)') &&
+  (() => {
+    const i = IDX302.indexOf('private showPreviewOf(idx: number): void {');
+    const j = IDX302.indexOf('private showDecoded(e: PreviewEntry): void {');
+    const seg = i >= 0 && j > i ? IDX302.slice(i, j) : '';
+    return seg.includes('this.exifPanelOn = false;') === false &&
+      seg.includes('this.exifPanelOn = true;') === false;
+  })(), true);
+
+// ==================================================================
+// 第三百零三轮：缩放预设跨图保持（R303）
+//   · 根因：go()/select() 切图走 resetView()，末尾 `zoomSel = pmFitActOf(fitMode)`
+//     把「1:1缩放」打回 fitMode 对应项（通常「自动适配」），zoom 也一并置 1。
+//   · 修复：新增切图专用 resetViewForTurn()，只复位数值、不动 zoomSel；
+//     1:1 倍率挂起 pendingFitOne，由 setViewMeta 按新图尺寸补算，继续生效。
+// ==================================================================
+const IDX303 = stripComments(INDEX);
+
+console.log('\n--- 第三百零三轮 ①：切图不再改写缩放预设 ---');
+check('① 切图两条路径都改走 resetViewForTurn()，段内零 resetView() 残留',
+  (() => {
+    const gi = IDX303.indexOf('private go(delta: number): void {');
+    const si = IDX303.indexOf('private select(idx: number): void {');
+    const w = IDX303.indexOf('private onWheel(', gi);
+    const gSeg = gi >= 0 && w > gi ? IDX303.slice(gi, w) : '';
+    const sSeg = si >= 0 && gi > si ? IDX303.slice(si, gi) : '';
+    return gSeg.includes('this.resetViewForTurn();') && sSeg.includes('this.resetViewForTurn();') &&
+      gSeg.includes('this.resetView();') === false && sSeg.includes('this.resetView();') === false;
+  })(), true);
+check('② 新收口只复位数值（zoom/tx/ty/rot/flip）、绝不写 zoomSel；旧 resetView 仍保留 4 处',
+  (() => {
+    const i = IDX303.indexOf('private resetViewForTurn(): void {');
+    const j = IDX303.indexOf('private fitToWindow(): void {');
+    const seg = i >= 0 && j > i ? IDX303.slice(i, j) : '';
+    return i >= 0 && seg.includes('this.zoom = 1;') && seg.includes('this.tx = 0;') &&
+      seg.includes('this.ty = 0;') && seg.includes('this.rot = 0;') &&
+      seg.includes('this.flipH = false;') && seg.includes('this.flipV = false;') &&
+      !/this\.zoomSel\s*=\s*[^=]/.test(seg) &&   // 不赋值（=== 判等不算）
+      seg.includes('if (this.zoomSel === PM_ACT_FITONE) {') === true;
+  })() &&
+  (IDX303.match(/this\.resetView\(\);/g) || []).length === 4 &&
+  IDX303.includes('case KeyCode.KEYCODE_0:'), true);
+
+console.log('\n--- 第三百零三轮 ②：1:1 在新图上继续生效 + 持久化记忆 ---');
+check('③ 1:1 补算链完整：切图挂起 → 解码落地按新图尺寸补算；用户手动更改优先清挂起',
+  (IDX303.match(/this\.pendingFitOne = true;/g) || []).length === 2 &&
+  IDX303.includes('if (this.pendingFitOne) {') &&
+  IDX303.includes('this.zoom = f > 0 ? clamp(1 / f, MIN_SCALE, MAX_SCALE) : 1;') &&
+  IDX303.includes('this.syncExifPanelOf(e.uri, e.exifFields);') &&
+  (() => {
+    const i = IDX303.indexOf('private selectZoomMode(act: string): void {');
+    const seg = i >= 0 ? IDX303.slice(i, i + 1600) : '';
+    return seg.includes('this.pendingFitOne = false;') &&
+      seg.indexOf('this.pendingFitOne = false;') < seg.indexOf('this.zoomSel = act;') &&
+      seg.includes('this.saveUiStateNow();');
+  })(), true);
+check('④ 持久化记忆零回归：uiZoomSel 变更即存 / 重开恢复 / 脏值护栏 / 菜单真值仍读 zoomSel',
+  IDX303.includes("export const POS_KEY_UI_ZOOM: string = 'uiZoomSel';") &&
+  IDX303.includes('store.putSync(POS_KEY_UI_ZOOM, this.zoomSel);') &&
+  IDX303.includes('store.getSync(POS_KEY_UI_ZOOM, PM_ACT_FITAUTO)') &&
+  IDX303.includes('const sel: string = pmZoomSelOf(z);') &&
+  IDX303.includes('const f: number = pmFitOfAct(sel);') &&
+  pmZoomSelOf(PM_ACT_FITONE) === PM_ACT_FITONE && pmZoomSelOf('bad') === PM_ACT_FITAUTO &&
+  pmFitOfAct(PM_ACT_FITONE) === -1 && pmFitActOf(PM_FIT_CONTAIN) === PM_ACT_FITAUTO &&
+  (IDX303.match(/this\.faceBoxOn, this\.zoomSel === PM_ACT_FITONE, this\.gazeStatsOn\);/g) || []).length === 2 &&
+  (() => {
+    const i = IDX303.indexOf('private pmSwitchOnOf(act: string): boolean {');
+    const seg = i >= 0 ? IDX303.slice(i, i + 1800) : '';
+    return seg.includes('return this.zoomSel === act;');
+  })(), true);
+check('⑤ 状态机实跑：选 1:1 → 连翻 3 张仍是 1:1 且倍率按各图重算 → 手动改才变成自动适配',
+  (() => {
+    // 与 Index 同口径：fitFactor = min(boxW/imgW, boxH/imgH)，1:1 时 zoom = 1/fitFactor
+    const tw = 1200, th = 800;
+    const factorOf = (w, h) => Math.min(tw / w, th / h);
+    const imgs = [[4000, 3000], [800, 1200], [1600, 900]];
+    let sel = pmZoomSelOf(PM_ACT_FITONE);   // 用户从菜单选「1:1缩放」并落盘
+    const seen = [];
+    for (const [w, h] of imgs) {
+      // resetViewForTurn：数值复位、sel 不变；sel===FITONE ⇒ 挂起，setViewMeta 落地补算
+      let zoom = 1;
+      let pending = sel === PM_ACT_FITONE;
+      if (pending) {
+        zoom = 1 / factorOf(w, h);
+        pending = false;
+      }
+      seen.push([sel, zoom, zoom * factorOf(w, h)]);
+    }
+    // 手动改「自动适配」才是唯一能改变 sel 的动作
+    sel = pmZoomSelOf(PM_ACT_FITAUTO);
+    return seen.every(([s, z, k]) => s === PM_ACT_FITONE && Math.abs(k - 1) < 1e-9) &&
+      seen[0][1] !== seen[1][1] && seen[1][1] !== seen[2][1] &&
+      sel === PM_ACT_FITAUTO && pmFitOfAct(sel) === PM_FIT_CONTAIN;
+  })(), true);
+check('⑥ 零回归护栏：幻灯片推进不复位、EXIF 刷新链、菜单 13 项 / 文案 / 高度、EXIF 面板仍固定',
+  IDX303.includes('if (!this.slideAdvancing) {') &&
+  (IDX303.match(/this\.refreshExifPanelNow\(\);/g) || []).length === 2 &&
+  IDX303.includes('if (uri !== curUri) {') &&
+  pmItemsOf().length === R310_ITEM_COUNT && pmMenuOrderOkOf(pmItemsOf()) === true &&
+  pmItemByAct(pmItemsOf(), PM_ACT_EXIF).label === '显示EXIF' &&
+  pmMenuHeightOf(R310_ITEM_COUNT) === R310_MENU_H &&
+  PANELS.includes("(f: PmExifField) => f.label + '#' + f.value"), true);
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`);
 if (fail > 0) {

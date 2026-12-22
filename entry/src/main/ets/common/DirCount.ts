@@ -50,7 +50,24 @@ export const DC_TICK_CAP_MS: number = 3000;
 // 空闲触发与扫描预算：只在应用空闲时动手，一次心跳最多解几个目录
 // --------------------------------------------------------------------
 export const DC_IDLE_MS: number = 1500;      // 最后一次用户输入后的空闲阈值
-export const DC_SCAN_PER_TICK: number = 2;  // 每次心跳最多扫 2 个目录（全异步）
+/** R316：**自动扫描的最长忍耐**。旧规则「距最后一次用户输入 >= DC_IDLE_MS 才扫」
+ *  在 PC 上永远不成立：根容器的 onMouse 对每个 MouseMove 都 markUserActive()，
+ *  1.5 秒静默窗口在任何移动鼠标的会话里都凑不齐（模拟：60 秒内 20 次心跳 0 次放行）。
+ *  于是「自动扫描」等于不存在，左栏几十个目录长期停在「…」。
+ *  现在改成两级：
+ *    · 静默达标（>= DC_IDLE_MS）→ 立刻扫（用户停手就动手，最跟手）；
+ *    · 距上次成功扫描 >= DC_AUTO_SCAN_MAX_MS（默认 4 秒）→ **强制放行一次**，
+ *      无视鼠标移动 —— 周期扫描是后台低优先级 IO（每批最多 8 个目录、2 并发、
+ *      真异步 listFile），绝不允许被鼠标悬停这种无意义事件无限期饿死。 */
+export const DC_AUTO_SCAN_MAX_MS: number = 4000;
+/** R316：输入打点的最小间隔。onRootMouse 对每个 MouseMove 都调 markUserActive()，
+ *  鼠标在 2in1 上 60~120Hz 移动 ⇒ 每秒刷新几十次时间戳，空洞毫无意义还把
+ *  「用户是否活跃」判据搅成永久活跃（超分队列的让路同样被拖住）。
+ *  500ms 内重复打点直接忽略：既保留「真在操作就让路」的语义，又不会被悬停淹没。 */
+export const DC_INPUT_MARK_MIN_MS: number = 500;
+/** R314：一次心跳最多登记 8 个目录（旧值 2 + 3 秒心跳 ⇒ 20 个目录排队 30 秒）。
+ *  批次由 DCS_PARALLEL 个 worker 有限并发消费，绝不把整层一次性推给磁盘。 */
+export const DC_SCAN_PER_TICK: number = 8;
 export const DC_SCAN_TIMEOUT_MS: number = 4000; // 单次扫描挂起兜底，超时按失败处理
 export const DC_CACHE_MAX: number = 256;     // 会话内缓存 LRU 上限
 export const DC_ENTRY_CAP: number = 4000;    // 单目录计数封顶，防御异常大目录
@@ -135,6 +152,39 @@ export function dcAppIdleOf(folderBusy: boolean, playing: boolean,
 export function dcScanActionOf(idleOk: boolean, scanBusy: boolean,
   needRescan: boolean): number {
   return (idleOk && !scanBusy && needRescan) ? DC_SCAN_GO : DC_SCAN_SKIP;
+}
+
+/** R316：自动扫描到期判定（解决「鼠标一直动 ⇒ 永不空闲 ⇒ 永不扫描」）。
+ *  · 静默达标（idle=true）→ 到期，立刻扫（用户停手就拿结果，最跟手）；
+ *  · 否则看「距上次扫描的时间」：>= 忍耐上限 → 到期，强制放行一轮；
+ *  · 从未扫过（lastScanAt<=0）且时间戳干净 → 到期（首次进目录就该出数字）；
+ *  · 时间脏值（NaN / 回拨）→ 到期（宁可扫一次，也不让脏时间把扫描锁死）。
+ *  lastScanAt 由调用方在「批次启动」时写入 Date.now()，扫描失败也照样写，
+ *  避免某个慢目录把强制放行节拍打成死循环。 */
+export function dcAutoScanDueOf(idle: boolean, lastScanAt: number, now: number,
+  maxWaitMs: number): boolean {
+  if (idle) {
+    return true;
+  }
+  if (!(now > 0)) {
+    return true;
+  }
+  if (!(lastScanAt > 0) || now < lastScanAt) {
+    return true;
+  }
+  const limit: number = maxWaitMs > 0 ? maxWaitMs : DC_AUTO_SCAN_MAX_MS;
+  return now - lastScanAt >= limit;
+}
+
+/** R316：扫描是否被「在途 / 页面态」挡住（不含空闲判定）。
+ *  把 dcAppIdleOf 的九个条件里与「用户此刻是否在动」无关的七个条件单独拎出来：
+ *  在途列举 / 幻灯片 / 自动重扫 / picker / 页面存活 / 恢复链 / 只读名单态 / 无目录上下文。
+ *  这七条必须全过；「空闲」那条改由 dcAutoScanDueOf 给静默 + 强制放行两级判定。 */
+export function dcScanGateOpenOf(folderBusy: boolean, playing: boolean,
+  mtimeBusy: boolean, pickerBusy: boolean, pageAlive: boolean,
+  resumeDone: boolean, ioOk: boolean, hasDir: boolean): boolean {
+  return !folderBusy && !playing && !mtimeBusy && !pickerBusy &&
+    pageAlive && resumeDone && ioOk && hasDir;
 }
 
 // --------------------------------------------------------------------
@@ -225,6 +275,26 @@ export function dcEntryLabelOf(entry: DirCountEntry, now: number,
     return DC_LABEL_PENDING;
   }
   return dcLabelOf(entry.state, entry.count);
+}
+
+/** 展示数组是否真的变了：只有内容变化才换引用 / 递增版本号。
+ *  R315：心跳每次都会从持久化缓存回填权威数字再重算标签，
+ *  不能每 1.5~3 秒就白白触发一次左栏整列重绘（LazyForEach 零回归）。 */
+export function dcLabelsChangedOf(oldLabels: Array<string>,
+  fresh: Array<string>): boolean {
+  if (oldLabels === undefined || oldLabels === null ||
+    fresh === undefined || fresh === null) {
+    return oldLabels !== fresh;
+  }
+  if (oldLabels.length !== fresh.length) {
+    return true;
+  }
+  for (let i: number = 0; i < fresh.length; i++) {
+    if (oldLabels[i] !== fresh[i]) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** 该条目是否需要重扫：待统计恒需要；成功 / 空目录 / 失败按 TTL 到期重扫，

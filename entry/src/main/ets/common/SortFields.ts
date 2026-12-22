@@ -123,3 +123,31 @@ export function sortDescOf(st: SortState, field: number): string {
   const asc: boolean = sortAscFor(field, st.nameAsc, st.dateAsc, st.sizeAsc);
   return '按' + sortLabelOf(field) + '排序，当前' + (asc ? '升序' : '降序') + '，点按切换方向';
 }
+
+// --------------------------------------------------------------------
+// 排序设置的持久化打包 / 解包（2026-12-21：重开必须恢复字段与方向）
+// --------------------------------------------------------------------
+
+/** 无记录时的默认方向位：三列都升序。
+ *  ⚠️ 历史 getSync 默认值曾写 3（0b011）⇒ 大小列默认降序，与 @State 初值 true 不一致。 */
+export const SORT_ASC_BITS_DEFAULT: number = 7;
+
+/** 三个方向打包成一个整数（位 0 = 名字升序 / 1 = 日期升序 / 2 = 大小升序）。
+ *  与 sortStateFromBits 严格互逆；脏值按升序处理，绝不写 throw。 */
+export function sortAscBitsOf(nameAsc: boolean, dateAsc: boolean, sizeAsc: boolean): number {
+  return (nameAsc !== false ? 1 : 0) | (dateAsc !== false ? 2 : 0) | (sizeAsc !== false ? 4 : 0);
+}
+
+/** 从「字段 + 方向位」还原 SortState：持久化读回的唯一口径。
+ *  · 字段走 sortFieldOf 兜脏值（未知 → 档案名）；
+ *  · bits 非数字 / 非有限数 → 按 SORT_ASC_BITS_DEFAULT（三列升序）；
+ *  · 只认低 3 位，多余高位不影响结果；NaN / Infinity 不会把三列判成全降序。 */
+export function sortStateFromBits(field: number, bits: number): SortState {
+  const b: number = Number.isFinite(bits) ? Math.trunc(bits) : SORT_ASC_BITS_DEFAULT;
+  return {
+    field: sortFieldOf(field),
+    nameAsc: (b & 1) !== 0,
+    dateAsc: (b & 2) !== 0,
+    sizeAsc: (b & 4) !== 0
+  };
+}
