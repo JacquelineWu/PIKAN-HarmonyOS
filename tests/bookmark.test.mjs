@@ -159,6 +159,14 @@ console.log('\n--- ⑦ 源码契约：5 个文字按钮顺序 / 长按消费短�
     BUTTON.includes('this.activeBg.length > 0') &&
     BUTTON.includes('this.activeFg.length > 0') &&
     BUTTON.includes('this.active ? this.activeBg :'), true);
+  check('R319 已设定优先：active 压过 down（长按设定成功那一刻立即黄底黑字，不等鼠标松开）；longFired 后不再显示按下反馈',
+    BUTTON.includes('this.active ? this.activeBg : (this.down && !this.longFired ? \'#40507a\' : \'#2a2f3a\')') &&
+    BUTTON.includes('this.active ? this.activeFg : (this.down && !this.longFired ? \'#ffffff\' : \'#e8ecf4\')') &&
+    (BUTTON.match(/this\.active \? this\.activeBg : \(this\.down && !this\.longFired/g) || []).length === 1 &&
+    (BUTTON.match(/this\.active \? this\.activeFg : \(this\.down && !this\.longFired/g) || []).length === 2 &&
+    // 非书签按钮（activeBg 空）走原表达式逐字不变
+    BUTTON.includes("this.down || this.active ? '#40507a' : '#2a2f3a'") &&
+    BUTTON.includes("this.down || this.active ? '#ffffff' : '#e8ecf4'"), true);
   check('Index：doAction 三个 bookmark 分支 → bookmarkShortPress（编号由 bmActIdxOf 反查）；长按回调 onBookmarkLong',
     INDEX.includes("case 'bookmark1':") && INDEX.includes("case 'bookmark2':") &&
     INDEX.includes("case 'bookmark3':") &&

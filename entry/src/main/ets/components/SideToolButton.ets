@@ -148,9 +148,11 @@ export struct SideToolButton {
           //  Column 的 alignItems(Center) 对 width('100%') 的 Text 无影响，图案态仍居中。
           Text(this.label)
             .fontSize(12)
-            // R318：activeFg 非空（书签=黑字）时激活态用它；其余沿用原表达式逐字不变。
+            // R319：activeFg 非空（书签=黑字）时**已设定优先**——长按设定成功那一刻
+            //  active 立刻变真，按钮立即切黑字（不等鼠标松开，down 不再压过 active）；
+            //  未设定时才看按下反馈 / 默认字色；其余沿用原表达式逐字不变。
             .fontColor(this.activeFg.length > 0
-              ? (this.down ? '#ffffff' : (this.active ? this.activeFg : '#e8ecf4'))
+              ? (this.active ? this.activeFg : (this.down && !this.longFired ? '#ffffff' : '#e8ecf4'))
               : (this.down || this.active ? '#ffffff' : '#e8ecf4'))
             .textAlign(TextAlign.Start)
             .width('100%')
@@ -160,7 +162,7 @@ export struct SideToolButton {
           Text(this.glyph)
             .fontSize(this.sub.length > 0 ? 13 : 16)
             .fontColor(this.activeFg.length > 0
-              ? (this.down ? '#ffffff' : (this.active ? this.activeFg : '#e8ecf4'))
+              ? (this.active ? this.activeFg : (this.down && !this.longFired ? '#ffffff' : '#e8ecf4'))
               : (this.down || this.active ? '#ffffff' : '#e8ecf4'))
             .textAlign(TextAlign.Center)
           if (this.sub.length > 0) {
@@ -182,9 +184,11 @@ export struct SideToolButton {
     //  只动宽度下限，height(side) / margin(3) / borderRadius(6) / 点击反馈逐字不变。
     .constraintSize({ minWidth: sideToolLabelWidthOf(this.label) })
     .padding(0)
-    // R318：activeBg 非空（书签=黄底）时激活态用它；其余沿用原表达式逐字不变。
+    // R319：activeBg 非空（书签=黄底）时**已设定优先**——长按设定成功那一刻 active
+    //  立刻变真，按钮立即切黄底（不等鼠标松开）；取消书签（active 变假）后也不再
+    //  维持按下蓝底（!longFired 守卫），立刻回默认样式。其余沿用原表达式逐字不变。
     .backgroundColor(this.activeBg.length > 0
-      ? (this.down ? '#40507a' : (this.active ? this.activeBg : '#2a2f3a'))
+      ? (this.active ? this.activeBg : (this.down && !this.longFired ? '#40507a' : '#2a2f3a'))
       : (this.down || this.active ? '#40507a' : '#2a2f3a'))
     .borderRadius(6)
     .margin(3)
