@@ -57,6 +57,12 @@ export struct SideToolButton {
    *    `longFired`；抬起 / 点击时若 `longFired` 为真只清标志、**绝不再调短按**
    *    （用户要求「长按触发后不要同时执行短按切换」）；未到点则松开走短按。 */
   @Prop longPressMs: number = 0;
+  /** 第三百一十八轮（R318）：激活态（active=true）时的**黄底黑字**配色。
+   *  · 空串（默认）→ 沿用 R308 的原有激活色（#40507a 底 / #ffffff 字）—— 既有按钮零回归；
+   *  · 传值 → 激活态用传入的底色 / 字色（书签按钮传 BM_ON_BG / BM_ON_FG = 黄底黑字；
+   *    未激活态仍是原有默认样式 #2a2f3a 底 / #e8ecf4 字，**不受影响**）。 */
+  @Prop activeBg: string = '';
+  @Prop activeFg: string = '';
   onAction: (act: string) => void = (act: string): void => {
   };
   onLongPress: () => void = (): void => {
@@ -142,7 +148,10 @@ export struct SideToolButton {
           //  Column 的 alignItems(Center) 对 width('100%') 的 Text 无影响，图案态仍居中。
           Text(this.label)
             .fontSize(12)
-            .fontColor(this.down || this.active ? '#ffffff' : '#e8ecf4')
+            // R318：activeFg 非空（书签=黑字）时激活态用它；其余沿用原表达式逐字不变。
+            .fontColor(this.activeFg.length > 0
+              ? (this.down ? '#ffffff' : (this.active ? this.activeFg : '#e8ecf4'))
+              : (this.down || this.active ? '#ffffff' : '#e8ecf4'))
             .textAlign(TextAlign.Start)
             .width('100%')
             .maxLines(1)
@@ -150,7 +159,9 @@ export struct SideToolButton {
         } else {
           Text(this.glyph)
             .fontSize(this.sub.length > 0 ? 13 : 16)
-            .fontColor(this.down || this.active ? '#ffffff' : '#e8ecf4')
+            .fontColor(this.activeFg.length > 0
+              ? (this.down ? '#ffffff' : (this.active ? this.activeFg : '#e8ecf4'))
+              : (this.down || this.active ? '#ffffff' : '#e8ecf4'))
             .textAlign(TextAlign.Center)
           if (this.sub.length > 0) {
             Text(this.sub)
@@ -171,7 +182,10 @@ export struct SideToolButton {
     //  只动宽度下限，height(side) / margin(3) / borderRadius(6) / 点击反馈逐字不变。
     .constraintSize({ minWidth: sideToolLabelWidthOf(this.label) })
     .padding(0)
-    .backgroundColor(this.down || this.active ? '#40507a' : '#2a2f3a')
+    // R318：activeBg 非空（书签=黄底）时激活态用它；其余沿用原表达式逐字不变。
+    .backgroundColor(this.activeBg.length > 0
+      ? (this.down ? '#40507a' : (this.active ? this.activeBg : '#2a2f3a'))
+      : (this.down || this.active ? '#40507a' : '#2a2f3a'))
     .borderRadius(6)
     .margin(3)
     .accessibilityText(this.desc.length > 0 ? this.desc : (this.label.length > 0 ? this.label : this.glyph))

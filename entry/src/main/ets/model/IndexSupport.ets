@@ -439,6 +439,10 @@ export const POS_KEY_DC_TTL: string = 'dirCountTtlMs';
  *  · 只存一条目录路径原文（与「当前目录」同源 = browseBase），重启后书签还在；
  *  · 缺 key / 读失败一律回退空串（未设置），绝不把未设置误判成已设置。 */
 export const POS_KEY_BOOKMARK1: string = 'bookmark1Dir';
+/** 第三百一十八轮：书签2 / 书签3 的独立小 key（与书签1 并列，各自一行路径）。
+ *  · 同名规则：bookmark2Dir / bookmark3Dir；互不覆盖，可同时有值；缺 key = 未设置。 */
+export const POS_KEY_BOOKMARK2: string = 'bookmark2Dir';
+export const POS_KEY_BOOKMARK3: string = 'bookmark3Dir';
 /** Ctrl+D 诊断层里循环切换的 TTL 预设档（毫秒）：1 分 / 5 分 / 15 分 / 1 小时。 */
 export const DC_TTL_PRESETS: number[] = [60000, 300000, 900000, 3600000];
 /** 用户主动「往上层」时最多真实列举多少个同层 URI 写法。

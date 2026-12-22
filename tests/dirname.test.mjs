@@ -554,12 +554,14 @@ const SIDEBAR = src('components/SidebarView.ets');
 // 第三百零八轮（R308）：文案改「返回上层 / 选择目录」，按钮组与按钮内文字一律靠左对齐，
 //  文字态按钮按文案长度自适应加宽；表头下方「排序：…」状态行整行移除。
 // 第三百一十七轮（R317）：文案缩短为「返回 / 选择」，并新增「书签1」按钮（3 个文字按钮）。
+// 第三百一十八轮（R318）：再依次新增「书签2」「书签3」，共 5 个文字按钮。
 // 历史各轮「三按钮 / 五按钮零回归」契约统一改用此判据：既确认新界面事实，
-// 也确认三个排序图案按钮确已移除，动作码与三个文字按钮仍在。
+// 也确认三个排序图案按钮确已移除，动作码与五个文字按钮仍在。
 const R308_TOOLBAR = (sb) =>
-  (sb.match(/SideToolButton\(\{/g) || []).length === 3 &&
+  (sb.match(/SideToolButton\(\{/g) || []).length === 5 &&
   sb.includes("label: '返回'") && sb.includes("label: '选择'") &&
-  sb.includes("label: '书签1'") &&
+  sb.includes("label: '书签1'") && sb.includes("label: '书签2'") &&
+  sb.includes("label: '书签3'") &&
   sb.includes('justifyContent(FlexAlign.Start)') &&
   sb.includes('glyph: sortGlyphOf(SF_NAME)') === false &&
   sb.includes("glyph: '←', act: 'up'") && sb.includes("glyph: '▣', act: 'folder'") &&
@@ -12412,7 +12414,10 @@ check('① 与排序的 ↑ / ↓ 同属一套箭头语言：同一个 SideToolB
   BTN105.includes('Text(this.glyph)') &&
   // R119：单图案仍 16 号；排序按钮是双行（主 13 + 副 9），同一组件同一配色表达式。
   BTN105.includes('.fontSize(this.sub.length > 0 ? 13 : 16)') &&
-  BTN105.includes(".fontColor(this.down || this.active ? '#ffffff' : '#e8ecf4')"), true);
+  // R318：activeFg 分支保留原表达式 (this.down || this.active ? '#ffffff' : '#e8ecf4')，
+  // 书签按钮激活时改走 activeFg（黑字）。
+  BTN105.includes("this.down || this.active ? '#ffffff' : '#e8ecf4'") &&
+  BTN105.includes('this.active ? this.activeFg :'), true);
 
 console.log('--- 第一百零五轮 ②：位置 / 尺寸 / 交互一字未改 ---');
 check('② 仍走同一组件与同一批属性：height(30) / padding(10) / margin(3) / radius(6) / layoutWeight(flex)',
@@ -12428,7 +12433,10 @@ check('② R317 返回按钮为文字标签「返回」，act=up → doAction(\'
   INDEX.includes("case 'up':"), true);
 check('② 状态反馈（按下 / 激活反色）仍由组件内部同一套逻辑提供，未因换图而改动',
   BTN105.includes('this.down = event.action === MouseAction.Press;') &&
-  BTN105.includes('.backgroundColor(this.down || this.active'), true);
+  // R318：activeBg 分支保留原色 #40507a（未传 activeBg 的既有按钮逐字不变），
+  // 书签按钮激活时改走 activeBg（黄底）。
+  BTN105.includes('this.down || this.active') &&
+  BTN105.includes('this.active ? this.activeBg :'), true);
 
 console.log('--- 第一百零五轮 ③：版本 ---');
 check('③ 版本恒定 1.0.7·7 / 构建标记 R105 / 旧标记 R104 已清',

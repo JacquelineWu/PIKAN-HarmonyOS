@@ -157,10 +157,11 @@ import { SF_NAME, SF_DATE, SF_SIZE, SortState, sortFieldOf, sortAscFor,
   sortAfterTapOf, sortStatusOf, sortAscBitsOf, sortStateFromBits,
   SORT_ASC_BITS_DEFAULT } from '../common/SortFields';
 // 第三百一十七轮：左栏「书签1」按钮的短按 / 长按决策真值源（零 SDK / 零 IO）。
-import { BM_LONG_PRESS_MS, BM_LONG_SET, BM_LONG_CLEAR, BM_LONG_NOOP,
-  BM_SHORT_GO, BM_SHORT_NONE, bmSameDirOf, bmLongActionResultOf,
-  bmShortActionResultOf, bmSetOf, bmDescOf, bmLongStatusOf,
-  bmShortStatusOf } from '../common/Bookmark';
+// 第三百一十八轮：扩充为三个独立书签（书签1 / 书签2 / 书签3）。
+import { BM_LONG_SET, BM_LONG_CLEAR, BM_LONG_NOOP,
+  BM_SHORT_GO, BM_SHORT_NONE, BM_COUNT, bmSameDirOf, bmLongActionResultOf,
+  bmShortActionResultOf, bmSetOf, bmActIdxOf, bmIdxValidOf, bmLabelOf,
+  bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf } from '../common/Bookmark';
 // 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
 import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnMoveWrapOf, tnSelAfterRemoveOf,
   tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
@@ -401,7 +402,7 @@ import {
   POS_KEY_UI_SR2, POS_KEY_UI_FACEBOX, POS_KEY_UI_ZOOM, POS_KEY_UI_GAZE, POS_KEY_UPCACHE_META,
   POS_KEY_DIRCOUNT_CACHE, POS_KEY_APP_CACHE,
   POS_KEY_DIR, POS_KEY_DEAD, POS_KEY_BROWSE, POS_KEY_UPCACHE, POS_KEY_DIRCTX, POS_KEY_DC_TTL,
-  POS_KEY_BOOKMARK1,
+  POS_KEY_BOOKMARK1, POS_KEY_BOOKMARK2, POS_KEY_BOOKMARK3,
   DC_TTL_PRESETS, UP_EXPLORE_MAX_FORMS, UP_CACHE_SAVE_LEVELS, UP_CACHE_SAVE_NAMES, UP_CACHE_SAVE_CHARS, POS_SAVE_MS, WARM_DELAY_MS, SNAP_MAX,
   SNAP_CHUNK, AUTO_RESUME_ON_START, AUTO_SHOW_LAST_ON_START, RESUME_DELAY_MS, RESTORE_HEAL_DELAY_MS, READONLY_RELIST_DELAY_MS, RELIST_CAND_MAX, RELIST_TAG,
   RESUME_MIN_SAFE_MS, SNAP_KEY_COUNT, SNAP_KEY_PREFIX, OLD_SNAP_CHUNKS, META_KEY_PREFIX, WIN_KEY_RECT, WIN_KEY_COLLAPSED, WIN_KEY_MAXIMIZED,
@@ -499,10 +500,12 @@ struct Index {
   @State dirCountVersion: number = 0;
   /** Ctrl+D 诊断层显示的当前 TTL 文案（@State，设置变更即时刷新）。 */
   @State dirCountTtlLabel: string = dcTtlLabelOf(DC_TTL_DEFAULT_MS);
-  /** 第三百一十七轮：书签1 保存的**目录路径**（空串 = 未设置）。
+  /** 第三百一十七条轮：三个书签保存的**目录路径**（下标 0/1/2 = 书签1/2/3；空串 = 未设置）。
    *  @State 是为了让按钮 active 态 / 读屏文案跟着变；
-   *  取值与比较一律走 common/Bookmark.ts 真值源（以目录路径为准，不看目录名）。 */
-  @State bookmark1Path: string = '';
+   *  · 三项各自独立：任一项的改变绝不触碰其它项 ⇒ 多个书签可以同时已设定（黄底黑字）；
+   *  · 取值与比较一律走 common/Bookmark.ts 真值源（以目录路径为准，不看目录名）；
+   *  · 每次修改都**整份换新数组**（不能原地改元素，否则 @State 不感知、按钮不刷新）。 */
+  @State bookmarkPaths: Array<string> = ['', '', ''];
   /** 第八十四轮：`source` 一变就把目录名同步到**系统窗口标题栏**（见 syncWindowTitle）。
    *  用 @Watch 一处收口，5 个 source 赋值点（恢复 / applyItems ×2 / 文本态 / 上层清单）
    *  全部自动跟随，不需要在业务分支里手写调用。 */
@@ -4053,14 +4056,20 @@ struct Index {
     // 第二百三十四轮：srMode 可能刚从磁盘恢复过来，标签状态跟着重算一次
     //  （幂等；此时 items 可能还空，pageUriNow 返回空串 → 直接落 SR_BADGE_NONE）。
     this.refreshSrBadges();
-    // 第三百一十七轮：**书签1** 的目录路径（独立小 key，空串 = 未设置）。
-    //  读失败 / 脏值 / 缺 key 一律回退空串，绝不把未设置误判成已设置。
-    try {
-      const bm: string = store.getSync(POS_KEY_BOOKMARK1, '') as string;
-      this.bookmark1Path = typeof bm === 'string' ? bm : '';
-    } catch (e) {
-      this.bookmark1Path = '';
+    // 第三百一十七 / 一十八轮：**三个书签**的目录路径（三个独立小 key，空串 = 未设置）。
+    //  读失败 / 脏值 / 缺 key 一律回退空串，绝不把未设置误判成已设置；
+    //  三个 key 各自 try，一个坏值绝不拖累另外两个。
+    const bmKeys: Array<string> = [POS_KEY_BOOKMARK1, POS_KEY_BOOKMARK2, POS_KEY_BOOKMARK3];
+    const bmPaths: Array<string> = ['', '', ''];
+    for (let i: number = 0; i < BM_COUNT; i++) {
+      try {
+        const v: string = store.getSync(bmKeys[i], '') as string;
+        bmPaths[i] = typeof v === 'string' ? v : '';
+      } catch (e) {
+        bmPaths[i] = '';
+      }
     }
+    this.bookmarkPaths = bmPaths;
     this.uiStateRestored = true;
     // 2026-12-21：若这次恢复是「异步兜底晚到」（列表已经就位），
     //  @State 变化不会自动重排列表，必须显式补一次，否则看到的仍是默认顺序。
@@ -10155,10 +10164,17 @@ struct Index {
         // URI 层级判不出的兜底），结论一致。
         this.browseUp();
         break;
-      // 第三百一十七轮：书签1 的**短按**（长按由 onBookmark1Long 单独收口，绝不混走这里）。
+      // 第三百一十七 / 一十八轮：三个书签的**短按**（长按由 onBookmarkLong 单独收口，
+      //  绝不混走这里）。用动作码反查编号，三个按钮共用同一段处理逻辑。
       case 'bookmark1':
-        this.bookmark1ShortPress();
+      case 'bookmark2':
+      case 'bookmark3': {
+        const bi: number = bmActIdxOf(act);
+        if (bi > 0) {
+          this.bookmarkShortPress(bi);
+        }
         break;
+      }
       // 第一百一十九轮：原来的单个「排列」拆成三个按钮，各管一列。
       // 点不同的列 = 只切字段（保留该列上次的方向）；点同一列 = 只翻它自己的方向。
       case 'sortName':
@@ -10700,72 +10716,117 @@ struct Index {
    *    · 成功后 openFolder → applyItems 统一刷新当前路径 / 目录展示 / 按钮状态，
    *      并清掉 pickRootUri 这个与层级无关的旧锚点，三者不可能各说各话。 */
   // ------------------------------------------------------------------
-  // 第三百一十七轮：左栏「书签1」—— 短按切到书签目录，长按设 / 清书签
-  //  决策全走 common/Bookmark.ts 纯函数（阈值 1 秒、以目录路径为准）；
-  //  这里只做落盘 + 跳转，绝不自己判断「是不是同一个目录」。
+  // 第三百一十七 / 一十八轮：左栏三个书签（书签1 / 书签2 / 书签3）——
+  //  短按切到该书签目录；长按设 / 清该书签；三者各自独立、可同时已设定。
+  //  编号 idx = 1..3 是唯一维度：patchBookmark(i, path) 只改第 i 个元素、
+  //  并整份换新数组（@State 才感知），绝不碰其它两个 ⇒ 独立在数据流上就成立。
+  //  决策全走 common/Bookmark.ts 纯函数（阈值 1 秒、以目录路径为准）。
   // ------------------------------------------------------------------
 
-  /** 读 / 写 preferences 里的书签1 路径（独立小 key，同步写入 flushSync，切后台不丢）。 */
-  private saveBookmark1(path: string): void {
+  /** 第 idx 个书签（1..3）对应的 preferences key；越界回落到书签1 的 key。 */
+  private bookmarkKeyOf(idx: number): string {
+    if (idx === 2) {
+      return POS_KEY_BOOKMARK2;
+    }
+    if (idx === 3) {
+      return POS_KEY_BOOKMARK3;
+    }
+    return POS_KEY_BOOKMARK1;
+  }
+
+  /** 第 idx 个书签（1..3）当前保存的路径；越界回空串（= 未设置）。 */
+  private bookmarkPathOf(idx: number): string {
+    if (!bmIdxValidOf(idx)) {
+      return '';
+    }
+    const i: number = idx - 1;
+    return i < this.bookmarkPaths.length && typeof this.bookmarkPaths[i] === 'string'
+      ? this.bookmarkPaths[i] : '';
+  }
+
+  /** **只**改第 idx 个书签（1..3）的路径：整份换新数组 + 只写该编号的 key。
+   *  其它两个元素原样拷贝 —— 这是「三个书签独立、互不影响」的唯一写入口。 */
+  private setBookmarkPath(idx: number, path: string): void {
+    if (!bmIdxValidOf(idx)) {
+      return;
+    }
+    const next: Array<string> = [];
+    for (let i: number = 0; i < BM_COUNT; i++) {
+      next.push(i < this.bookmarkPaths.length && typeof this.bookmarkPaths[i] === 'string'
+        ? this.bookmarkPaths[i] : '');
+    }
+    next[idx - 1] = path;
+    this.bookmarkPaths = next;
+    this.saveBookmark(idx, path);
+  }
+
+  /** 把第 idx 个书签写进 preferences（独立小 key，同步写入 flushSync，切后台不丢）。 */
+  private saveBookmark(idx: number, path: string): void {
     try {
       const store: preferences.Preferences | undefined = this.prefs;
       if (store === undefined) {
         return;
       }
-      store.putSync(POS_KEY_BOOKMARK1, path);
+      store.putSync(this.bookmarkKeyOf(idx), path);
       store.flushSync();
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'bookmark1: persist failed (kept in memory): %{public}s',
-        JSON.stringify(e));
+      hilog.warn(DOMAIN, TAG, 'bookmark%{public}d: persist failed (kept in memory): %{public}s',
+        idx, JSON.stringify(e));
     }
   }
 
-  /** 书签1：**短按**（未超过 1 秒）。
-   *  · 已设置书签 → 跳转到该书签目录（真实路径，走 openFolder 的正常导航链）；
+  /** 第 idx 个书签：**短按**（未超过 1 秒）。
+   *  · 已设置 → 跳转到该书签目录（真实路径，走 openFolder 的正常导航链）；
    *  · 未设置 → 不跳转，仅状态栏提示（短按永不设置书签）。 */
-  private bookmark1ShortPress(): void {
-    const act: number = bmShortActionResultOf(this.bookmark1Path);
+  private bookmarkShortPress(idx: number): void {
+    if (!bmIdxValidOf(idx)) {
+      return;
+    }
+    const cur: string = this.bookmarkPathOf(idx);
+    const act: number = bmShortActionResultOf(cur);
     if (act !== BM_SHORT_GO) {
-      this.status = bmShortStatusOf(BM_SHORT_NONE, '');
+      this.status = bmShortStatusIdxOf(BM_SHORT_NONE, idx, '');
       return;
     }
-    const target: string = this.bookmark1Path;
+    const target: string = cur;
     if (bmSameDirOf(target, this.browseBase)) {
-      this.status = '已在书签1 目录：' + baseName(target);
+      this.status = '已在' + bmLabelOf(idx) + ' 目录：' + baseName(target);
       return;
     }
-    this.status = bmShortStatusOf(BM_SHORT_GO, baseName(target));
+    this.status = bmShortStatusIdxOf(BM_SHORT_GO, idx, baseName(target));
     this.openFolder(target, false).then((ok: boolean) => {
       if (!ok) {
-        this.status = '无法进入书签1 目录：' + baseName(target);
+        this.status = '无法进入' + bmLabelOf(idx) + ' 目录：' + baseName(target);
       }
     }).catch(() => {
-      this.status = '无法进入书签1 目录：' + baseName(target);
+      this.status = '无法进入' + bmLabelOf(idx) + ' 目录：' + baseName(target);
     });
   }
 
-  /** 书签1：**长按**（按住超过 1 秒；由 SideToolButton 的 longPressMs 定时器触发）。
-   *  · 未设置 或 当前目录与已保存目录不同 → 把当前目录设为书签1；
-   *  · 已设置 且 当前目录与已保存目录相同 → 取消书签1。
+  /** 第 idx 个书签：**长按**（按住超过 1 秒；由 SideToolButton 的 longPressMs 定时器触发）。
+   *  · 未设置 或 当前目录与已保存目录不同 → 把当前目录设为该书签；
+   *  · 已设置 且 当前目录与已保存目录相同 → 取消该书签；
+   *  ⚠️ 只改第 idx 个书签，另两个书签的路径原样保留（可同时已设定）。
    *  ⚠️ 长按触发后 Button 的 onClick 会被 SideToolButton 消费掉，不会同时走短按切换。 */
-  private onBookmark1Long(): void {
+  private onBookmarkLong(idx: number): void {
+    if (!bmIdxValidOf(idx)) {
+      return;
+    }
     this.markUserActive();
     const curr: string = this.browseBase;
-    const act: number = bmLongActionResultOf(this.bookmark1Path, curr);
+    const act: number = bmLongActionResultOf(this.bookmarkPathOf(idx), curr);
     if (act === BM_LONG_NOOP) {
-      this.status = bmLongStatusOf(BM_LONG_NOOP, '');
+      this.status = bmLongStatusIdxOf(BM_LONG_NOOP, idx, '');
       return;
     }
     if (act === BM_LONG_SET) {
-      this.bookmark1Path = curr;
-      this.saveBookmark1(curr);
-      this.status = bmLongStatusOf(BM_LONG_SET, baseName(curr));
+      this.setBookmarkPath(idx, curr);
+      this.status = bmLongStatusIdxOf(BM_LONG_SET, idx, baseName(curr));
       return;
     }
     // BM_LONG_CLEAR
-    this.bookmark1Path = '';
-    this.saveBookmark1('');
-    this.status = bmLongStatusOf(BM_LONG_CLEAR, '');
+    this.setBookmarkPath(idx, '');
+    this.status = bmLongStatusIdxOf(BM_LONG_CLEAR, idx, '');
   }
 
   private async browseUp(): Promise<void> {
@@ -14284,11 +14345,21 @@ struct Index {
             // 第六十四轮：目录内容量文案 + 版本号下传（@Prop，统计落地即刷新可见行）。
             dirCountLabels: this.dirCountLabels,
             dirCountVersion: this.dirCountVersion,
-            // 第三百一十七轮：书签1 的已设置态（按钮高亮）+ 读屏文案 + 长按回调。
-            bookmark1On: bmSetOf(this.bookmark1Path),
-            bookmark1Desc: bmDescOf(this.bookmark1Path),
-            onBookmark1Long: (): void => {
-              this.onBookmark1Long();
+            // 第三百一十八轮：三个书签的已设置态数组 + 读屏文案数组 + 长按回调（带编号）。
+            //  读 this.bookmarkPaths（@State）⇒ 任一书签变化都会整份换新数组并让按钮重算；
+            //  数组元素原样由该编号的路径派生，天然「各自独立、可同时已设定」。
+            bookmarkOn: [
+              bmSetOf(this.bookmarkPaths[0]),
+              bmSetOf(this.bookmarkPaths[1]),
+              bmSetOf(this.bookmarkPaths[2])
+            ],
+            bookmarkDesc: [
+              bmDescIdxOf(1, this.bookmarkPaths[0]),
+              bmDescIdxOf(2, this.bookmarkPaths[1]),
+              bmDescIdxOf(3, this.bookmarkPaths[2])
+            ],
+            onBookmarkLong: (idx: number): void => {
+              this.onBookmarkLong(idx);
             },
             scroller: this.scroller,
             dataSource: this.dataSource,

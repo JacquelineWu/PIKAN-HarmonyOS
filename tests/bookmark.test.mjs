@@ -12,8 +12,11 @@ import { readFileSync } from 'node:fs';
 import {
   BM_LONG_PRESS_MS, BM_PRESS_SHORT, BM_PRESS_LONG,
   BM_LONG_SET, BM_LONG_CLEAR, BM_LONG_NOOP, BM_SHORT_GO, BM_SHORT_NONE,
+  BM_COUNT, BM_ON_BG, BM_ON_FG, BM_OFF_BG, BM_OFF_FG,
   bmPressKindOf, bmClickKindOf, bmSameDirOf, bmLongActionResultOf,
-  bmShortActionResultOf, bmSetOf, bmDescOf, bmLongStatusOf, bmShortStatusOf
+  bmShortActionResultOf, bmSetOf, bmDescOf, bmLongStatusOf, bmShortStatusOf,
+  bmIdxValidOf, bmLabelOf, bmActOf, bmActIdxOf, bmBgOf, bmFgOf,
+  bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf, bmPathsPatchOf
 } from '../entry/src/main/ets/common/Bookmark.ts';
 
 let passed = 0;
@@ -115,20 +118,30 @@ console.log('\n--- ⑥ 持久化往返（bookmark1Dir 独立 key）---');
   check('取消书签写空串', store.getSync('bookmark1Dir', ''), '');
 }
 
-console.log('\n--- ⑦ 源码契约：按钮文案 / 顺序 / 长按消费短按 / Index 接线 ---');
+console.log('\n--- ⑦ 源码契约：5 个文字按钮顺序 / 长按消费短按 / 三个书签独立接线 / 黄底黑字 ---');
 {
-  check('SidebarView 三个文字按钮顺序：返回 → 选择 → 书签1',
+  check('SidebarView 5 个文字按钮顺序：返回 → 选择 → 书签1 → 书签2 → 书签3',
     (() => {
       const a = SIDEBAR.indexOf("label: '返回'");
       const b = SIDEBAR.indexOf("label: '选择'");
       const c = SIDEBAR.indexOf("label: '书签1'");
-      return a > 0 && b > a && c > b;
+      const d = SIDEBAR.indexOf("label: '书签2'");
+      const e = SIDEBAR.indexOf("label: '书签3'");
+      return a > 0 && b > a && c > b && d > c && e > d;
     })(), true);
-  check('书签1 按钮带 act=bookmark1 / 长按阈值 / 长按回调',
-    SIDEBAR.includes("act: 'bookmark1'") &&
-    SIDEBAR.includes('longPressMs: BM_LONG_PRESS_MS') &&
-    SIDEBAR.includes('onLongPress: this.onBookmark1Long') &&
-    SIDEBAR.includes('active: this.bookmark1On'), true);
+  check('三个书签按钮各自带 act / 长按阈值 / 长按回调（编号 1/2/3）/ 各自 active 位',
+    SIDEBAR.includes("act: 'bookmark1'") && SIDEBAR.includes("act: 'bookmark2'") &&
+    SIDEBAR.includes("act: 'bookmark3'") &&
+    (SIDEBAR.match(/longPressMs: BM_LONG_PRESS_MS/g) || []).length === 3 &&
+    SIDEBAR.includes('this.onBookmarkLong(1)') && SIDEBAR.includes('this.onBookmarkLong(2)') &&
+    SIDEBAR.includes('this.onBookmarkLong(3)') &&
+    SIDEBAR.includes('active: this.bookmarkOnAt(0)') &&
+    SIDEBAR.includes('active: this.bookmarkOnAt(1)') &&
+    SIDEBAR.includes('active: this.bookmarkOnAt(2)'), true);
+  check('三个书签各自套黄底黑字 activeBg/activeFg（BM_ON_BG / BM_ON_FG 配色）',
+    (SIDEBAR.match(/activeBg: BM_ON_BG/g) || []).length === 3 &&
+    (SIDEBAR.match(/activeFg: BM_ON_FG/g) || []).length === 3 &&
+    SIDEBAR.includes("import { BM_LONG_PRESS_MS, BM_ON_BG, BM_ON_FG } from '../common/Bookmark';"), true);
   check('SideToolButton 长按：按下起计时、到点触发 onLongPress 并置 longFired',
     BUTTON.includes('@Prop longPressMs: number = 0') &&
     BUTTON.includes('this.onLongPress();') &&
@@ -140,31 +153,82 @@ console.log('\n--- ⑦ 源码契约：按钮文案 / 顺序 / 长按消费短按
     /longPressConsumedClick\(\)[\s\S]{0,120}return;[\s\S]{0,120}fireAction\(\)/.test(BUTTON) &&
     BUTTON.includes('private fireAction(): void {') &&
     BUTTON.includes('this.onAction(this.act);'), true);
-  check('Index：doAction 的 bookmark1 分支 → 短按；长按单独回调 set / clear',
-    INDEX.includes("case 'bookmark1':") &&
-    INDEX.includes('this.bookmark1ShortPress();') &&
-    /private bookmark1ShortPress[\s\S]{0,900}bmShortActionResultOf\(this\.bookmark1Path\)/.test(INDEX) &&
-    /private onBookmark1Long[\s\S]{0,1200}bmLongActionResultOf\(this\.bookmark1Path, curr\)/.test(INDEX), true);
-  check('Index：书签持久化 key 独立 + 读写 + 恢复',
+  check('SideToolButton：activeBg / activeFg 可配色（未传 = 原有激活色零回归）',
+    BUTTON.includes('@Prop activeBg: string = \'\'') &&
+    BUTTON.includes('@Prop activeFg: string = \'\'') &&
+    BUTTON.includes('this.activeBg.length > 0') &&
+    BUTTON.includes('this.activeFg.length > 0') &&
+    BUTTON.includes('this.active ? this.activeBg :'), true);
+  check('Index：doAction 三个 bookmark 分支 → bookmarkShortPress（编号由 bmActIdxOf 反查）；长按回调 onBookmarkLong',
+    INDEX.includes("case 'bookmark1':") && INDEX.includes("case 'bookmark2':") &&
+    INDEX.includes("case 'bookmark3':") &&
+    INDEX.includes('const bi: number = bmActIdxOf(act);') &&
+    INDEX.includes('this.bookmarkShortPress(bi);') &&
+    /private bookmarkShortPress[\s\S]{0,900}bmShortActionResultOf\(cur\)/.test(INDEX) &&
+    /private onBookmarkLong[\s\S]{0,1400}bmLongActionResultOf\(this\.bookmarkPathOf\(idx\), curr\)/.test(INDEX), true);
+  check('Index：三个书签独立写入 —— setBookmarkPath 只改第 idx-1 项、整份换新数组、只写该编号 key',
+    /private setBookmarkPath\(idx: number, path: string\)[\s\S]{0,900}next\[idx - 1\] = path;[\s\S]{0,300}this\.bookmarkPaths = next;[\s\S]{0,200}this\.saveBookmark\(idx, path\);/.test(INDEX) &&
+    /private bookmarkKeyOf\(idx: number\)[\s\S]{0,300}if \(idx === 2\)[\s\S]{0,200}POS_KEY_BOOKMARK2[\s\S]{0,200}if \(idx === 3\)[\s\S]{0,200}POS_KEY_BOOKMARK3/.test(INDEX) &&
+    /private saveBookmark\(idx: number, path: string\)[\s\S]{0,700}store\.putSync\(this\.bookmarkKeyOf\(idx\), path\)/.test(INDEX), true);
+  check('Index：书签持久化三个 key 独立 + 恢复读回（各自 try，坏值不连累其它）',
     SUPPORT.includes("export const POS_KEY_BOOKMARK1: string = 'bookmark1Dir';") &&
-    INDEX.includes('POS_KEY_BOOKMARK1') &&
-    /private saveBookmark1[\s\S]{0,800}store\.putSync\(POS_KEY_BOOKMARK1/.test(INDEX) &&
-    /store\.getSync\(POS_KEY_BOOKMARK1, ''\)/.test(INDEX), true);
-  check('Index 向 SidebarView 下传 bookmark1On / bookmark1Desc / onBookmark1Long',
-    INDEX.includes('bookmark1On: bmSetOf(this.bookmark1Path),') &&
-    INDEX.includes('bookmark1Desc: bmDescOf(this.bookmark1Path),') &&
-    INDEX.includes('onBookmark1Long: (): void => {') &&
-    INDEX.includes('this.onBookmark1Long();'), true);
+    SUPPORT.includes("export const POS_KEY_BOOKMARK2: string = 'bookmark2Dir';") &&
+    SUPPORT.includes("export const POS_KEY_BOOKMARK3: string = 'bookmark3Dir';") &&
+    INDEX.includes('POS_KEY_BOOKMARK1, POS_KEY_BOOKMARK2, POS_KEY_BOOKMARK3') &&
+    INDEX.includes('this.bookmarkPaths = bmPaths;'), true);
+  check('Index 向 SidebarView 下传三个书签的 bookmarkOn / bookmarkDesc / onBookmarkLong',
+    INDEX.includes('bookmarkOn: [') &&
+    INDEX.includes('bmSetOf(this.bookmarkPaths[0])') &&
+    INDEX.includes('bmSetOf(this.bookmarkPaths[1])') &&
+    INDEX.includes('bmSetOf(this.bookmarkPaths[2])') &&
+    INDEX.includes('bookmarkDesc: [') &&
+    INDEX.includes('bmDescIdxOf(1, this.bookmarkPaths[0])') &&
+    INDEX.includes('onBookmarkLong: (idx: number): void => {') &&
+    INDEX.includes('this.onBookmarkLong(idx);'), true);
+}
+
+console.log('\n--- ⑧ R318：三个书签独立（编号化纯函数）---');
+{
+  check('BM_COUNT = 3；bmIdxValidOf 只认 1..3 整数，脏值 false',
+    BM_COUNT === 3 && bmIdxValidOf(1) && bmIdxValidOf(3) &&
+    bmIdxValidOf(0) === false && bmIdxValidOf(4) === false &&
+    bmIdxValidOf(1.5) === false && bmIdxValidOf(NaN) === false, true);
+  check('bmLabelOf / bmActOf / bmActIdxOf 互逆，脏编号回落书签1',
+    bmLabelOf(1) === '书签1' && bmLabelOf(2) === '书签2' && bmLabelOf(3) === '书签3' &&
+    bmActOf(2) === 'bookmark2' && bmActIdxOf('bookmark3') === 3 &&
+    bmActIdxOf('nope') === -1 && bmLabelOf(9) === '书签1', true);
+  check('黄底黑字配色常量：已设定 = BM_ON_BG / BM_ON_FG；未设定 = 原默认 BM_OFF_BG / BM_OFF_FG',
+    BM_ON_BG === '#f5c518' && BM_ON_FG === '#1a1a1a' &&
+    BM_OFF_BG === '#2a2f3a' && BM_OFF_FG === '#e8ecf4' &&
+    bmBgOf('/a') === BM_ON_BG && bmBgOf('') === BM_OFF_BG &&
+    bmFgOf('/a') === BM_ON_FG && bmFgOf('') === BM_OFF_FG, true);
+  check('bmPathsPatchOf：只改第 idx 项，其它项原样拷贝（独立、可同时已设定）',
+    bmPathsPatchOf(['/a', '', '/c'], 2, '/b').join('|') === '/a|/b|/c' &&
+    bmPathsPatchOf(['/a', '/b', '/c'], 1, '').join('|') === '|/b|/c' &&
+    bmPathsPatchOf(['/a', '/b', ''], 3, '/c').join('|') === '/a|/b|/c' &&
+    bmPathsPatchOf(['/a'], 2, '/b').join('|') === '/a|/b|' &&
+    bmPathsPatchOf(['/a', '/b', ''], 9, '/x').join('|') === '/a|/b|', true);
+  check('编号化读屏 / 状态栏文案带上书签编号',
+    bmDescIdxOf(2, '').includes('书签2') && bmDescIdxOf(3, '/x').includes('书签3') &&
+    bmLongStatusIdxOf(BM_LONG_CLEAR, 3, '') === '已取消书签3' &&
+    bmShortStatusIdxOf(BM_SHORT_NONE, 2, '').includes('书签2'), true);
+  // 多个书签可同时处于已设定：各自独立的路径判定互不干扰
+  let paths = ['/a', '/b', ''];
+  paths = bmPathsPatchOf(paths, 3, '/c');
+  const onCount = paths.filter(p => bmSetOf(p)).length;
+  check('三个书签可同时已设定（onCount = 3），各自独立',
+    onCount === 3 && paths[0] === '/a' && paths[1] === '/b' && paths[2] === '/c', true);
 }
 
 console.log('\n--- 真机验证要点 ---');
-console.log('  ① 左栏工具行依次是「返回 / 选择 / 书签1」三个文字按钮，靠左、42vp 高；');
-console.log('  ② 未设置时短按「书签1」→ 不跳转，状态栏提示未设置；');
-console.log('  ③ 按住「书签1」超过 1 秒 → 状态栏「已设为书签1」，按钮高亮；松手不会同时触发短按切换；');
-console.log('  ④ 切到别的目录短按「书签1」→ 回到书签目录；');
-console.log('  ⑤ 在书签目录再长按「书签1」→ 取消书签1（按钮高亮消失），短按变回不跳转；');
-console.log('  ⑥ 同目录不同写法（尾斜杠 / file://docs / NAS 形态）仍判为同一目录；');
-console.log('  ⑦ 退出重开 → 书签1 仍保留（bookmark1Dir 独立 key）。');
+console.log('  ① 左栏工具行依次是「返回 / 选择 / 书签1 / 书签2 / 书签3」五个文字按钮，靠左、42vp 高；');
+console.log('  ② 未设置时短按任一书签 → 不跳转，状态栏提示该书签未设置；');
+console.log('  ③ 长按「书签1」>1s → 设为书签1，按钮变黄底黑字；松手不会同时触发短按切换；');
+console.log('  ④ 分别长按「书签2」「书签3」设为不同目录 → 三个按钮可同时黄底黑字（各自独立）；');
+console.log('  ⑤ 短按已设定的书签 → 跳回对应目录；长按当前已保存目录的书签 → 取消该书签（该按钮恢复默认样式）；');
+console.log('  ⑥ 取消任一书签不影响另外两个按钮的状态；');
+console.log('  ⑦ 同目录不同写法（尾斜杠 / file://docs / NAS 形态）仍判为同一目录；');
+console.log('  ⑧ 退出重开 → 三个书签各自保留（独立 key bookmark1Dir/2Dir/3Dir）。');
 
 console.log(`\n${failed === 0 ? 'ALL PASS' : 'FAILED'}  ${passed} passed, ${failed} failed`);
 if (failed > 0) { process.exitCode = 1; }

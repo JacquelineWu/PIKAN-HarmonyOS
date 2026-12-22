@@ -185,14 +185,16 @@ console.log('\n--- ⑥ SidebarView 源码契约：表头固定、三列可点、
     SIDEBAR.includes('private headerState(): SortState {') &&
     SIDEBAR.includes('field: this.sortField, nameAsc: this.nameAsc,') &&
     SIDEBAR.includes('dateAsc: this.dateAsc, sizeAsc: this.sizeAsc }'), true);
-  check('R317 工具行 3 个文字按钮（返回 / 选择 / 书签1）靠左、42vp 高度；三个排序图案按钮已移除',
-    (SIDEBAR.match(/SideToolButton\(\{/g) || []).length === 3 &&
+  check('R318 工具行 5 个文字按钮（返回 / 选择 / 书签1 / 书签2 / 书签3）靠左、42vp 高度；三个排序图案按钮已移除',
+    (SIDEBAR.match(/SideToolButton\(\{/g) || []).length === 5 &&
     SIDEBAR.includes("label: '返回'") && SIDEBAR.includes("label: '选择'") &&
-    SIDEBAR.includes("label: '书签1'") &&
+    SIDEBAR.includes("label: '书签1'") && SIDEBAR.includes("label: '书签2'") &&
+    SIDEBAR.includes("label: '书签3'") &&
     SIDEBAR.includes('justifyContent(FlexAlign.Start)') &&
     SIDEBAR.includes('glyph: sortGlyphOf(SF_NAME)') === false &&
     SIDEBAR.includes('.height(42)') && SIDEBAR.includes("act: 'up'") &&
-    SIDEBAR.includes("act: 'folder'") && SIDEBAR.includes("act: 'bookmark1'"), true);
+    SIDEBAR.includes("act: 'folder'") && SIDEBAR.includes("act: 'bookmark1'") &&
+    SIDEBAR.includes("act: 'bookmark2'") && SIDEBAR.includes("act: 'bookmark3'"), true);
   check('文字态由 SideToolButton.label 提供，宽度自适应 / 文字靠左；图案态几何零回归',
     (() => {
       const b = stripComments(readFileSync(new URL(

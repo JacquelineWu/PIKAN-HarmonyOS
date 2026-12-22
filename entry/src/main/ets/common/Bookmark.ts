@@ -105,7 +105,7 @@ export function bmSetOf(bookmark: string): boolean {
 
 /** 读屏文案：按钮文字始终是「书签1」，这里只描述「已 / 未设置」与两种按法行为。
  *  不接收当前目录参数 —— 当前目录（browseBase）不是 @State，传进来也不会自动刷新；
- *  文案只依赖 `bookmark1On`（由 bookmark1Path 驱动）这一 @State，才能稳定更新。 */
+ *  文案只依赖 `bookmarkOn`（由 bookmarkPaths 驱动）这一 @State，才能稳定更新。 */
 export function bmDescOf(bookmark: string): string {
   if (!bmSetOf(bookmark)) {
     return '书签1（未设置）：短按不跳转，长按把当前目录设为书签1';
@@ -130,4 +130,124 @@ export function bmShortStatusOf(act: number, bookmark: string): string {
     return '切换到书签1：' + bookmark;
   }
   return '书签1 未设置（长按把当前目录设为书签1）';
+}
+
+// --------------------------------------------------------------------
+// 第三百一十八轮（R318）：**三个书签按钮**（书签1 / 书签2 / 书签3）
+//   · 三个按钮各自独立：任一按钮只设 / 清**自己**对应的书签，绝不影响其它两个；
+//   · 允许多个书签同时处于已设定状态；
+//   · 已设定 → 黄底黑字；未设定 → 原有默认样式（深灰底浅色字）。
+//  下面这组编号化函数把「书签编号 1..3」作为唯一维度传参；
+//  每个编号的状态就是 `Index` 里一个 `@State` 字符串（空串 = 未设置），
+//  所以「独立」在数据层就天然成立，不靠任何互斥判断。
+// --------------------------------------------------------------------
+
+/** 书签按钮总数（书签1 / 书签2 / 书签3）。 */
+export const BM_COUNT: number = 3;
+/** 书签编号合法区间（1..BM_COUNT）。 */
+export const BM_IDX_MIN: number = 1;
+export const BM_IDX_MAX: number = BM_COUNT;
+
+/** 已设定书签的**黄底黑字**配色（用户原话：「已设定的书签按钮显示为黄底黑字」）。 */
+export const BM_ON_BG: string = '#f5c518';      // 黄底（按钮背景）
+export const BM_ON_FG: string = '#1a1a1a';      // 黑字（按钮文字）
+/** 未设定书签的**原有默认样式**（与工具行既有按钮同色，逐字不变）。 */
+export const BM_OFF_BG: string = '#2a2f3a';
+export const BM_OFF_FG: string = '#e8ecf4';
+
+/** 编号是否合法（1..BM_COUNT 的整数；脏值一律 false）。 */
+export function bmIdxValidOf(idx: number): boolean {
+  return typeof idx === 'number' && isFinite(idx) &&
+    Math.floor(idx) === idx && idx >= BM_IDX_MIN && idx <= BM_IDX_MAX;
+}
+
+/** 编号 → 按钮文案（1 → '书签1'，2 → '书签2'，3 → '书签3'）。
+ *  脏编号回落到书签1 的文案，绝不返回空串让按钮失去标签。 */
+export function bmLabelOf(idx: number): string {
+  const n: number = bmIdxValidOf(idx) ? idx : BM_IDX_MIN;
+  return '书签' + n;
+}
+
+/** 编号 → 动作码（'bookmark1' / 'bookmark2' / 'bookmark3'），与 doAction 的 case 对齐。
+ *  脏编号回落到 bookmark1，绝不返回空动作码。 */
+export function bmActOf(idx: number): string {
+  const n: number = bmIdxValidOf(idx) ? idx : BM_IDX_MIN;
+  return 'bookmark' + n;
+}
+
+/** 动作码 → 编号（'bookmark1' → 1 …）；不是书签动作码一律回 -1。
+ *  与 bmActOf 是互逆的一对，Index.doAction 用它在 case 里解析编号。 */
+export function bmActIdxOf(act: string): number {
+  if (typeof act !== 'string' || act.length === 0) {
+    return -1;
+  }
+  for (let i: number = BM_IDX_MIN; i <= BM_IDX_MAX; i++) {
+    if (act === bmActOf(i)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** 第 idx 个书签是否已设定（空串 = 未设置）。 */
+export function bmIdxSetOf(path: string): boolean {
+  return bmSetOf(path);
+}
+
+/** 第 idx 个书签按钮的底色：已设定 → 黄底；未设定 → 原有默认底色。 */
+export function bmBgOf(path: string): string {
+  return bmSetOf(path) ? BM_ON_BG : BM_OFF_BG;
+}
+
+/** 第 idx 个书签按钮的字色：已设定 → 黑字；未设定 → 原有默认字色。 */
+export function bmFgOf(path: string): string {
+  return bmSetOf(path) ? BM_ON_FG : BM_OFF_FG;
+}
+
+/** 编号化读屏文案（每个书签各自一份，文案里写明是第几个书签）。 */
+export function bmDescIdxOf(idx: number, path: string): string {
+  const name: string = bmLabelOf(idx);
+  if (!bmSetOf(path)) {
+    return name + '（未设置）：短按不跳转，长按把当前目录设为' + name;
+  }
+  return name + '（已设置）：短按切换，长按把当前目录设为' + name + ' / 取消' + name;
+}
+
+/** 编号化长按结果 → 状态栏文案。 */
+export function bmLongStatusIdxOf(act: number, idx: number, bookmark: string): string {
+  const name: string = bmLabelOf(idx);
+  if (act === BM_LONG_SET) {
+    return '已设为' + name + '：' + (bookmark.length > 0 ? bookmark : '当前目录');
+  }
+  if (act === BM_LONG_CLEAR) {
+    return '已取消' + name;
+  }
+  return name + '：当前没有目录';
+}
+
+/** 编号化短按结果 → 状态栏文案。 */
+export function bmShortStatusIdxOf(act: number, idx: number, bookmark: string): string {
+  const name: string = bmLabelOf(idx);
+  if (act === BM_SHORT_GO) {
+    return '切换到' + name + '：' + bookmark;
+  }
+  return name + ' 未设置（长按把当前目录设为' + name + '）';
+}
+
+/** 三个书签的独立写入：只改第 idx 项（1..3），其它两项**原样拷贝**。
+ *  纯函数（零 IO）：调用方拿到返回的新数组直接赋给 @State（整份换新引用）。
+ *  · idx 越界（非 1..3）→ 原样返回（不改任何项）；
+ *  · 这就是「三个书签独立、互不影响、可同时已设定」在数据层上的保证：
+ *    写第 idx 项时只看 paths[idx-1] 这一项，另外两项不参与任何判断。
+ *  · Noop 守卫：SET 时写 curr，CLEAR 时写 ''，其余写原值。
+ *  返回新数组（长度恒 = BM_COUNT），元素为字符串。 */
+export function bmPathsPatchOf(paths: Array<string>, idx: number, next: string): Array<string> {
+  const out: Array<string> = [];
+  for (let i: number = 0; i < BM_COUNT; i++) {
+    out.push(i < paths.length && typeof paths[i] === 'string' ? paths[i] : '');
+  }
+  if (bmIdxValidOf(idx)) {
+    out[idx - 1] = typeof next === 'string' ? next : '';
+  }
+  return out;
 }

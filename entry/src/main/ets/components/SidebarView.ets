@@ -39,7 +39,8 @@ import { fcHitOf, fcStopPropagationOf } from '../common/FileContextMenu';
 // 第一百二十三轮：单击 / 双击的时间窗判定（放在列表层：行会被 LazyForEach 重建，行内状态存不住）。
 import { RowClickPlan, rowClickPlanOf } from '../common/RowClick';
 // 第三百一十七轮：书签1 的长按阈值（按住超过 1 秒才算长按）。
-import { BM_LONG_PRESS_MS } from '../common/Bookmark';
+// 第三百一十八轮：三个书签按钮的配色（已设定黄底黑字 / 未设定原样式）。
+import { BM_LONG_PRESS_MS, BM_ON_BG, BM_ON_FG } from '../common/Bookmark';
 
 /** 第七十七轮：收起态宽度不再是固定 224vp，改由 Index 侧 acLayoutOf 按容器尺寸
  *  动态下传（@Prop collapsedW）；展开宽 / 三列宽同样全部 adaptive，零预设固定宽度。 */
@@ -113,11 +114,12 @@ export struct SidebarView {
    *  @Prop 数组每次整份换新引用；读它的方法同时读 dirCountVersion 建立 V1 依赖。 */
   @Prop dirCountLabels: Array<string> = [];
   @Prop dirCountVersion: number = 0;
-  /** R317：书签1 是否已设置（驱动按钮高亮 active 态）与读屏文案。
-   *  文案只描述「已设置 / 未设置」与两种按法的行为（不依赖当前目录，
-   *  所以不需要随 browseBase 同步刷新 —— browseBase 不是 @State）。 */
-  @Prop bookmark1On: boolean = false;
-  @Prop bookmark1Desc: string = '';
+  /** R318：三个书签按钮的已设定态与读屏文案（书签1 / 书签2 / 书签3）。
+   *  每个书签各自独立：数组第 idx-1 项只对应该编号按钮，互不影响；
+   *  多个书签可以同时为 true（黄底黑字）。
+   *  @Prop 数组每次整份换新引用（Index 里由 @State 路径数组派生），保障刷新。 */
+  @Prop bookmarkOn: Array<boolean> = [false, false, false];
+  @Prop bookmarkDesc: Array<string> = ['', '', ''];
   // ---- 共享对象引用（非状态：scroller 供翻页滚动判定，dataSource 供 LazyForEach）----
   scroller: Scroller = new Scroller();
   dataSource: GalleryDataSource = new GalleryDataSource();
@@ -129,8 +131,8 @@ export struct SidebarView {
   };
   onAction: (act: string) => void = (act: string): void => {
   };
-  /** R317：书签1 长按（按住 > 1s）回调，由 Index 统一决策「设 / 清书签」。 */
-  onBookmark1Long: () => void = (): void => {
+  /** R318：书签长按（按住 > 1s）回调，入参是书签编号 1..3；由 Index 统一决策「设 / 清书签」。 */
+  onBookmarkLong: (idx: number) => void = (idx: number): void => {
   };
   onScrollIndex: (first: number, last: number) => void = (first: number, last: number): void => {
   };
@@ -204,6 +206,19 @@ export struct SidebarView {
   /** 第三百零六轮：固定排序表头的状态快照。
    *  build() 的 UI 表达式里不允许声明局部变量，故收成一个方法；
    *  直接读四个 @Prop ⇒ 父侧 @State 一变，表头文字 / 高亮 / 箭头跟着重算。 */
+  /** R318：第 i 个书签按钮是否已设定（i = 0..2；数组越界一律 false）。
+   *  读 @Prop bookmarkOn 建立 V1 依赖，Index 换整份新数组时按钮重算。 */
+  private bookmarkOnAt(i: number): boolean {
+    const a: Array<boolean> = this.bookmarkOn;
+    return i >= 0 && i < a.length && a[i] === true;
+  }
+
+  /** R318：第 i 个书签按钮的读屏文案（数组越界回空串）。 */
+  private bookmarkDescAt(i: number): string {
+    const a: Array<string> = this.bookmarkDesc;
+    return i >= 0 && i < a.length && typeof a[i] === 'string' ? a[i] : '';
+  }
+
   private headerState(): SortState {
     return { field: this.sortField, nameAsc: this.nameAsc,
       dateAsc: this.dateAsc, sizeAsc: this.sizeAsc };
@@ -300,13 +315,41 @@ export struct SidebarView {
           //   长按阈值 1 秒由 common/Bookmark.ts 的 BM_LONG_PRESS_MS 唯一定义。
           SideToolButton({ glyph: '←', act: 'up', label: '返回', onAction: this.onAction })
           SideToolButton({ glyph: '▣', act: 'folder', label: '选择', onAction: this.onAction })
+          // R318：三个书签按钮从左到右并排（书签1 / 书签2 / 书签3），各自独立：
+          //   · active 取各自那一位（数组下标 = 编号-1）；
+          //   · 已设定 → 黄底黑字（activeBg=BM_ON_BG / activeFg=BM_ON_FG，SideToolButton 仅在
+          //     active=true 时用它们，未设定时仍是原有默认样式 #2a2f3a 底 / #e8ecf4 字）；
+          //   · 长按回调带编号，Index 只改该编号的 @State，绝不动另外两个；
+          //   · 长按阈值 1 秒仍由 common/Bookmark.ts 的 BM_LONG_PRESS_MS 唯一定义。
           SideToolButton({
             glyph: '☆', act: 'bookmark1', label: '书签1',
-            active: this.bookmark1On,
+            active: this.bookmarkOnAt(0),
+            activeBg: BM_ON_BG,
+            activeFg: BM_ON_FG,
             longPressMs: BM_LONG_PRESS_MS,
-            desc: this.bookmark1Desc,
+            desc: this.bookmarkDescAt(0),
             onAction: this.onAction,
-            onLongPress: this.onBookmark1Long
+            onLongPress: (): void => { this.onBookmarkLong(1); }
+          })
+          SideToolButton({
+            glyph: '☆', act: 'bookmark2', label: '书签2',
+            active: this.bookmarkOnAt(1),
+            activeBg: BM_ON_BG,
+            activeFg: BM_ON_FG,
+            longPressMs: BM_LONG_PRESS_MS,
+            desc: this.bookmarkDescAt(1),
+            onAction: this.onAction,
+            onLongPress: (): void => { this.onBookmarkLong(2); }
+          })
+          SideToolButton({
+            glyph: '☆', act: 'bookmark3', label: '书签3',
+            active: this.bookmarkOnAt(2),
+            activeBg: BM_ON_BG,
+            activeFg: BM_ON_FG,
+            longPressMs: BM_LONG_PRESS_MS,
+            desc: this.bookmarkDescAt(2),
+            onAction: this.onAction,
+            onLongPress: (): void => { this.onBookmarkLong(3); }
           })
         }
         .constraintSize({ minWidth: '100%' })
