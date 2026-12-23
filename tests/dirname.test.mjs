@@ -1322,7 +1322,8 @@ check('只有「选择文件夹」持久化 picker 原始 URI（往上层不再�
   (INDEX.match(/this\.persistFolderUri\(picked\);/g) || []).length, 1);
 check('persistPermission 一次 / activatePermission(policies) 两次（启动激活 + R44 NAS 重试静默重推）；R321c 另有书签 URI 逐条静默激活；只用 READ_MODE',
   (INDEX.match(/fileShare\.persistPermission\(policies\)/g) || []).length === 1 &&
-  (INDEX.match(/fileShare\.activatePermission\(policies\)/g) || []).length === 2 &&
+  // R323：启动 activate 失败会重试一次 → activatePermission(policies) 3 处
+  (INDEX.match(/fileShare\.activatePermission\(policies\)/g) || []).length === 3 &&
   // R322b：+ openFolder 授权自愈 activateCandidatesQuiet 逐条 activate → [policy] 2 处
   (INDEX.match(/fileShare\.activatePermission\(\[policy\]\)/g) || []).length === 2 &&
   (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 5, true);
@@ -2698,12 +2699,12 @@ check('死路径小 key 与 ff1 诊断标记',
 const READPOS_FN = INDEX.slice(INDEX.indexOf('private async readLastPos('),
   INDEX.indexOf('/** 只探最多 RESTORE_PROBE_LIMIT 张'));
 check('readLastPos 读死路径记忆', /p\.get\(POS_KEY_DEAD, ''\)/.test(READPOS_FN), true);
-check('readLastPos 命中死路径记忆立即放弃（零 IO 零等待）',
+check('R323：readLastPos 命中死路径记忆改为清记忆放行（不再 0ms 短路放弃；恢复链会重新激活授权 + 探测）',
   /deadMemoryMatches\(this\.deadMemory, this\.savedDirUri, ok\)/.test(READPOS_FN) &&
-  /this\.giveUpNow\('same dead dir as last time', 0\);/.test(READPOS_FN), true);
-check('死路径记忆命中时不预热 / 不排恢复定时器',
-  READPOS_FN.indexOf('this.giveUpNow') < READPOS_FN.indexOf('this.warmLast(ok)') &&
-  READPOS_FN.indexOf('this.giveUpNow') < READPOS_FN.indexOf('this.scheduleShowLast()'), true);
+  /storeDead\.putSync\(POS_KEY_DEAD, ''\)/.test(READPOS_FN) &&
+  READPOS_FN.includes("giveUpNow('same dead dir as last time'") === false &&
+  READPOS_FN.indexOf('deadMemoryMatches') < READPOS_FN.indexOf('this.warmLast(ok)') &&
+  READPOS_FN.indexOf('deadMemoryMatches') < READPOS_FN.indexOf('this.scheduleShowLast()'), true);
 const WARM_FN = INDEX.slice(INDEX.indexOf('private warmLast('),
   INDEX.indexOf('/** 记下「这张成功显示过了」'));
 check('warmLast 恢复期按住同步文件 IO',
@@ -2754,6 +2755,10 @@ check('死路径记忆同步落盘（putSync + flushSync，无 await）',
   /await/.test(SAVE_DEAD_FN) === false, true);
 const FINISH_FN = INDEX.slice(INDEX.indexOf('private finishPersistActivate('),
   INDEX.indexOf('/** 用户用 picker 选过目录'));
+check('R323：启动 activatePersistedUri 失败先重试一次（NAF_WAIT_MS 之后再 activate），成功照常恢复',
+  /const NAF_WAIT_MS: number = 400;/.test(INDEX) &&
+  /private async activatePersistedUri\(dirUri: string\): Promise<void>[\s\S]{0,2200}await this\.nasRetryWait\(NAF_WAIT_MS\);\s*\n\s*await fileShare\.activatePermission\(policies\);/.test(INDEX) &&
+  /private async activatePersistedUri\(dirUri: string\): Promise<void>[\s\S]{0,2600}this\.finishPersistActivate\(retried\);/.test(INDEX), true);
 check('finishPersistActivate 激活失败立即放弃',
   /this\.giveUpNow\('persist auth lost'/.test(FINISH_FN), true);
 check('showLastOnStart 三处问题信号都立即放弃（不再等 3 秒）',
@@ -5976,11 +5981,11 @@ check('R36 接线 A：restoreDirContextOnly 回填层级 + 画纯清单 + 撤看
   /this\.inAppUpList = true;/.test(R36_DIRCTX) &&
   /this\.markRestoreEntered\(\);/.test(R36_DIRCTX) &&
   /this\.status = '「' \+ label \+ '」· 本层没有图片/.test(R36_DIRCTX), true);
-check('R36 接线 A：死路径记忆 / 授权激活失败都不再抢走零 IO 目录态恢复',
+check('R36/R323 接线 A：授权激活失败不再抢走零 IO 目录态恢复；死路径记忆命中改为清记忆放行',
   (INDEX.match(/dirOnlyResumeWanted\(this\.savedDirCtx,/g) || []).length === 3 &&
-  /if \(!dirOnly && failFastAction\(/.test(INDEX) &&
+  /if \(!dirOnly && deadMemoryMatches\(/.test(INDEX) &&
   /if \(!ok && !dirOnly && failFastAction\(/.test(INDEX) &&
-  /this\.giveUpNow\('same dead dir as last time', 0\);/.test(INDEX) &&
+  INDEX.includes("giveUpNow('same dead dir as last time'") === false &&
   /this\.giveUpNow\('persist auth lost'/.test(INDEX), true);
 check('R36 根因护栏 B：openFolder 签名支持跨候选写法与全量探索开关',
   /isRescan\?: boolean, extraForms\?: string\[\], fullExplore\?: boolean/.test(INDEX), true);

@@ -72,6 +72,9 @@ export const PERSIST_ACTIVATE_MS: number = 1500;
 /** 第四十四轮：NAS / 网络目录重启后首次访问可能 13900002（挂载 / 授权未就绪）。
  *  列举全败且末次错误是 ENOENT 时按此节奏重试（毫秒），重试前静默重推持久授权。 */
 export const NAS_RETRY_DELAYS: number[] = [600, 1800];
+/** R323：启动 activatePermission 失败的**重试等待**（ms）：跨进程服务可能一时没就绪，
+ *  等一小会儿再 activate 一次，成功就照常恢复（不再一失败就踢去选目录）。 */
+export const NAF_WAIT_MS: number = 400;
 /** 上面这个超时的硬上限：防止以后有人把它调成几十秒，变相把恢复拖回启动关键路径。 */
 export const PERSIST_TIMEOUT_MAX_MS: number = 3000;
 /** 「启动恢复进入上次目录」的总预算（ms）。从排程恢复那一刻起算：

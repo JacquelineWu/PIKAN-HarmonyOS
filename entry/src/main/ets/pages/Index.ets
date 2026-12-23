@@ -379,7 +379,7 @@ import { PM_ACT_GAZELIB } from '../common/PictureMenu';
 import {
   ROOT_FOCUS_ID, ESC_REFOCUS_DELAY_MS, ESC_BUILD_TAG, USE_SYSTEM_IMMERSIVE, FOCUS_RETRY_MS, FOCUS_RETRY_MAX, KEY_FOCUS_ID, WIN_STATUS_RETRY_MS,
   WIN_STATUS_RETRY_MAX, QUIT_FALLBACK_DELAY_MS, APP_VERSION, UP_NAV_TAG, RESUME_TAG, RESTORE_TAG, RESTORE_PROBE_LIMIT, PERSIST_TAG,
-  UP_CTX_TAG, UP_LIST_TAG, PERSIST_ACTIVATE_MS, NAS_RETRY_DELAYS, PERSIST_TIMEOUT_MAX_MS, RESTORE_ENTER_TIMEOUT_MS, ENTER_TAG, FF_TAG,
+  UP_CTX_TAG, UP_LIST_TAG, PERSIST_ACTIVATE_MS, NAS_RETRY_DELAYS, NAF_WAIT_MS, PERSIST_TIMEOUT_MAX_MS, RESTORE_ENTER_TIMEOUT_MS, ENTER_TAG, FF_TAG,
   PERSIST_POLICY_LIMIT, CANVAS_BG, FACE_ALGO_VER, FACE_CACHE_DISABLED, FACE_DEBUG_DOT, FACE_BOX_BORDER_W, FACE_BOX_COLOR, FACE_BOX_RADIUS,
   SPREAD_NAME_H, SPREAD_NAME_FONT, SPREAD_NAME_FG, SPREAD_NAME_STROKE, SPREAD_NAME_STROKE_COLOR, SPREAD_NAME_PAD_X, SPREAD_NAME_INSET_MM, SPREAD_NAME_MAX_LINES,
   SPREAD_NAME_MAX_W_VP, SPREAD_NAME_CHAR_EM, SPREAD_NAME_RIGHT_GAP, ZOOM_PCT_RELATIVE_TO_PIXEL, SHOW_DIAG_BADGE, DIAG_OVERLAY_DEFAULT, HIDE_DOT_FILES, SPREAD_PORTRAIT,
@@ -2035,11 +2035,24 @@ struct Index {
       // 更不该弹选择器把用户踢回默认目录；交给 showLastOnStart 的目录态分支。
       const dirOnly: boolean = dirOnlyResumeWanted(this.savedDirCtx,
         AUTO_SHOW_LAST_ON_START, this.userActed, this.resumeDone) === DIR_RESUME_CONTEXT;
-      if (!dirOnly && failFastAction(
-          deadMemoryMatches(this.deadMemory, this.savedDirUri, ok),
-          this.hasRestoreMemory, this.userActed, this.restoreSettled) === FF_GIVEUP) {
-        this.giveUpNow('same dead dir as last time', 0);
-        return;
+      // R323：死路径记忆改为「只提示、不短路」——
+      //  旧逻辑 deadMemoryMatches 一命中就 giveUpNow 以 0ms 短路放弃，
+      //  连持久授权再激活 / 探测都不做，直接把用户踢去选目录；可上次失败可能只是
+      //  授权激活慢/一时没激活，这次重启重新 activate 就能恢复。
+      //  现在命中只清掉记忆，恢复链照常走（beginRestore → activate → probe）；
+      //  若真恢复不了，恢复链自己的 failFast 仍会立即 giveUpNow 并重记。
+      if (!dirOnly && deadMemoryMatches(this.deadMemory, this.savedDirUri, ok)) {
+        this.deadMemory = '';
+        const storeDead: preferences.Preferences | undefined = this.prefs;
+        if (storeDead !== undefined) {
+          try {
+            storeDead.putSync(POS_KEY_DEAD, '');
+            storeDead.flushSync();
+          } catch (e) {
+            hilog.warn(DOMAIN, TAG, 'dead memory clear failed: %{public}s', JSON.stringify(e));
+          }
+        }
+        hilog.info(DOMAIN, TAG, 'dead memory matched: cleared, give restore a chance (R323)');
       }
       // 预热「上次成功显示的那张」：后台解 1 张，与下面读位置/恢复完全解耦，
       // 就算它失败也只是少一次缓存命中，不影响任何别的路径。
@@ -2604,7 +2617,20 @@ struct Index {
       this.finishPersistActivate(true);
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'persist: activate failed: %{public}s', JSON.stringify(e));
-      this.finishPersistActivate(false);
+      // R323：激活失败先**重试一次**（跨进程服务可能一时没就绪 / 刚开机）；
+      //  重试成功照常恢复；再失败才走原来的「立即放弃」。
+      let retried: boolean = false;
+      try {
+        await this.nasRetryWait(NAF_WAIT_MS);
+        await fileShare.activatePermission(policies);
+        retried = true;
+      } catch (e2) {
+        hilog.warn(DOMAIN, TAG, 'persist: activate retry failed: %{public}s', JSON.stringify(e2));
+      }
+      this.finishPersistActivate(retried);
+      if (this.persistSettled) {
+        return;
+      }
     }
     // R321c：书签目录也要激活 —— 重启后只激活了 savedDirUri（上次 picker 授权的根）。
     //  书签若是之前另一次「选择」授予的目录（或同根的 URI 形态），不激活就没有授权：
