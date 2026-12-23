@@ -163,7 +163,8 @@ import { BM_LONG_SET, BM_LONG_CLEAR, BM_LONG_NOOP,
   BM_SHORT_GO, BM_SHORT_NONE, BM_COUNT, bmSameDirOf, bmLongActionResultOf,
   bmShortActionResultOf, bmSetOf, bmActIdxOf, bmIdxValidOf, bmLabelOf,
   bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf,
-  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf, bmAuthFirstOf } from '../common/Bookmark';
+  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf, bmAuthFirstOf,
+  bmDocsFormsOf } from '../common/Bookmark';
 // 第一百二十轮：目录树的选中 / 打开 / 键盘 / 条目操作（复制 / 剪切 / 删除）真值源。
 import { TN_ACT_COPY, TN_ACT_CUT, TN_ACT_DELETE, tnMoveOf, tnMoveWrapOf, tnSelAfterRemoveOf,
   tnActionEnabledOf, tnIsDirOf, tnSelectStatusOf, tnOpenHintOf,
@@ -2623,7 +2624,50 @@ struct Index {
     }
     for (let i: number = 0; i < this.bookmarkPaths.length; i++) {
       const u: string = this.bookmarkPaths[i];
-      if (typeof u !== 'string' || u.length === 0 || u.indexOf('://') < 0) {
+      if (typeof u !== 'string' || u.length === 0) {
+        continue;
+      }
+      // R322：书签存的不一定是 `file://` 形态（可能是 plain 路径）—— 两种都试：
+      //   · 自身（scheme 形态） / bmFormsOf（同授权形态 + 编码 + docs 形态候选）；
+      //   · 逐条单独 activatePermission，失败的候选继续试下一个；全部静默。
+      // 例：书签 = plain /storage/…/人像/青丘/编号…；上次 picker 选的却是兄弟目录
+      //  /…/人像/微信（savedDirUri）→ rawBrowseFormOf 生成不出来 → 靠 bmDocsFormsOf
+      //  给出 file://docs 形态去 activate（若该 URI 曾被持久化，就能恢复授权）。
+      const cands: Array<string> = bmFormsOf(u, this.authRootsOf());
+      const docs: Array<string> = bmDocsFormsOf(u);
+      for (let d: number = 0; d < docs.length; d++) {
+        if (cands.indexOf(docs[d]) < 0) {
+          cands.push(docs[d]);
+        }
+      }
+      for (let c: number = 0; c < cands.length; c++) {
+        const cu: string = cands[c];
+        if (cu.indexOf('://') < 0) {
+          continue;   // plain 路径不能 activatePermission，跳过
+        }
+        try {
+          const policy: fileShare.PolicyInfo = {
+            uri: cu,
+            operationMode: fileShare.OperationMode.READ_MODE
+          };
+          await fileShare.activatePermission([policy]);
+          hilog.info(DOMAIN, TAG, 'persist: bookmark%{public}d activated', i + 1);
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'persist: bookmark%{public}d activate failed (ignored): %{public}s',
+            i + 1, JSON.stringify(e));
+        }
+      }
+    }
+  }
+
+  /** R322b：把候选里的 scheme 形态（file://docs/...）逐个 activatePermission（静默）。
+   *  返回 true = 至少有一条激活成功（调用方重试一轮候选循环）；全失败返回 false。
+   *  逐条 try：平台对非持久化过的 URI 可能拒绝，失败继续试下一条。 */
+  private async activateCandidatesQuiet(cands: Array<string>): Promise<boolean> {
+    let ok: boolean = false;
+    for (let i: number = 0; i < cands.length; i++) {
+      const u: string = cands[i];
+      if (typeof u !== 'string' || u.indexOf('://') < 0) {
         continue;
       }
       try {
@@ -2632,12 +2676,29 @@ struct Index {
           operationMode: fileShare.OperationMode.READ_MODE
         };
         await fileShare.activatePermission([policy]);
-        hilog.info(DOMAIN, TAG, 'persist: bookmark%{public}d activated', i + 1);
+        ok = true;
+        hilog.info(DOMAIN, TAG, 'openFolder: candidate activated for retry');
       } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'persist: bookmark%{public}d activate failed (ignored): %{public}s',
-          i + 1, JSON.stringify(e));
+        hilog.warn(DOMAIN, TAG, 'openFolder: candidate activate failed (ignored)');
       }
     }
+    return ok;
+  }
+
+  /** R322：与 authFormsOf 同源的 roots（pickRootUri / browseDir / savedDirUri）。
+   *  抽出供 activateBookmarkUrisQuiet 复用 —— 避免两处各写一遍拼凑逻辑。 */
+  private authRootsOf(): Array<string> {
+    const roots: Array<string> = [];
+    if (this.pickRootUri.length > 0) {
+      roots.push(this.pickRootUri);
+    }
+    if (this.browseDir.length > 0) {
+      roots.push(this.browseDir);
+    }
+    if (this.savedDirUri.length > 0) {
+      roots.push(this.savedDirUri);
+    }
+    return roots;
   }
 
   /** 第四十四轮：毫秒级等待（NAS 重连重试节奏用）。
@@ -9741,6 +9802,12 @@ struct Index {
       // 只对网络目录形态重试（本地 ENOENT 是真删了，快速失败），重试前静默重推
       // 一次持久授权；等待期间被新导航抢占（epoch 过期）则立即让位。
       const netRetry: boolean = isNetworkDirUri(dirUri);
+      // R322b：本地目录「授权没激活」的自愈重试（最多一次）：
+      //  重启后只激活 savedDirUri；书签/子目录若是别的授权树（如上次 picker 选的是
+      //  兄弟目录 人像/微信，而书签在 人像/青丘/…），listFile 能列(或列不了)、
+      //  但 fs.open 子图失败 → 图档不能预览、点目录 13900002。
+      //  这里拿候选里的 scheme 形态（file://docs/...）逐个 activatePermission 后再试一轮。
+      let authHealTried: boolean = false;
       for (let attempt = 0; ; attempt++) {
         exploreForms = [];
         exploreGroups = [];
@@ -9772,6 +9839,18 @@ struct Index {
             lastErr = JSON.stringify(e);
             hilog.warn(DOMAIN, TAG, 'listFile FAIL [%{public}d] %{public}s → %{public}s',
               c, cand, lastErr);
+          }
+        }
+        // R322b：授权自愈 —— 结果不理想（全失败 或 列出来了但子图打不开）且还没试过
+        //  → 把候选里的 scheme 形态逐个 activatePermission 后重试一轮。
+        if (!authHealTried && isRescan !== true && (base.length === 0 || !childReadable)) {
+          authHealTried = true;
+          const healed: boolean = await this.activateCandidatesQuiet(candidates);
+          if (myEpoch !== this.openEpoch) {
+            return true;
+          }
+          if (healed) {
+            continue;   // 重新跑一轮候选循环（attempt 不增；下一轮 authHealTried 已 true）
           }
         }
         // 收口：列出来了 / 重试额度用完 / 不是 ENOENT / 不是网络目录 / 自动重扫 —— 都不再重试。
@@ -10836,17 +10915,7 @@ struct Index {
    *  rootFormParentOf（根是 target 自身或子孙）/ encodePathForm 生成候选。
    *  这些形态会被 openFolder 的 bmPreferAuthBaseOf 优先选中为 base。 */
   private authFormsOf(target: string): Array<string> {
-    const roots: Array<string> = [];
-    if (this.pickRootUri.length > 0) {
-      roots.push(this.pickRootUri);
-    }
-    if (this.browseDir.length > 0) {
-      roots.push(this.browseDir);
-    }
-    if (this.savedDirUri.length > 0) {
-      roots.push(this.savedDirUri);
-    }
-    return bmFormsOf(target, roots);
+    return bmFormsOf(target, this.authRootsOf());
   }
 
   /** 第 idx 个书签：**短按**（未超过 1 秒）。

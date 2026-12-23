@@ -277,6 +277,39 @@ export function bmPathsPatchOf(paths: Array<string>, idx: number, next: string):
  *   · `encodePathForm(target)`：百分号编码写法（中文 + 空格 + 特殊字符目录名
  *     在 fs.listFile 的某些形态下必须编码才认得，未编码写法直接 13900002）。
  *  空串 / 重复一律剔除；roots 里的空串自动跳过。纯字符串、零 IO。 */
+/** R322：把目标路径转成 `file://docs` 文档 provider 形态的候选（供 openFolder /
+ *  activatePermission 使用）。`file://docs` 是 HarmonyOS DocumentViewPicker 的
+ *  伪 authority（picker 返回的目录 URI 就是这个形态）。
+ *  · target 已是 `://` 形态 → 只返回它自身（不再套 docs）；
+ *  · plain 路径 → 返回 `file://docs` + 原路径 与 `file://docs` + 编码路径（中文 / 空格 /
+ *    特殊字符两种写法）。深路径（含 `人像/青丘/编号… 模特 小瑞`）两种都保留。
+ *  · 空串 → []。纯字符串、零 IO。 */
+export function bmDocsFormsOf(target: string): Array<string> {
+  const out: Array<string> = [];
+  if (typeof target !== 'string' || target.length === 0) {
+    return out;
+  }
+  if (target.indexOf('://') >= 0) {
+    out.push(target);
+    return out;
+  }
+  // plain → docs
+  let p: string = target;
+  while (p.length > 1 && p.charAt(p.length - 1) === '/') {
+    p = p.substring(0, p.length - 1);
+  }
+  const raw: string = p.charAt(0) === '/' ? ('file://docs' + p) : ('file://docs/' + p);
+  out.push(raw);
+  const enc: string = encodePathForm(p);
+  if (enc.length > 0 && enc !== p) {
+    const encUri: string = enc.charAt(0) === '/' ? ('file://docs' + enc) : ('file://docs/' + enc);
+    if (encUri !== raw) {
+      out.push(encUri);
+    }
+  }
+  return out;
+}
+
 export function bmFormsOf(target: string, roots: Array<string>): Array<string> {
   const out: Array<string> = [];
   const seen: Set<string> = new Set<string>();
@@ -289,6 +322,15 @@ export function bmFormsOf(target: string, roots: Array<string>): Array<string> {
   };
   if (typeof target !== 'string' || target.length === 0) {
     return out;
+  }
+  // ⓪ R322：**file://docs 文档 provider 形态**（picker 返回的正是这种 URI）——
+  //   书签里若是 plain 路径，或授权根（savedDirUri）不是它的祖先（例如用户上次
+  //   「选择」的是兄弟目录 人像/微信，而书签在 人像/青丘/…），rawBrowseFormOf 生成
+  //   不出来。这里直接给 docs 形态候选：若该 URI 曾被持久化过（或系统按根递归授权），
+  //   listFile / fs.open 就能成功。放在最前（bmAuthFirstOf 也会把它当前置授权形态）。
+  const docs: Array<string> = bmDocsFormsOf(target);
+  for (let i: number = 0; i < docs.length; i++) {
+    add(docs[i]);
   }
   // ① 与授权根同形态的**正向**深层写法（最高优先：children 也在同一授权树里）
   if (Array.isArray(roots)) {

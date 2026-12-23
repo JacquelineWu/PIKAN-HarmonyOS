@@ -17,7 +17,7 @@ import {
   bmShortActionResultOf, bmSetOf, bmDescOf, bmLongStatusOf, bmShortStatusOf,
   bmIdxValidOf, bmLabelOf, bmActOf, bmActIdxOf, bmBgOf, bmFgOf,
   bmDescIdxOf, bmLongStatusIdxOf, bmShortStatusIdxOf, bmPathsPatchOf,
-  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf, bmAuthFirstOf
+  bmFormsOf, bmJumpFailStatusOf, bmPreferAuthBaseOf, bmAuthFirstOf, bmDocsFormsOf
 } from '../entry/src/main/ets/common/Bookmark.ts';
 
 let passed = 0;
@@ -241,10 +241,19 @@ console.log('\n--- ⑨ R320：书签跳转候选扩展（13900002 修复）---')
     forms.indexOf('file://docs/storage/Users/currentUser/Download/小红书笔记') >= 0 &&
     forms.every(s => s.length > 0) &&
     new Set(forms).size === forms.length, true);
-  check('bmFormsOf：无 roots 时仍有编码形态兜底；空 target 返回空数组',
-    bmFormsOf(T, []).join('|') === T_ENC && bmFormsOf('', ['/x']).length === 0, true);
-  check('bmFormsOf：旁支 root 不会生成越级 / 错层写法（只留编码形态）',
-    bmFormsOf(T, ['file://docs/storage/Users/currentUser/Download/其他']).join('|') === T_ENC, true);
+  check('bmFormsOf：无 roots 时仍有 docs 形态 + 编码形态兜底；空 target 返回空数组',
+    (() => {
+      const f = bmFormsOf(T, []);
+      return f.indexOf(T_ENC) >= 0 && f.indexOf('file://docs' + T) >= 0 &&
+        bmFormsOf('', ['/x']).length === 0;
+    })(), true);
+  check('bmFormsOf：旁支 root 不会生成越级 / 错层写法（只留 docs 形态 + 编码形态）',
+    (() => {
+      const f = bmFormsOf(T, ['file://docs/storage/Users/currentUser/Download/其他']);
+      return f.indexOf(T_ENC) >= 0 && f.indexOf('file://docs' + T) >= 0 &&
+        f.every(s => s === T_ENC ||
+          s.indexOf('file://docs/storage/Users/currentUser/Download/') === 0);
+    })(), true);
   check('bmJumpFailStatusOf：含书签编号、目录名与重新设定指引（非空）',
     (() => {
       const s = bmJumpFailStatusOf(2, T);
@@ -252,6 +261,33 @@ console.log('\n--- ⑨ R320：书签跳转候选扩展（13900002 修复）---')
         s.indexOf('重新长按') >= 0;
     })(), true);
   // R321：授权根是 target 的祖先 → 正向同形态 URI（书签大多在授权根的子目录里）
+  check('R322b：openFolder 授权自愈 —— 结果不理想时对 scheme 候选逐个 activatePermission 后重试一轮（仅一次 + epoch 守卫）',
+    /let authHealTried: boolean = false;/.test(INDEX) &&
+    /if \(!authHealTried && isRescan !== true && \(base\.length === 0 \|\| !childReadable\)\)/.test(INDEX) &&
+    /const healed: boolean = await this\.activateCandidatesQuiet\(candidates\);/.test(INDEX) &&
+    /private async activateCandidatesQuiet\(cands: Array<string>\): Promise<boolean>/.test(INDEX) &&
+    /if \(healed\) \{\s*continue;/.test(INDEX), true);
+  check('R322 bmDocsFormsOf：plain 路径 → file://docs 形态（原样 + 编码）；已是 scheme 形态原样返回',
+    (() => {
+      const sp = '/storage/Users/currentUser/Download/人像/青丘/编号202631 模特 小瑞';
+      const d = bmDocsFormsOf(sp);
+      return d[0] === 'file://docs' + sp &&
+        d.length >= 2 && d[1].indexOf('file://docs/storage/Users/currentUser/Download/%E4%BA%BA') === 0 &&
+        bmDocsFormsOf('file://docs/storage/a').join('|') === 'file://docs/storage/a' &&
+        bmDocsFormsOf('').length === 0;
+    })(), true);
+  check('R322 bmFormsOf：docs 形态排在最前（bmAuthFirstOf 也会把它当授权形态前置）',
+    (() => {
+      const sp = '/storage/Users/currentUser/Download/人像/青丘/编号202631 模特 小瑞';
+      const f = bmFormsOf(sp, []);
+      const af = bmAuthFirstOf([sp, f[0]], f);
+      return f[0] === 'file://docs' + sp && af[0] === f[0];
+    })(), true);
+  check('R322：activateBookmarkUrisQuiet 对书签做 docs 形态 + bmFormsOf 多候选逐条激活（plain 书签也可恢复授权）',
+    /private async activateBookmarkUrisQuiet\(\): Promise<void>[\s\S]{0,1200}bmFormsOf\(u, this\.authRootsOf\(\)\)/.test(INDEX) &&
+    /private async activateBookmarkUrisQuiet\(\): Promise<void>[\s\S]{0,1600}bmDocsFormsOf\(u\)/.test(INDEX) &&
+    /private async activateBookmarkUrisQuiet\(\): Promise<void>[\s\S]{0,2600}cu\.indexOf\(':\/\/'\) < 0/.test(INDEX) &&
+    /private async activateBookmarkUrisQuiet\(\): Promise<void>[\s\S]{0,3000}await fileShare\.activatePermission\(\[policy\]\);/.test(INDEX), true);
   check('R321 bmFormsOf：授权根是 target 祖先时，rawBrowseFormOf 生成同形态 URI 并排在最前',
     (() => {
       const f = bmFormsOf(T, ['file://docs/storage/Users/currentUser/Download']);
@@ -298,11 +334,11 @@ console.log('\n--- ⑨ R320：书签跳转候选扩展（13900002 修复）---')
   check('Index.bookmarkShortPress：openFolder(target,false,false)（不弹选择器）+ 失败提示 bmJumpFailStatusOf',
     /private bookmarkShortPress[\s\S]{0,1600}this\.openFolder\(target, false, false\)/.test(INDEX) &&
     /private bookmarkShortPress[\s\S]{0,2600}bmJumpFailStatusOf\(idx, target\)/.test(INDEX), true);
-  check('R321：openFolder 默认补 authFormsOf（同授权形态 + 编码形态）候选；authFormsOf 收 pickRootUri/browseDir/savedDirUri',
-    /private authFormsOf\(target: string\): Array<string>[\s\S]{0,1200}bmFormsOf\(target, roots\)/.test(INDEX) &&
-    /private authFormsOf\(target: string\): Array<string>[\s\S]{0,600}this\.pickRootUri/.test(INDEX) &&
-    /private authFormsOf\(target: string\): Array<string>[\s\S]{0,600}this\.browseDir/.test(INDEX) &&
-    /private authFormsOf\(target: string\): Array<string>[\s\S]{0,600}this\.savedDirUri/.test(INDEX) &&
+  check('R321/R322：openFolder 默认补 authFormsOf 候选（authFormsOf→authRootsOf 收 pickRootUri/browseDir/savedDirUri）',
+    /private authFormsOf\(target: string\): Array<string>[\s\S]{0,200}bmFormsOf\(target, this\.authRootsOf\(\)\)/.test(INDEX) &&
+    /private authRootsOf\(\): Array<string>[\s\S]{0,600}this\.pickRootUri/.test(INDEX) &&
+    /private authRootsOf\(\): Array<string>[\s\S]{0,600}this\.browseDir/.test(INDEX) &&
+    /private authRootsOf\(\): Array<string>[\s\S]{0,800}this\.savedDirUri/.test(INDEX) &&
     /ef = this\.authFormsOf\(dirUri\);/.test(INDEX) &&
     /extraForms = ef;/.test(INDEX) &&
     /candidates = upExploreFormsOf\(\[candidates, extraForms\]\);/.test(INDEX), true);

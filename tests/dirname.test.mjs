@@ -1323,8 +1323,9 @@ check('只有「选择文件夹」持久化 picker 原始 URI（往上层不再�
 check('persistPermission 一次 / activatePermission(policies) 两次（启动激活 + R44 NAS 重试静默重推）；R321c 另有书签 URI 逐条静默激活；只用 READ_MODE',
   (INDEX.match(/fileShare\.persistPermission\(policies\)/g) || []).length === 1 &&
   (INDEX.match(/fileShare\.activatePermission\(policies\)/g) || []).length === 2 &&
-  (INDEX.match(/fileShare\.activatePermission\(\[policy\]\)/g) || []).length === 1 &&
-  (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 4, true);
+  // R322b：+ openFolder 授权自愈 activateCandidatesQuiet 逐条 activate → [policy] 2 处
+  (INDEX.match(/fileShare\.activatePermission\(\[policy\]\)/g) || []).length === 2 &&
+  (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 5, true);
 check('PolicyInfo 显式类型、SDK 调用都包在 try/catch 内',
   (INDEX.match(/Array<fileShare\.PolicyInfo>/g) || []).length === 3 &&
   /try \{\s*\n\s*await fileShare\.activatePermission\(policies\);/.test(PERSIST_FNS) &&
@@ -6600,8 +6601,8 @@ check('R44 重试前静默重推持久授权：reactivatePersistQuiet 绝不调�
   INDEX.slice(INDEX.indexOf('private async reactivatePersistQuiet'),
     INDEX.indexOf('private async warmRestoreDirQuiet')).includes('finishPersistActivate(') === false &&
   /await this\.reactivatePersistQuiet\(\);/.test(INDEX), true);
-check('R44 重试期间可被抢占：两次 epoch 校验（等待前 / 等待后），被抢占即让位不落状态',
-  (INDEX.match(/if \(myEpoch !== this\.openEpoch\) \{/g) || []).length === 3, true);
+check('R44 重试期间可被抢占：两次 epoch 校验（等待前 / 等待后），被抢占即让位不落状态；R322b 授权自愈也加同一道 epoch 守卫（共 4 处）',
+  (INDEX.match(/if \(myEpoch !== this\.openEpoch\) \{/g) || []).length === 4, true);
 check('R44 恢复态预热：restoreDirContextOnly 渲染后静默 warmRestoreDirQuiet（纯探测，不碰视图 / 状态栏 / folderBusy）',
   /this\.warmRestoreDirQuiet\(base\)\.catch/.test(INDEX) &&
   /private async warmRestoreDirQuiet\(base: string\): Promise<void> \{/.test(INDEX) &&
