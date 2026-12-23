@@ -10389,8 +10389,8 @@ check('③ Index.ets：四个 @State 动态宽 + refreshAdaptiveLayout 单点收
   INDEX77.includes('private refreshAdaptiveLayout(rowNames: Array<string>): void {') &&
   INDEX77.includes('const a: AcLayout = acLayoutOf(this.lastRootW, rowNames, sizeTexts);') &&
   INDEX77.includes('this.autoSizeW = acWidthSafeOf(a.sizeW, a.dateW);') &&
-  // R117：切模式重置宽度再补一处 → 7。
-  (INDEX77.match(/this\.refreshAdaptiveLayout\(/g) || []).length === 7 &&
+  // R117：切模式重置宽度再补一处 → 7；R324：rebuildDirCountLabels 文案变更后补一处 → 8。
+  (INDEX77.match(/this\.refreshAdaptiveLayout\(/g) || []).length === 8 &&
   INDEX77.includes('LIST_W = 280') === false && INDEX77.includes('LIST_MAX_W') === false &&
   INDEX77.includes('listWidthForNames') === false && INDEX77.includes('textWidthVp,') === false, true);
 check('③ SidebarView / ArchiveRow：零预设固定列宽，动态宽逐行下传，R76 两处 5mm 间距保留',
@@ -10482,8 +10482,8 @@ check('② Index 四个 @State 动态宽 + refreshAdaptiveLayout 单点收口零
   // R110：收起宽也走「用户拖出来的值 → 同一套夹取」，与展开宽完全同源。
   INDEX78.includes('this.collapsedW = splitSidebarWOf(this.sidebarCollapsedUserW, autoCollapsedW, this.lastRootW);') &&
   // R108：拖拽结束 / 双击复位各补一次重算 → 4 + 2（复位里那次也走同一个收口）。
-  // R117：切模式重置宽度再补一处 → 7。
-  (INDEX78.match(/this\.refreshAdaptiveLayout\(/g) || []).length === 7, true);
+  // R117：切模式重置宽度再补一处 → 7。R324：rebuildDirCountLabels 变更后再补 → 8。
+  (INDEX78.match(/this\.refreshAdaptiveLayout\(/g) || []).length === 8, true);
 
 console.log('--- 第七十八轮 ③：三个按钮仅图案标识、零文字标签 + 按下/未按下反馈（R78）---');
 check('③ R317：工具行只剩「返回 / 选择 / 书签1」三个文字按钮，三个排序图案按钮已移除',
@@ -20736,6 +20736,26 @@ check('⑥ 零回归护栏：幻灯片推进不复位、EXIF 刷新链、菜单 
   pmItemByAct(pmItemsOf(), PM_ACT_EXIF).label === '显示EXIF' &&
   pmMenuHeightOf(R310_ITEM_COUNT) === R310_MENU_H &&
   PANELS.includes("(f: PmExifField) => f.label + '#' + f.value"), true);
+
+console.log('\n--- R324：书签往返后「项目数量」被裁（38 项 → 3）—— 列宽必须在 dirCountLabels 就位之后算 ---');
+{
+  const APPLY324 = INDEX.slice(INDEX.indexOf('private applyItems('),
+    INDEX.indexOf('private applyItems(') + 9000);
+  check('R324①：applyItems 先 syncDirCountTargets / rebuildDirCountLabels，后 refreshAdaptiveLayout（不再用旧目录 labels 定列宽）',
+    APPLY324.indexOf('this.syncDirCountTargets();') > 0 &&
+    APPLY324.indexOf('this.refreshAdaptiveLayout(rowNames);') > APPLY324.indexOf('this.rebuildDirCountLabels();') &&
+    APPLY324.indexOf('this.refreshAdaptiveLayout(rowNames);') > APPLY324.indexOf('this.syncDirCountTargets();'), true);
+  const REBUILD324 = INDEX.slice(INDEX.indexOf('private rebuildDirCountLabels('),
+    INDEX.indexOf('private rebuildDirCountLabels(') + 1500);
+  check('R324②：rebuildDirCountLabels 文案变更后同步重算列宽（「…」→「38 项」/ 缓存数字变长也撑开列）',
+    /dcLabelsChangedOf\(this\.dirCountLabels, labels\)[\s\S]{0,900}this\.refreshAdaptiveLayout\(names\);/.test(REBUILD324), true);
+  check('R324③：acLayoutOf 的 sizeW 由 sizeTexts（内容量文案）撑开 —— 给足「38 项」/「512 KB」时列宽 ≥ 旧「…」',
+    (() => {
+      const wWithLabels = acLayoutOf(1200, ['编号202631 模特 小瑞'], ['38 项']).sizeW;
+      const wPending = acLayoutOf(1200, ['编号202631 模特 小瑞'], ['…']).sizeW;
+      return wWithLabels > wPending && wWithLabels > 0;
+    })(), true);
+}
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`);
 if (fail > 0) {

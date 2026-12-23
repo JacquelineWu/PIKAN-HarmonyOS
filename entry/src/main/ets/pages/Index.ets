@@ -5118,7 +5118,6 @@ struct Index {
     for (let i = 0; i < this.rows.length; i++) {
       rowNames.push(this.rows[i].name);
     }
-    this.refreshAdaptiveLayout(rowNames);
     this.dataSource.reload(this.rows);
     // 第六十四轮：清单落地后把目录行接进统计链。keepView=自动重扫且条目已变，
     // 说明本层内容真的动过 → 整层缓存失效；普通换源按 uri 保留命中缓存，
@@ -5129,6 +5128,12 @@ struct Index {
     } else {
       this.rebuildDirCountLabels();
     }
+    // R324：adaptive 列宽**必须在 dirCountLabels 就位之后再算**。
+    //  refreshAdaptiveLayout 用 this.dirCountLabels 当「大小」列文本推列宽；
+    //  旧顺序在 labels 还是**上一个目录**的时候算 → 列宽按旧文案（「…」/旧数字）定死
+    //  → 本目录的「38 项」被裁成「3」。书签 → 上返回（另一个目录）→ 再书签进同一目录
+    //  时必然复现（上一目录的 labels 与这一层完全不同）。
+    this.refreshAdaptiveLayout(rowNames);
     // R316：换目录 / 重扫落地后主动踢一次心跳，不让用户干等定时器
     //  （心跳 1.5~3s 一拍；进目录后马上就能看到数字开始「N 项」逐行落地）。
     //  只排一个短延时定时器，到点仍走 tickDirCount 的完整闸门判定，绝不绕过闸门。
@@ -17405,6 +17410,13 @@ struct Index {
     if (dcLabelsChangedOf(this.dirCountLabels, labels)) {
       this.dirCountLabels = labels;
       this.dirCountVersion = this.dirCountVersion + 1;
+      // R324：内容量文案变了（「…」→「38 项」/ 缓存恢复新数字）→ 列宽按新文案重算，
+      //  否则「大小」列仍按旧文案宽度 → 数字被裁（38 项 显示成 3）。
+      const names: Array<string> = [];
+      for (let i: number = 0; i < this.rows.length; i++) {
+        names.push(this.rows[i].name);
+      }
+      this.refreshAdaptiveLayout(names);
     }
   }
 
