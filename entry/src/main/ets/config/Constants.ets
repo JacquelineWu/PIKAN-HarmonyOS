@@ -88,6 +88,14 @@ export const FF_TAG: string = 'ff1';
 /** 一次 persist / activate 最多带几个 policy。**恒为 1**：只授权 picker 返回的原始
  *  目录 URI，绝不把快照里几百条拼出来的子文件 uri 塞进去（批量跨进程调用 = 冻结源）。 */
 export const PERSIST_POLICY_LIMIT: number = 1;
+/** R325：目录 URI 的持久授权 / 激活用「读 + 写 + 建 + 删 + 改名」完整模式。
+ *  R120 起一直用 READ_MODE（只读）→ 右键「删除」调 fs.unlink / fs.rmdir 必被系统拒绝
+ *  （「删除『xxx』失败（只读授权或被系统拒绝）」）。SDK 26 的 OperationMode 位掩码：
+ *    READ_MODE=0b1(11) · WRITE_MODE=0b10(11) · CREATE_MODE=0b100(20+) ·
+ *    DELETE_MODE=0b1000(20+) · RENAME_MODE=0b10000(20+)。
+ *  用位或组合成一个 number，persist / activate / 书签激活 全用同一套；
+ *  平台拒绝写权限时（如只读 URI）persist 失败会走既有降级，不影响读。 */
+export const PERSIST_MODE_RW: number = 0b11111;
 /** 预览区底色：Win64 版 c42d92b 起由近黑 #0a0b0d 改为中灰 #5F5F5F —— 看竖图 / 白底扫描件时
  *  更容易判断图片边界，也不至于把暗部细节和背景混在一起。想回深色改回 '#0a0b0d' 即可。 */
 export const CANVAS_BG: string = '#5F5F5F';

@@ -380,7 +380,7 @@ import {
   ROOT_FOCUS_ID, ESC_REFOCUS_DELAY_MS, ESC_BUILD_TAG, USE_SYSTEM_IMMERSIVE, FOCUS_RETRY_MS, FOCUS_RETRY_MAX, KEY_FOCUS_ID, WIN_STATUS_RETRY_MS,
   WIN_STATUS_RETRY_MAX, QUIT_FALLBACK_DELAY_MS, APP_VERSION, UP_NAV_TAG, RESUME_TAG, RESTORE_TAG, RESTORE_PROBE_LIMIT, PERSIST_TAG,
   UP_CTX_TAG, UP_LIST_TAG, PERSIST_ACTIVATE_MS, NAS_RETRY_DELAYS, NAF_WAIT_MS, PERSIST_TIMEOUT_MAX_MS, RESTORE_ENTER_TIMEOUT_MS, ENTER_TAG, FF_TAG,
-  PERSIST_POLICY_LIMIT, CANVAS_BG, FACE_ALGO_VER, FACE_CACHE_DISABLED, FACE_DEBUG_DOT, FACE_BOX_BORDER_W, FACE_BOX_COLOR, FACE_BOX_RADIUS,
+  PERSIST_POLICY_LIMIT, PERSIST_MODE_RW, CANVAS_BG, FACE_ALGO_VER, FACE_CACHE_DISABLED, FACE_DEBUG_DOT, FACE_BOX_BORDER_W, FACE_BOX_COLOR, FACE_BOX_RADIUS,
   SPREAD_NAME_H, SPREAD_NAME_FONT, SPREAD_NAME_FG, SPREAD_NAME_STROKE, SPREAD_NAME_STROKE_COLOR, SPREAD_NAME_PAD_X, SPREAD_NAME_INSET_MM, SPREAD_NAME_MAX_LINES,
   SPREAD_NAME_MAX_W_VP, SPREAD_NAME_CHAR_EM, SPREAD_NAME_RIGHT_GAP, ZOOM_PCT_RELATIVE_TO_PIXEL, SHOW_DIAG_BADGE, DIAG_OVERLAY_DEFAULT, HIDE_DOT_FILES, SPREAD_PORTRAIT,
   DIR_POLL_MS, MTIME_STAT_TIMEOUT_MS, RIGHT_PAGE_RETRY_DELAYS, DIR_RESCAN_DEBOUNCE_MS, RESUME_REFRESH_RETRY_MS, RESUME_REFRESH_RETRY_MAX, BOOT_REFRESH_RETRY_MS, BOOT_REFRESH_RETRY_MAX,
@@ -2608,13 +2608,16 @@ struct Index {
     for (let i: number = 0; i < uris.length; i++) {
       const policy: fileShare.PolicyInfo = {
         uri: uris[i],
-        operationMode: fileShare.OperationMode.READ_MODE
+        operationMode: PERSIST_MODE_RW
       };
       policies.push(policy);
     }
     try {
       await fileShare.activatePermission(policies);
       this.finishPersistActivate(true);
+      // R325：老用户的持久授权是 READ_MODE → 静默升级为读写删（失败不影响读）
+      this.upgradePersistModeQuiet(dirUri).catch(() => {
+      });
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'persist: activate failed: %{public}s', JSON.stringify(e));
       // R323：激活失败先**重试一次**（跨进程服务可能一时没就绪 / 刚开机）；
@@ -2637,6 +2640,36 @@ struct Index {
     //  listFile 能列出但图档读不了、点子目录报 13900002。
     //  逐条单独 try（平台可能对非原始根 URI 返回错误），失败静默 —— 绝不拖垮主激活。
     await this.activateBookmarkUrisQuiet();
+  }
+
+  /** R325：把已持久化的目录 URI 用 PERSIST_MODE_RW 重新 persist 一次 —— 老用户（R120 起）
+   *  的持久授权是 READ_MODE（只读），反复右键删除永远失败。模式升级后系统登记的是
+   *  读+写+建+删+改名；重启后 activatePermission 用同一模式即可拿到写权限。
+   *  · 只在成功 activate 之后调用（说明持久记录确实在）；
+   *  · 平台可能对「没有写权限的 picker URI」报 INVALID_MODE / 13900001 → 静默吞掉，
+   *    不影响读；下次选目录时 persistFolderUri 还会再带全模式 persist 一次。 */
+  private async upgradePersistModeQuiet(dirUri: string): Promise<boolean> {
+    const uris: Array<string> = persistPolicyUris(dirUri, '', PERSIST_POLICY_LIMIT);
+    if (uris.length === 0) {
+      return false;
+    }
+    const policies: Array<fileShare.PolicyInfo> = [];
+    for (let i: number = 0; i < uris.length; i++) {
+      const policy: fileShare.PolicyInfo = {
+        uri: uris[i],
+        operationMode: PERSIST_MODE_RW
+      };
+      policies.push(policy);
+    }
+    try {
+      await fileShare.persistPermission(policies);
+      hilog.info(DOMAIN, TAG, 'persist: mode upgraded to rw for persisted uri');
+      return true;
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'persist: mode upgrade failed (ignored): %{public}s',
+        JSON.stringify(e));
+      return false;
+    }
   }
 
   /** R321c：静默激活 3 个书签 URI 的持久授权（仅 `scheme://` 形态；逐条 try 吞错）。
@@ -2674,7 +2707,7 @@ struct Index {
         try {
           const policy: fileShare.PolicyInfo = {
             uri: cu,
-            operationMode: fileShare.OperationMode.READ_MODE
+            operationMode: PERSIST_MODE_RW
           };
           await fileShare.activatePermission([policy]);
           hilog.info(DOMAIN, TAG, 'persist: bookmark%{public}d activated', i + 1);
@@ -2699,7 +2732,7 @@ struct Index {
       try {
         const policy: fileShare.PolicyInfo = {
           uri: u,
-          operationMode: fileShare.OperationMode.READ_MODE
+          operationMode: PERSIST_MODE_RW
         };
         await fileShare.activatePermission([policy]);
         ok = true;
@@ -2751,7 +2784,7 @@ struct Index {
     for (let i = 0; i < uris.length; i++) {
       const policy: fileShare.PolicyInfo = {
         uri: uris[i],
-        operationMode: fileShare.OperationMode.READ_MODE
+        operationMode: PERSIST_MODE_RW
       };
       policies.push(policy);
     }
@@ -3008,7 +3041,7 @@ struct Index {
     for (let i: number = 0; i < uris.length; i++) {
       const policy: fileShare.PolicyInfo = {
         uri: uris[i],
-        operationMode: fileShare.OperationMode.READ_MODE
+        operationMode: PERSIST_MODE_RW
       };
       policies.push(policy);
     }
@@ -17558,11 +17591,29 @@ struct Index {
     const fail = (): void => {
       this.status = tnActionStatusOf(TN_ACT_DELETE, r.name, false) + ' · ' + ESC_BUILD_TAG;
     };
-    if (tnIsDirOf(kind)) {
-      fs.rmdir(r.uri).then(done).catch(fail);
-    } else {
-      fs.unlink(r.uri).then(done).catch(fail);
-    }
+    // R325：删除是写操作。旧版持久授权只有 READ_MODE（只读），fs.unlink / fs.rmdir
+    //  必被系统拒绝。现在：
+    //   ① 先用 r.uri 直接删（同进程里 picker 授权可能是带写的临时授权，会话内多半能成功）；
+    //   ② 失败 → 对当前目录的授权根 persist 一次 PERSIST_MODE_RW（模式升级）再重试一次；
+    //   ③ 还失败 → 明确提示「只读授权或被系统拒绝」，不假装成功。
+    const tryDelete = (uri: string): Promise<void> => {
+      return tnIsDirOf(kind) ? fs.rmdir(uri) : fs.unlink(uri);
+    };
+    const retryAfterUpgrade = (): void => {
+      const root: string = this.savedDirUri.length > 0 ? this.savedDirUri
+        : (this.pickRootUri.length > 0 ? this.pickRootUri : this.browseBase);
+      this.upgradePersistModeQuiet(root).then((upgraded: boolean): Promise<void> => {
+        if (!upgraded) {
+          return Promise.reject(new Error('mode upgrade failed'));
+        }
+        // persistPermission 成功后需要 activatePermission 才生效（模式变了）
+        return this.activateCandidatesQuiet([root]).then((): Promise<void> => tryDelete(r.uri));
+      }).then(done)
+        .catch(fail);
+    };
+    tryDelete(r.uri).then(done).catch(() => {
+      retryAfterUpgrade();
+    });
   }
 
   /** 回车 = 打开当前高亮项（与双击同一条路径）。 */

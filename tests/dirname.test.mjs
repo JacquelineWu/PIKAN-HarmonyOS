@@ -1320,15 +1320,17 @@ check('一次只带 1 个 policy、超时 1500ms 且不超过 3000ms 硬上限',
   persistTimeoutSafe(1500, 3000), true);
 check('只有「选择文件夹」持久化 picker 原始 URI（往上层不再弹选择器）',
   (INDEX.match(/this\.persistFolderUri\(picked\);/g) || []).length, 1);
-check('persistPermission 一次 / activatePermission(policies) 两次（启动激活 + R44 NAS 重试静默重推）；R321c 另有书签 URI 逐条静默激活；只用 READ_MODE',
-  (INDEX.match(/fileShare\.persistPermission\(policies\)/g) || []).length === 1 &&
+check('R325：persist/activate 全用 PERSIST_MODE_RW（读写建删改名，修「删除失败」）；READ_MODE 清零',
+  (INDEX.match(/fileShare\.persistPermission\(policies\)/g) || []).length === 2 &&
   // R323：启动 activate 失败会重试一次 → activatePermission(policies) 3 处
   (INDEX.match(/fileShare\.activatePermission\(policies\)/g) || []).length === 3 &&
   // R322b：+ openFolder 授权自愈 activateCandidatesQuiet 逐条 activate → [policy] 2 处
   (INDEX.match(/fileShare\.activatePermission\(\[policy\]\)/g) || []).length === 2 &&
-  (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 5, true);
+  (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 0 &&
+  (INDEX.match(/operationMode: PERSIST_MODE_RW/g) || []).length === 6 &&
+  /export const PERSIST_MODE_RW: number = 0b11111;/.test(INDEX), true);
 check('PolicyInfo 显式类型、SDK 调用都包在 try/catch 内',
-  (INDEX.match(/Array<fileShare\.PolicyInfo>/g) || []).length === 3 &&
+  (INDEX.match(/Array<fileShare\.PolicyInfo>/g) || []).length === 4 &&
   /try \{\s*\n\s*await fileShare\.activatePermission\(policies\);/.test(PERSIST_FNS) &&
   /try \{\s*\n\s*await fileShare\.persistPermission\(policies\);/.test(PERSIST_FNS), true);
 check('activate 异常一律降级、绝不抛出',
@@ -13664,12 +13666,13 @@ check('③ 未选中时动作一律不可用（菜单 / 快捷键同一判定）
   tnActionEnabledOf(false, 0) === false && tnActionEnabledOf(false, 2) === false &&
   tnActionEnabledOf(true, 99) === false &&
   INDEX120.includes("· 未选中任何项 ·"), true);
-check('③ 删除必须二次确认：先弹确认框，确认后才 fs 删除（目录 rmdir / 文件 unlink）',
+check('③/R325 删除必须二次确认：先弹确认框，确认后才 fs 删除（目录 rmdir / 文件 unlink）；失败先升级授权模式再重试一次',
   INDEX120.includes('this.delAskOn = true;') &&
   INDEX120.includes('tnDeleteAskOf(this.delName)') &&
   INDEX120.includes('private confirmDelete(): void {') &&
-  INDEX120.includes('fs.rmdir(r.uri).then(done).catch(fail)') &&
-  INDEX120.includes('fs.unlink(r.uri).then(done).catch(fail)'), true);
+  /private confirmDelete\(\): void \{[\s\S]{0,2600}tnIsDirOf\(kind\) \? fs\.rmdir\(uri\) : fs\.unlink\(uri\)/.test(INDEX120) &&
+  /private confirmDelete\(\): void \{[\s\S]{0,3200}upgradePersistModeQuiet\(root\)/.test(INDEX120) &&
+  /private confirmDelete\(\): void \{[\s\S]{0,3600}tryDelete\(r\.uri\)\.then\(done\)\.catch/.test(INDEX120), true);
 check('③ 复制 / 剪切都把真实路径写剪贴板，成功 / 失败都有准确文案',
   INDEX120.includes('const text: string = realPathOf(r.uri);') &&
   INDEX120.includes('pasteboard.getSystemPasteboard().setData(data)') &&
@@ -20755,6 +20758,27 @@ console.log('\n--- R324：书签往返后「项目数量」被裁（38 项 → 3
       const wPending = acLayoutOf(1200, ['编号202631 模特 小瑞'], ['…']).sizeW;
       return wWithLabels > wPending && wWithLabels > 0;
     })(), true);
+}
+
+console.log('\n--- R325：右键删除失败 —— 持久授权改「读+写+建+删+改名」模式 ---');
+{
+  check('R325①：PERSIST_MODE_RW = 0b11111（READ|WRITE|CREATE|DELETE|RENAME）；索引里 READ_MODE 清零',
+    /export const PERSIST_MODE_RW: number = 0b11111;/.test(INDEX) &&
+    INDEX.indexOf('OperationMode.READ_MODE') < 0, true);
+  check('R325②：persistFolderUri（选目录）/ activatePersistedUri（启动）都用 PERSIST_MODE_RW',
+    /private async persistFolderUri\(dirUri: string\): Promise<void> \{[\s\S]{0,1600}operationMode: PERSIST_MODE_RW/.test(INDEX) &&
+    /private async activatePersistedUri\(dirUri: string\): Promise<void> \{[\s\S]{0,900}operationMode: PERSIST_MODE_RW/.test(INDEX), true);
+  check('R325③：启动激活成功后静默 upgradePersistModeQuiet→persistPermission(RW)，老用户只读授权自动升级',
+    /private async upgradePersistModeQuiet\(dirUri: string\): Promise<boolean>/.test(INDEX) &&
+    /private async upgradePersistModeQuiet\(dirUri: string\): Promise<boolean>[\s\S]{0,1600}await fileShare\.persistPermission\(policies\);/.test(INDEX) &&
+    /this\.finishPersistActivate\(true\);[\s\S]{0,400}this\.upgradePersistModeQuiet\(dirUri\)/.test(INDEX), true);
+  check('R325④：confirmDelete 失败 → upgradePersistModeQuiet(root) 成功 → activate → 用 r.uri 重试删除一次',
+    /const tryDelete = \(uri: string\): Promise<void> => \{\s*\n\s*return tnIsDirOf\(kind\) \? fs\.rmdir\(uri\) : fs\.unlink\(uri\);/.test(INDEX) &&
+    /this\.upgradePersistModeQuiet\(root\)\.then\(/.test(INDEX) &&
+    /this\.activateCandidatesQuiet\(\[root\]\)\.then\(\(\): Promise<void> => tryDelete\(r\.uri\)\)/.test(INDEX) &&
+    /tryDelete\(r\.uri\)\.then\(done\)\.catch\(\(\) => \{\s*\n\s*retryAfterUpgrade\(\);/.test(INDEX), true);
+  check('R325⑤：授权模式位掩码自检（READ|WRITE|CREATE|DELETE|RENAME = 31）',
+    (0b1 | 0b10 | 0b100 | 0b1000 | 0b10000) === 0b11111 && 0b11111 === 31, true);
 }
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`);
