@@ -20796,8 +20796,8 @@ console.log('\n--- R326：右键删除仍失败 —— 多形态候选 + 真实�
   check('R326②：失败文案把 BusinessError.code 摊在状态栏最前面，diagLine 也留一份',
     /const errCodeOf = \(e: Object\): string => \{/.test(INDEX) &&
     /'e' \+ code/.test(INDEX) &&
-    /this\.status = '\[' \+ detail \+ '\] ' \+ tnActionStatusOf\(TN_ACT_DELETE, r\.name, false\)/.test(INDEX) &&
-    /可右键「在文件夹中显示」手动删除/.test(INDEX) &&
+    /const hint: string = '\[' \+ detail \+ '\] ' \+\s*\n\s*tnActionStatusOf\(TN_ACT_DELETE, r\.name, false\)/.test(INDEX) &&
+    /this\.status = hint \+ ' · 可右键「在文件夹中显示」手动删除/.test(INDEX) &&
     /this\.diagLine = 'del FAIL \| ' \+ all/.test(INDEX) &&
     /errs\.slice\(0, 4\)\.join\('\/'\)/.test(INDEX) &&
     /hilog\.error\(DOMAIN, TAG, 'delete failed/.test(INDEX), true);
@@ -20839,10 +20839,27 @@ console.log('\n--- R328：实机 [c0:e13900001/r0:e13900001] —— 补 picker �
     /rawRoot\.indexOf\(':\/\/'\) >= 0 \? rawRoot/.test(INDEX) &&
     /const childAuth: string = cands\.length > 0 && cands\[0\]\.indexOf\(':\/\/'\) >= 0/.test(INDEX) &&
     /return this\.grantDeleteOnQuiet\(childAuth\);/.test(INDEX), true);
-  check('R328④：13900001/13900012 权限类失败给「系统不允许本应用删除」明确指引',
-    /const permDenied: boolean = errs\.length > 0 && errs\.every/.test(INDEX) &&
-    /x\.indexOf\('e13900001'\) >= 0 \|\| x\.indexOf\('e13900012'\) >= 0/.test(INDEX) &&
-    /系统不允许本应用删除，请右键「在文件夹中显示」手动删除/.test(INDEX), true);
+  check('R328④/R329：13900001 / 13900012 / 13900002 判定为平台拒绝删除',
+    /const denied: boolean = errs\.length > 0 && errs\.every/.test(INDEX) &&
+    /x\.indexOf\('e13900001'\) >= 0 \|\| x\.indexOf\('e13900012'\) >= 0 \|\|/.test(INDEX) &&
+    /x\.indexOf\('e13900002'\) >= 0\)/.test(INDEX), true);
+}
+
+console.log('\n--- R329：定案 13900001 / 13900002 —— 改为拉起系统文件管理器手动删 ---');
+{
+  check('R329①：平台拒绝时 fcRevealDirUriOf 定位所在目录并拉起系统文件管理器',
+    /const dirUri: string = fcRevealDirUriOf\(kind, r\.uri, this\.browseBase\);/.test(INDEX) &&
+    /this\.openDirInSystemFileManager\(dirUri, r\.name, fcRevealIsDirOf\(kind\), fmHint\);/.test(INDEX) &&
+    /应用无权删除，已在文件管理器打开所在目录，请手动删除/.test(INDEX), true);
+  check('R329②：openDirInSystemFileManager 支持 statusOverride，成功/失败都带删除错误码',
+    /private openDirInSystemFileManager\(dirUri: string, name: string, isDir: boolean,\s*\n\s*statusOverride: string = ''\)/.test(INDEX) &&
+    /const okHint: string = statusOverride\.length > 0 \? statusOverride/.test(INDEX) &&
+    /\? statusOverride \+ ' · 文件管理器拉起失败'/.test(INDEX) &&
+    /this\.status = failHint;/.test(INDEX), true);
+  check('R329③：仍先走应用内候选链（不放弃可能的成功），失败才拉起，绝不假装删除成功',
+    /tryChain\(0\)\.then\(done\)\.catch\(\(\) => \{\s*\n\s*retryAfterUpgrade\(\);/.test(INDEX) &&
+    /if \(denied\) \{[\s\S]{0,600}return;/.test(INDEX) &&
+    !/已在文件管理器打开所在目录[\s\S]{0,400}tnActionStatusOf\(TN_ACT_DELETE, r\.name, true\)/.test(INDEX), true);
 }
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`);

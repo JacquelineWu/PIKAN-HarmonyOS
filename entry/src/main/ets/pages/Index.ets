@@ -17614,13 +17614,24 @@ struct Index {
       const all: string = errs.length > 0 ? errs.join('/') : 'no-detail';
       this.diagLine = 'del FAIL | ' + all + ' | v' + APP_VERSION;
       // 错误码放最前面：状态栏单行 Ellipsis 截的是尾部，前缀一定能留在截图里。
-      const permDenied: boolean = errs.length > 0 && errs.every((x: string): boolean =>
-        x.indexOf('e13900001') >= 0 || x.indexOf('e13900012') >= 0);
-      const hint: string = permDenied
-        ? ' · 系统不允许本应用删除，请右键「在文件夹中显示」手动删除'
-        : ' · 可右键「在文件夹中显示」手动删除';
-      this.status = '[' + detail + '] ' + tnActionStatusOf(TN_ACT_DELETE, r.name, false) +
-        hint + ' · ' + ESC_BUILD_TAG;
+      const denied: boolean = errs.length > 0 && errs.every((x: string): boolean =>
+        x.indexOf('e13900001') >= 0 || x.indexOf('e13900012') >= 0 ||
+        x.indexOf('e13900002') >= 0);
+      const hint: string = '[' + detail + '] ' +
+        tnActionStatusOf(TN_ACT_DELETE, r.name, false);
+      // R329 定案：plain 路径 = 13900001(不允许)、picker 授权形态 = 13900002(ENOENT/未授权)，
+      //  SDK 无系统级删除 API ⇒ 平台只给读授权，应用内删除不可能成功。
+      //  与其让用户反复试，直接拉起系统文件管理器定位到所在目录，明确请他手动删。
+      if (denied) {
+        const dirUri: string = fcRevealDirUriOf(kind, r.uri, this.browseBase);
+        if (dirUri.length > 0) {
+          const fmHint: string = hint + ' · 应用无权删除，已在文件管理器打开所在目录，请手动删除 · ' +
+            ESC_BUILD_TAG;
+          this.openDirInSystemFileManager(dirUri, r.name, fcRevealIsDirOf(kind), fmHint);
+          return;
+        }
+      }
+      this.status = hint + ' · 可右键「在文件夹中显示」手动删除 · ' + ESC_BUILD_TAG;
       hilog.error(DOMAIN, TAG, 'delete failed uri=%{public}s errs=%{public}s', r.uri, all);
     };
     // R326 核心：fs.unlink / fs.rmdir 的 SDK 文档写的是 "Application sandbox path"，
@@ -17873,7 +17884,15 @@ struct Index {
    *  getUIContext().getHostContext()，零新增全局状态、零新增 SDK import（Want 除外）。
    *  ⚠️ 系统应用是否存在、是否接受该 URI 形态属真机事实，编译 / 静态契约证明不了；
    *     两级都失败会在状态栏明确提示，真机按 R75 步骤回传 hilog 即可继续定位。 */
-  private openDirInSystemFileManager(dirUri: string, name: string, isDir: boolean): void {
+  private openDirInSystemFileManager(dirUri: string, name: string, isDir: boolean,
+    statusOverride: string = ''): void {
+    // R329：删除权限被平台拒绝时，由 confirmDelete 传入专属提示（含真实错误码 +
+    //  「请在文件管理器手动删除」指引）；普通「在文件夹中显示」仍用 R75 原文案。
+    const okHint: string = statusOverride.length > 0 ? statusOverride
+      : fcRevealStatusOf(name, true, isDir, ESC_BUILD_TAG);
+    const failHint: string = statusOverride.length > 0
+      ? statusOverride + ' · 文件管理器拉起失败'
+      : fcRevealStatusOf(name, false, isDir, ESC_BUILD_TAG);
     let ability: common.UIAbilityContext | undefined =
       AppStorage.get<common.UIAbilityContext>('abilityContext');
     const host: common.Context | undefined = this.getUIContext().getHostContext();
@@ -17881,12 +17900,10 @@ struct Index {
       ability = host as common.UIAbilityContext;
     }
     if (ability === undefined) {
-      this.status = fcRevealStatusOf(name, false, isDir, ESC_BUILD_TAG);
+      this.status = failHint;
       hilog.warn(DOMAIN, TAG, 'fcReveal: no UIAbilityContext, dir=%{public}s', dirUri);
       return;
     }
-    const okHint: string = fcRevealStatusOf(name, true, isDir, ESC_BUILD_TAG);
-    const failHint: string = fcRevealStatusOf(name, false, isDir, ESC_BUILD_TAG);
 
     // ① 显式系统文件管理器：parameters.fileUri 传【目录】URI（不是文件 URI）。
     const params: Record<string, Object> = {};
