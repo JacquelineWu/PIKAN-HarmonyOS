@@ -17588,32 +17588,98 @@ struct Index {
       this.selRow = tnSelAfterRemoveOf(idx, next.length);
       this.status = tnActionStatusOf(TN_ACT_DELETE, r.name, true) + ' · ' + ESC_BUILD_TAG;
     };
-    const fail = (): void => {
-      this.status = tnActionStatusOf(TN_ACT_DELETE, r.name, false) + ' · ' + ESC_BUILD_TAG;
+    // R326：把真实的 BusinessError.code 摊在状态栏最前面（状态栏单行 Ellipsis，
+    //  前缀才不会被截掉）。R325 静默吞错 → 「只读授权或被系统拒绝」只是猜的文案，
+    //  无法区分 13900001(不允许) / 13900002(路径不存在) / 13900012(权限不足)。
+    const errs: Array<string> = [];
+    const errCodeOf = (e: Object): string => {
+      const be: BusinessError = e as BusinessError;
+      const code: number = (be !== undefined && be.code !== undefined) ? be.code : -1;
+      return 'e' + code;
     };
-    // R325：删除是写操作。旧版持久授权只有 READ_MODE（只读），fs.unlink / fs.rmdir
-    //  必被系统拒绝。现在：
-    //   ① 先用 r.uri 直接删（同进程里 picker 授权可能是带写的临时授权，会话内多半能成功）；
-    //   ② 失败 → 对当前目录的授权根 persist 一次 PERSIST_MODE_RW（模式升级）再重试一次；
-    //   ③ 还失败 → 明确提示「只读授权或被系统拒绝」，不假装成功。
+    const fail = (): void => {
+      const detail: string = errs.length > 0 ? errs.slice(0, 4).join('/') : 'no-detail';
+      const all: string = errs.length > 0 ? errs.join('/') : 'no-detail';
+      this.diagLine = 'del FAIL | ' + all + ' | v' + APP_VERSION;
+      // 错误码放最前面：状态栏单行 Ellipsis 截的是尾部，前缀一定能留在截图里。
+      this.status = '[' + detail + '] ' + tnActionStatusOf(TN_ACT_DELETE, r.name, false) +
+        ' · 可右键「在文件夹中显示」手动删除 · ' + ESC_BUILD_TAG;
+      hilog.error(DOMAIN, TAG, 'delete failed uri=%{public}s errs=%{public}s', r.uri, all);
+    };
+    // R326 核心：fs.unlink / fs.rmdir 的 SDK 文档写的是 "Application sandbox path"，
+    //  而 r.uri 是 picker 授权形态的拼接 URI（file://docs/...，R321b 特意让 base
+    //  取授权形态）。两种形态各有各的成功可能，逐个试，任一成功即算删除成功。
     const tryDelete = (uri: string): Promise<void> => {
       return tnIsDirOf(kind) ? fs.rmdir(uri) : fs.unlink(uri);
     };
+    const cands: Array<string> = [];
+    const pushCand = (u: string): void => {
+      if (u.length > 0 && cands.indexOf(u) < 0) {
+        cands.push(u);
+      }
+    };
+    pushCand(r.uri);                       // ① 授权形态 URI
+    pushCand(realPathOf(r.uri));           // ② 真实路径（realPathOf 去 scheme + safeDecode）
+    pushCand(stripTrailingSlash(r.uri));   // ③ 去掉可能的尾斜杠
+    const tryChain = (i: number): Promise<void> => {
+      if (i >= cands.length) {
+        return Promise.reject(new Error('all delete candidates failed'));
+      }
+      return tryDelete(cands[i]).catch((e: Object): Promise<void> => {
+        errs.push('c' + i + ':' + errCodeOf(e));
+        // SDK 明确写 rmdir "can be used to remove a single file"：URI 形态下
+        //  unlink 与 rmdir 的授权校验可能走不同分支，文件项再补一次 rmdir。
+        if (!tnIsDirOf(kind)) {
+          return fs.rmdir(cands[i]).catch((e2: Object): Promise<void> => {
+            errs.push('r' + i + ':' + errCodeOf(e2));
+            return tryChain(i + 1);
+          });
+        }
+        return tryChain(i + 1);
+      });
+    };
+    // ② 失败后的第二波：升级根授权模式（R325）→ 激活 → 对子项 URI 单独登记 RW 授权
+    //    → 再跑一遍候选链。全部失败才把错误码显示给用户。
     const retryAfterUpgrade = (): void => {
       const root: string = this.savedDirUri.length > 0 ? this.savedDirUri
         : (this.pickRootUri.length > 0 ? this.pickRootUri : this.browseBase);
       this.upgradePersistModeQuiet(root).then((upgraded: boolean): Promise<void> => {
-        if (!upgraded) {
-          return Promise.reject(new Error('mode upgrade failed'));
+        if (upgraded) {
+          return this.activateCandidatesQuiet([root]).then((): void => {
+          });
         }
-        // persistPermission 成功后需要 activatePermission 才生效（模式变了）
-        return this.activateCandidatesQuiet([root]).then((): Promise<void> => tryDelete(r.uri));
-      }).then(done)
+        return Promise.resolve();
+      }).then((): Promise<void> => {
+        return this.grantDeleteOnQuiet(r.uri);
+      }).then((): Promise<void> => tryChain(0))
+        .then(done)
         .catch(fail);
     };
-    tryDelete(r.uri).then(done).catch(() => {
+    tryChain(0).then(done).catch(() => {
       retryAfterUpgrade();
     });
+  }
+
+  /** R326：对「要删除的子项 URI」单独 persist + activate 一次 PERSIST_MODE_RW。
+   *  逐 URI 授权模型下，持久授权只登记了目录根（PERSIST_POLICY_LIMIT=1），
+   *  子项可能拿不到 DELETE_MODE。picker 没给这条 URI 授权时会报 13900001，
+   *  静默吞掉即可（不影响读，也不假装成功）。 */
+  private async grantDeleteOnQuiet(uri: string): Promise<void> {
+    if (uri.length === 0) {
+      return;
+    }
+    const policies: Array<fileShare.PolicyInfo> = [{
+      uri: uri,
+      operationMode: PERSIST_MODE_RW
+    }];
+    try {
+      await fileShare.persistPermission(policies);
+      await fileShare.activatePermission(policies);
+      hilog.info(DOMAIN, TAG, 'delete: child uri granted rw');
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'delete: child uri grant failed (ignored): %{public}s',
+        JSON.stringify(e));
+    }
   }
 
   /** 回车 = 打开当前高亮项（与双击同一条路径）。 */

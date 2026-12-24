@@ -1320,17 +1320,16 @@ check('一次只带 1 个 policy、超时 1500ms 且不超过 3000ms 硬上限',
   persistTimeoutSafe(1500, 3000), true);
 check('只有「选择文件夹」持久化 picker 原始 URI（往上层不再弹选择器）',
   (INDEX.match(/this\.persistFolderUri\(picked\);/g) || []).length, 1);
-check('R325：persist/activate 全用 PERSIST_MODE_RW（读写建删改名，修「删除失败」）；READ_MODE 清零',
-  (INDEX.match(/fileShare\.persistPermission\(policies\)/g) || []).length === 2 &&
-  // R323：启动 activate 失败会重试一次 → activatePermission(policies) 3 处
-  (INDEX.match(/fileShare\.activatePermission\(policies\)/g) || []).length === 3 &&
-  // R322b：+ openFolder 授权自愈 activateCandidatesQuiet 逐条 activate → [policy] 2 处
+check('R325/R326：persist/activate 全用 PERSIST_MODE_RW（读写建删改名）；R326 加子项授权；READ_MODE 清零',
+  // R326：+ grantDeleteOnQuiet 对子项 URI persist/activate 一次
+  (INDEX.match(/fileShare\.persistPermission\(policies\)/g) || []).length === 3 &&
+  (INDEX.match(/fileShare\.activatePermission\(policies\)/g) || []).length === 4 &&
   (INDEX.match(/fileShare\.activatePermission\(\[policy\]\)/g) || []).length === 2 &&
   (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 0 &&
-  (INDEX.match(/operationMode: PERSIST_MODE_RW/g) || []).length === 6 &&
+  (INDEX.match(/operationMode: PERSIST_MODE_RW/g) || []).length === 7 &&
   /export const PERSIST_MODE_RW: number = 0b11111;/.test(INDEX), true);
 check('PolicyInfo 显式类型、SDK 调用都包在 try/catch 内',
-  (INDEX.match(/Array<fileShare\.PolicyInfo>/g) || []).length === 4 &&
+  (INDEX.match(/Array<fileShare\.PolicyInfo>/g) || []).length === 5 &&
   /try \{\s*\n\s*await fileShare\.activatePermission\(policies\);/.test(PERSIST_FNS) &&
   /try \{\s*\n\s*await fileShare\.persistPermission\(policies\);/.test(PERSIST_FNS), true);
 check('activate 异常一律降级、绝不抛出',
@@ -13666,13 +13665,14 @@ check('③ 未选中时动作一律不可用（菜单 / 快捷键同一判定）
   tnActionEnabledOf(false, 0) === false && tnActionEnabledOf(false, 2) === false &&
   tnActionEnabledOf(true, 99) === false &&
   INDEX120.includes("· 未选中任何项 ·"), true);
-check('③/R325 删除必须二次确认：先弹确认框，确认后才 fs 删除（目录 rmdir / 文件 unlink）；失败先升级授权模式再重试一次',
+check('③/R326 删除必须二次确认：先弹确认框，确认后才 fs 删除（目录 rmdir / 文件 unlink）；多形态候选链 + 升级后重试',
   INDEX120.includes('this.delAskOn = true;') &&
   INDEX120.includes('tnDeleteAskOf(this.delName)') &&
   INDEX120.includes('private confirmDelete(): void {') &&
   /private confirmDelete\(\): void \{[\s\S]{0,2600}tnIsDirOf\(kind\) \? fs\.rmdir\(uri\) : fs\.unlink\(uri\)/.test(INDEX120) &&
   /private confirmDelete\(\): void \{[\s\S]{0,3200}upgradePersistModeQuiet\(root\)/.test(INDEX120) &&
-  /private confirmDelete\(\): void \{[\s\S]{0,3600}tryDelete\(r\.uri\)\.then\(done\)\.catch/.test(INDEX120), true);
+  /private confirmDelete\(\): void \{[\s\S]{0,3200}tryChain\(0\)\.then\(done\)\.catch/.test(INDEX120) &&
+  /pushCand\(realPathOf\(r\.uri\)\)/.test(INDEX120), true);
 check('③ 复制 / 剪切都把真实路径写剪贴板，成功 / 失败都有准确文案',
   INDEX120.includes('const text: string = realPathOf(r.uri);') &&
   INDEX120.includes('pasteboard.getSystemPasteboard().setData(data)') &&
@@ -20772,13 +20772,43 @@ console.log('\n--- R325：右键删除失败 —— 持久授权改「读+写+�
     /private async upgradePersistModeQuiet\(dirUri: string\): Promise<boolean>/.test(INDEX) &&
     /private async upgradePersistModeQuiet\(dirUri: string\): Promise<boolean>[\s\S]{0,1600}await fileShare\.persistPermission\(policies\);/.test(INDEX) &&
     /this\.finishPersistActivate\(true\);[\s\S]{0,400}this\.upgradePersistModeQuiet\(dirUri\)/.test(INDEX), true);
-  check('R325④：confirmDelete 失败 → upgradePersistModeQuiet(root) 成功 → activate → 用 r.uri 重试删除一次',
+  check('R326④：confirmDelete 失败 → 升级根授权 + 子项授权 → 再跑一遍候选链',
     /const tryDelete = \(uri: string\): Promise<void> => \{\s*\n\s*return tnIsDirOf\(kind\) \? fs\.rmdir\(uri\) : fs\.unlink\(uri\);/.test(INDEX) &&
     /this\.upgradePersistModeQuiet\(root\)\.then\(/.test(INDEX) &&
-    /this\.activateCandidatesQuiet\(\[root\]\)\.then\(\(\): Promise<void> => tryDelete\(r\.uri\)\)/.test(INDEX) &&
-    /tryDelete\(r\.uri\)\.then\(done\)\.catch\(\(\) => \{\s*\n\s*retryAfterUpgrade\(\);/.test(INDEX), true);
+    /this\.grantDeleteOnQuiet\(r\.uri\)/.test(INDEX) &&
+    /tryChain\(0\)\.then\(done\)\.catch\(\(\) => \{\s*\n\s*retryAfterUpgrade\(\);/.test(INDEX), true);
   check('R325⑤：授权模式位掩码自检（READ|WRITE|CREATE|DELETE|RENAME = 31）',
     (0b1 | 0b10 | 0b100 | 0b1000 | 0b10000) === 0b11111 && 0b11111 === 31, true);
+}
+
+console.log('\n--- R326：右键删除仍失败 —— 多形态候选 + 真实错误码取证 ---');
+{
+  check('R326①：unlink/rmdir 走候选链（授权形态 URI → 真实路径 → 去尾斜杠），逐个记错误码',
+    /const cands: Array<string> = \[\];/.test(INDEX) &&
+    /pushCand\(r\.uri\);/.test(INDEX) &&
+    /pushCand\(realPathOf\(r\.uri\)\);/.test(INDEX) &&
+    /pushCand\(stripTrailingSlash\(r\.uri\)\);/.test(INDEX) &&
+    /const tryChain = \(i: number\): Promise<void> => \{/.test(INDEX) &&
+    /errs\.push\('c' \+ i \+ ':' \+ errCodeOf\(e\)\)/.test(INDEX), true);
+  check('R326②：失败文案把 BusinessError.code 摊在状态栏最前面，diagLine 也留一份',
+    /const errCodeOf = \(e: Object\): string => \{/.test(INDEX) &&
+    /'e' \+ code/.test(INDEX) &&
+    /this\.status = '\[' \+ detail \+ '\] ' \+ tnActionStatusOf\(TN_ACT_DELETE, r\.name, false\)/.test(INDEX) &&
+    /可右键「在文件夹中显示」手动删除/.test(INDEX) &&
+    /this\.diagLine = 'del FAIL \| ' \+ all/.test(INDEX) &&
+    /errs\.slice\(0, 4\)\.join\('\/'\)/.test(INDEX) &&
+    /hilog\.error\(DOMAIN, TAG, 'delete failed/.test(INDEX), true);
+  check('R326③：grantDeleteOnQuiet 对子项 URI 单独 persist+activate RW，失败静默吞掉',
+    /private async grantDeleteOnQuiet\(uri: string\): Promise<void> \{/.test(INDEX) &&
+    /private async grantDeleteOnQuiet[\s\S]{0,700}await fileShare\.persistPermission\(policies\);[\s\S]{0,200}await fileShare\.activatePermission\(policies\);/.test(INDEX) &&
+    /private async grantDeleteOnQuiet[\s\S]{0,900}hilog\.warn\(DOMAIN, TAG, 'delete: child uri grant failed/.test(INDEX), true);
+  check('R326⑤：文件项 unlink 失败后再补一次 rmdir（SDK 允许 rmdir 删单文件），错误码分别记录',
+    /if \(!tnIsDirOf\(kind\)\) \{\s*\n\s*return fs\.rmdir\(cands\[i\]\)\.catch/.test(INDEX) &&
+    /errs\.push\('r' \+ i \+ ':' \+ errCodeOf\(e2\)\)/.test(INDEX), true);
+  check('R326④：候选链全失败后先升级授权再跑一遍，绝不假装成功',
+    /\.then\(\(\): Promise<void> => tryChain\(0\)\)/.test(INDEX) &&
+    /\.then\(done\)\s*\n\s*\.catch\(fail\);/.test(INDEX) &&
+    /const done = \(\): void => \{[\s\S]{0,600}tnActionStatusOf\(TN_ACT_DELETE, r\.name, true\)/.test(INDEX), true);
 }
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`);
