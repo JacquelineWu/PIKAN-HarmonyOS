@@ -1320,16 +1320,17 @@ check('一次只带 1 个 policy、超时 1500ms 且不超过 3000ms 硬上限',
   persistTimeoutSafe(1500, 3000), true);
 check('只有「选择文件夹」持久化 picker 原始 URI（往上层不再弹选择器）',
   (INDEX.match(/this\.persistFolderUri\(picked\);/g) || []).length, 1);
-check('R325/R326：persist/activate 全用 PERSIST_MODE_RW（读写建删改名）；R326 加子项授权；READ_MODE 清零',
-  // R326：+ grantDeleteOnQuiet 对子项 URI persist/activate 一次
-  (INDEX.match(/fileShare\.persistPermission\(policies\)/g) || []).length === 3 &&
-  (INDEX.match(/fileShare\.activatePermission\(policies\)/g) || []).length === 4 &&
+check('R327：读写解耦 —— 读路径恒 READ_MODE，RW 只出现在删除链两处（升级 / 子项授权）',
+  // R327：+ activate 失败时用 READ_MODE 重新 persist 修脏记录
+  (INDEX.match(/fileShare\.persistPermission\(policies\)/g) || []).length === 5 &&
+  (INDEX.match(/fileShare\.activatePermission\(policies\)/g) || []).length === 5 &&
   (INDEX.match(/fileShare\.activatePermission\(\[policy\]\)/g) || []).length === 2 &&
-  (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 0 &&
-  (INDEX.match(/operationMode: PERSIST_MODE_RW/g) || []).length === 7 &&
+  // 5 处读路径 + restoreReadModeQuiet 恢复读
+  (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 6 &&
+  (INDEX.match(/operationMode: PERSIST_MODE_RW/g) || []).length === 2 &&
   /export const PERSIST_MODE_RW: number = 0b11111;/.test(INDEX), true);
 check('PolicyInfo 显式类型、SDK 调用都包在 try/catch 内',
-  (INDEX.match(/Array<fileShare\.PolicyInfo>/g) || []).length === 5 &&
+  (INDEX.match(/Array<fileShare\.PolicyInfo>/g) || []).length === 6 &&
   /try \{\s*\n\s*await fileShare\.activatePermission\(policies\);/.test(PERSIST_FNS) &&
   /try \{\s*\n\s*await fileShare\.persistPermission\(policies\);/.test(PERSIST_FNS), true);
 check('activate 异常一律降级、绝不抛出',
@@ -20762,16 +20763,18 @@ console.log('\n--- R324：书签往返后「项目数量」被裁（38 项 → 3
 
 console.log('\n--- R325：右键删除失败 —— 持久授权改「读+写+建+删+改名」模式 ---');
 {
-  check('R325①：PERSIST_MODE_RW = 0b11111（READ|WRITE|CREATE|DELETE|RENAME）；索引里 READ_MODE 清零',
+  check('R327①：R325 的 RW 全模式回退 —— READ_MODE 重回读路径；RW 只在删除链 2 处',
     /export const PERSIST_MODE_RW: number = 0b11111;/.test(INDEX) &&
-    INDEX.indexOf('OperationMode.READ_MODE') < 0, true);
-  check('R325②：persistFolderUri（选目录）/ activatePersistedUri（启动）都用 PERSIST_MODE_RW',
-    /private async persistFolderUri\(dirUri: string\): Promise<void> \{[\s\S]{0,1600}operationMode: PERSIST_MODE_RW/.test(INDEX) &&
-    /private async activatePersistedUri\(dirUri: string\): Promise<void> \{[\s\S]{0,900}operationMode: PERSIST_MODE_RW/.test(INDEX), true);
-  check('R325③：启动激活成功后静默 upgradePersistModeQuiet→persistPermission(RW)，老用户只读授权自动升级',
+    (INDEX.match(/fileShare\.OperationMode\.READ_MODE/g) || []).length === 6 &&
+    (INDEX.match(/operationMode: PERSIST_MODE_RW/g) || []).length === 2, true);
+  check('R327②：persistFolderUri（选目录）/ activatePersistedUri（启动）都用 READ_MODE，绝不 RW',
+    /private async persistFolderUri\(dirUri: string\): Promise<void> \{[\s\S]{0,1600}operationMode: fileShare\.OperationMode\.READ_MODE/.test(INDEX) &&
+    /private async activatePersistedUri\(dirUri: string\): Promise<void> \{[\s\S]{0,900}operationMode: fileShare\.OperationMode\.READ_MODE/.test(INDEX), true);
+  check('R327③：启动激活成功后不再 re-persist RW（R325 回归源）；upgrade 只由删除链调用',
+    /this\.finishPersistActivate\(true\);[\s\S]{0,400}R327：不再在这里 re-persist/.test(INDEX) &&
+    !/this\.finishPersistActivate\(true\);[\s\S]{0,400}this\.upgradePersistModeQuiet\(dirUri\)/.test(INDEX) &&
     /private async upgradePersistModeQuiet\(dirUri: string\): Promise<boolean>/.test(INDEX) &&
-    /private async upgradePersistModeQuiet\(dirUri: string\): Promise<boolean>[\s\S]{0,1600}await fileShare\.persistPermission\(policies\);/.test(INDEX) &&
-    /this\.finishPersistActivate\(true\);[\s\S]{0,400}this\.upgradePersistModeQuiet\(dirUri\)/.test(INDEX), true);
+    /const retryAfterUpgrade[\s\S]{0,600}this\.upgradePersistModeQuiet\(root\)/.test(INDEX), true);
   check('R326④：confirmDelete 失败 → 升级根授权 + 子项授权 → 再跑一遍候选链',
     /const tryDelete = \(uri: string\): Promise<void> => \{\s*\n\s*return tnIsDirOf\(kind\) \? fs\.rmdir\(uri\) : fs\.unlink\(uri\);/.test(INDEX) &&
     /this\.upgradePersistModeQuiet\(root\)\.then\(/.test(INDEX) &&
@@ -20807,8 +20810,17 @@ console.log('\n--- R326：右键删除仍失败 —— 多形态候选 + 真实�
     /errs\.push\('r' \+ i \+ ':' \+ errCodeOf\(e2\)\)/.test(INDEX), true);
   check('R326④：候选链全失败后先升级授权再跑一遍，绝不假装成功',
     /\.then\(\(\): Promise<void> => tryChain\(0\)\)/.test(INDEX) &&
-    /\.then\(done\)\s*\n\s*\.catch\(fail\);/.test(INDEX) &&
+    /\.then\(done\)\s*\n\s*\.catch\(fail\)/.test(INDEX) &&
     /const done = \(\): void => \{[\s\S]{0,600}tnActionStatusOf\(TN_ACT_DELETE, r\.name, true\)/.test(INDEX), true);
+  check('R327⑤：启动激活成功 / 失败两条路径都用 READ_MODE 修脏持久记录（R325 遗留 RW 自愈）',
+    /this\.finishPersistActivate\(true\);[\s\S]{0,700}this\.restoreReadModeQuiet\(dirUri\)/.test(INDEX) &&
+    /persist: activate failed[\s\S]{0,700}await fileShare\.persistPermission\(policies\);/.test(INDEX) &&
+    /persist: read mode repaired before retry/.test(INDEX), true);
+  check('R327④：删除链收尾 restoreReadModeQuiet(root) —— RW 登记绝不留到下一次读 / 启动',
+    /private async restoreReadModeQuiet\(dirUri: string\): Promise<void> \{/.test(INDEX) &&
+    /private async restoreReadModeQuiet[\s\S]{0,700}operationMode: fileShare\.OperationMode\.READ_MODE/.test(INDEX) &&
+    /private async restoreReadModeQuiet[\s\S]{0,900}await fileShare\.persistPermission\(policies\);[\s\S]{0,200}await fileShare\.activatePermission\(policies\);/.test(INDEX) &&
+    /this\.restoreReadModeQuiet\(root\)/.test(INDEX), true);
 }
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`);

@@ -2608,18 +2608,30 @@ struct Index {
     for (let i: number = 0; i < uris.length; i++) {
       const policy: fileShare.PolicyInfo = {
         uri: uris[i],
-        operationMode: PERSIST_MODE_RW
+        operationMode: fileShare.OperationMode.READ_MODE
       };
       policies.push(policy);
     }
     try {
       await fileShare.activatePermission(policies);
       this.finishPersistActivate(true);
-      // R325：老用户的持久授权是 READ_MODE → 静默升级为读写删（失败不影响读）
-      this.upgradePersistModeQuiet(dirUri).catch(() => {
+      // R327：不再在这里 re-persist RW 升级 —— R325 把读路径的持久授权覆盖成
+      //  0b11111 后，重启 activate 整体失败，连读文件都挂了（用户实机反馈）。
+      //  改为用 READ_MODE 重新登记一次：把 R325/R326 留在系统里的 RW 脏记录
+      //  修回历史正常态（正常记录则是无副作用的重登记），读恒用 READ_MODE。
+      this.restoreReadModeQuiet(dirUri).catch(() => {
       });
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'persist: activate failed: %{public}s', JSON.stringify(e));
+      // R327：activate 失败也可能正是「持久记录 mode 被写成 RW」所致 ——
+      //  先用 READ_MODE 重新 persist 修脏记录，再走 R323 的重试激活。
+      try {
+        await fileShare.persistPermission(policies);
+        hilog.info(DOMAIN, TAG, 'persist: read mode repaired before retry');
+      } catch (ep) {
+        hilog.warn(DOMAIN, TAG, 'persist: read mode repair failed (ignored): %{public}s',
+          JSON.stringify(ep));
+      }
       // R323：激活失败先**重试一次**（跨进程服务可能一时没就绪 / 刚开机）；
       //  重试成功照常恢复；再失败才走原来的「立即放弃」。
       let retried: boolean = false;
@@ -2642,12 +2654,12 @@ struct Index {
     await this.activateBookmarkUrisQuiet();
   }
 
-  /** R325：把已持久化的目录 URI 用 PERSIST_MODE_RW 重新 persist 一次 —— 老用户（R120 起）
-   *  的持久授权是 READ_MODE（只读），反复右键删除永远失败。模式升级后系统登记的是
-   *  读+写+建+删+改名；重启后 activatePermission 用同一模式即可拿到写权限。
-   *  · 只在成功 activate 之后调用（说明持久记录确实在）；
-   *  · 平台可能对「没有写权限的 picker URI」报 INVALID_MODE / 13900001 → 静默吞掉，
-   *    不影响读；下次选目录时 persistFolderUri 还会再带全模式 persist 一次。 */
+  /** R327（收敛自 R325）：仅由 confirmDelete 的失败重试链调用，把目录根用
+   *  PERSIST_MODE_RW 重新 persist 一次，尝试为删除拿到写/删授权。
+   *  · **启动恢复链绝不调用**：读路径恒用 READ_MODE（R325 在启动后无条件升级，
+   *    把持久授权覆盖成 0b11111，导致重启后连读出文件都失败 —— 实机回归）；
+   *  · 平台对「没有写权限的 picker URI」可能报 13900001 → 静默返回 false；
+   *  · 调用方在删除链结束后会用 restoreReadModeQuiet 把读授权恢复回去。 */
   private async upgradePersistModeQuiet(dirUri: string): Promise<boolean> {
     const uris: Array<string> = persistPolicyUris(dirUri, '', PERSIST_POLICY_LIMIT);
     if (uris.length === 0) {
@@ -2707,7 +2719,7 @@ struct Index {
         try {
           const policy: fileShare.PolicyInfo = {
             uri: cu,
-            operationMode: PERSIST_MODE_RW
+            operationMode: fileShare.OperationMode.READ_MODE
           };
           await fileShare.activatePermission([policy]);
           hilog.info(DOMAIN, TAG, 'persist: bookmark%{public}d activated', i + 1);
@@ -2732,7 +2744,7 @@ struct Index {
       try {
         const policy: fileShare.PolicyInfo = {
           uri: u,
-          operationMode: PERSIST_MODE_RW
+          operationMode: fileShare.OperationMode.READ_MODE
         };
         await fileShare.activatePermission([policy]);
         ok = true;
@@ -2784,7 +2796,7 @@ struct Index {
     for (let i = 0; i < uris.length; i++) {
       const policy: fileShare.PolicyInfo = {
         uri: uris[i],
-        operationMode: PERSIST_MODE_RW
+        operationMode: fileShare.OperationMode.READ_MODE
       };
       policies.push(policy);
     }
@@ -3041,7 +3053,7 @@ struct Index {
     for (let i: number = 0; i < uris.length; i++) {
       const policy: fileShare.PolicyInfo = {
         uri: uris[i],
-        operationMode: PERSIST_MODE_RW
+        operationMode: fileShare.OperationMode.READ_MODE
       };
       policies.push(policy);
     }
@@ -17653,11 +17665,37 @@ struct Index {
         return this.grantDeleteOnQuiet(r.uri);
       }).then((): Promise<void> => tryChain(0))
         .then(done)
-        .catch(fail);
+        .catch(fail)
+        .then((): Promise<void> => {
+          // R327：无论删除成败，都把根的持久/激活状态恢复成 READ_MODE ——
+          //  RW 登记绝不能留在系统里影响下一次读文件 / 下次启动激活。
+          return this.restoreReadModeQuiet(root);
+        });
     };
     tryChain(0).then(done).catch(() => {
       retryAfterUpgrade();
     });
+  }
+
+  /** R327：删除链收尾 —— 把目录根的持久授权与激活状态恢复成 READ_MODE。
+   *  R325/R326 的 RW 尝试只应存在于「用户点删除」的那几百毫秒内；留到下一次
+   *  启动会重演「activate 全模式失败 → 读文件也失败」的回归。 */
+  private async restoreReadModeQuiet(dirUri: string): Promise<void> {
+    if (dirUri.length === 0) {
+      return;
+    }
+    const policies: Array<fileShare.PolicyInfo> = [{
+      uri: dirUri,
+      operationMode: fileShare.OperationMode.READ_MODE
+    }];
+    try {
+      await fileShare.persistPermission(policies);
+      await fileShare.activatePermission(policies);
+      hilog.info(DOMAIN, TAG, 'delete: root read mode restored');
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'delete: read mode restore failed (ignored): %{public}s',
+        JSON.stringify(e));
+    }
   }
 
   /** R326：对「要删除的子项 URI」单独 persist + activate 一次 PERSIST_MODE_RW。
