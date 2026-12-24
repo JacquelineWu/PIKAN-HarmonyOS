@@ -13671,8 +13671,8 @@ check('③/R326 删除必须二次确认：先弹确认框，确认后才 fs 删
   INDEX120.includes('tnDeleteAskOf(this.delName)') &&
   INDEX120.includes('private confirmDelete(): void {') &&
   /private confirmDelete\(\): void \{[\s\S]{0,2600}tnIsDirOf\(kind\) \? fs\.rmdir\(uri\) : fs\.unlink\(uri\)/.test(INDEX120) &&
-  /private confirmDelete\(\): void \{[\s\S]{0,3200}upgradePersistModeQuiet\(root\)/.test(INDEX120) &&
-  /private confirmDelete\(\): void \{[\s\S]{0,3200}tryChain\(0\)\.then\(done\)\.catch/.test(INDEX120) &&
+  /private confirmDelete\(\): void \{[\s\S]{0,6000}upgradePersistModeQuiet\(root\)/.test(INDEX120) &&
+  /private confirmDelete\(\): void \{[\s\S]{0,6000}tryChain\(0\)\.then\(done\)\.catch/.test(INDEX120) &&
   /pushCand\(realPathOf\(r\.uri\)\)/.test(INDEX120), true);
 check('③ 复制 / 剪切都把真实路径写剪贴板，成功 / 失败都有准确文案',
   INDEX120.includes('const text: string = realPathOf(r.uri);') &&
@@ -20774,11 +20774,11 @@ console.log('\n--- R325：右键删除失败 —— 持久授权改「读+写+�
     /this\.finishPersistActivate\(true\);[\s\S]{0,400}R327：不再在这里 re-persist/.test(INDEX) &&
     !/this\.finishPersistActivate\(true\);[\s\S]{0,400}this\.upgradePersistModeQuiet\(dirUri\)/.test(INDEX) &&
     /private async upgradePersistModeQuiet\(dirUri: string\): Promise<boolean>/.test(INDEX) &&
-    /const retryAfterUpgrade[\s\S]{0,600}this\.upgradePersistModeQuiet\(root\)/.test(INDEX), true);
+    /const retryAfterUpgrade[\s\S]{0,1800}this\.upgradePersistModeQuiet\(root\)/.test(INDEX), true);
   check('R326④：confirmDelete 失败 → 升级根授权 + 子项授权 → 再跑一遍候选链',
     /const tryDelete = \(uri: string\): Promise<void> => \{\s*\n\s*return tnIsDirOf\(kind\) \? fs\.rmdir\(uri\) : fs\.unlink\(uri\);/.test(INDEX) &&
     /this\.upgradePersistModeQuiet\(root\)\.then\(/.test(INDEX) &&
-    /this\.grantDeleteOnQuiet\(r\.uri\)/.test(INDEX) &&
+    /this\.grantDeleteOnQuiet\(childAuth\)/.test(INDEX) &&
     /tryChain\(0\)\.then\(done\)\.catch\(\(\) => \{\s*\n\s*retryAfterUpgrade\(\);/.test(INDEX), true);
   check('R325⑤：授权模式位掩码自检（READ|WRITE|CREATE|DELETE|RENAME = 31）',
     (0b1 | 0b10 | 0b100 | 0b1000 | 0b10000) === 0b11111 && 0b11111 === 31, true);
@@ -20821,6 +20821,28 @@ console.log('\n--- R326：右键删除仍失败 —— 多形态候选 + 真实�
     /private async restoreReadModeQuiet[\s\S]{0,700}operationMode: fileShare\.OperationMode\.READ_MODE/.test(INDEX) &&
     /private async restoreReadModeQuiet[\s\S]{0,900}await fileShare\.persistPermission\(policies\);[\s\S]{0,200}await fileShare\.activatePermission\(policies\);/.test(INDEX) &&
     /this\.restoreReadModeQuiet\(root\)/.test(INDEX), true);
+}
+
+console.log('\n--- R328：实机 [c0:e13900001/r0:e13900001] —— 补 picker 授权形态候选 ---');
+{
+  check('R328①：候选链以 bmFormsOf(授权根同形态) + bmDocsFormsOf 打头，plain 形态垫后',
+    /const authForms: Array<string> = bmFormsOf\(r\.uri, this\.authRootsOf\(\)\);/.test(INDEX) &&
+    /const docsForms: Array<string> = bmDocsFormsOf\(realPathOf\(r\.uri\)\);/.test(INDEX) &&
+    /authForms\[a\]\.indexOf\(':\/\/'\) >= 0/.test(INDEX) &&
+    INDEX.indexOf('const docsForms') < INDEX.indexOf('pushCand(r.uri);') &&
+    INDEX.indexOf('pushCand(r.uri);') < INDEX.indexOf('const authForms'), true);
+  check('R328②：候选数封顶 DEL_CAND_MAX=8（bmFormsOf 形态可能很多）',
+    /cands\.length < DEL_CAND_MAX/.test(INDEX) &&
+    /export const DEL_CAND_MAX: number = 8;/.test(INDEX), true);
+  check('R328③：升级链 root / 子项授权都转授权形态，activateCandidatesQuiet 不再空转',
+    /const rootDocs: Array<string> = bmDocsFormsOf\(realPathOf\(rawRoot\)\);/.test(INDEX) &&
+    /rawRoot\.indexOf\(':\/\/'\) >= 0 \? rawRoot/.test(INDEX) &&
+    /const childAuth: string = cands\.length > 0 && cands\[0\]\.indexOf\(':\/\/'\) >= 0/.test(INDEX) &&
+    /return this\.grantDeleteOnQuiet\(childAuth\);/.test(INDEX), true);
+  check('R328④：13900001/13900012 权限类失败给「系统不允许本应用删除」明确指引',
+    /const permDenied: boolean = errs\.length > 0 && errs\.every/.test(INDEX) &&
+    /x\.indexOf\('e13900001'\) >= 0 \|\| x\.indexOf\('e13900012'\) >= 0/.test(INDEX) &&
+    /系统不允许本应用删除，请右键「在文件夹中显示」手动删除/.test(INDEX), true);
 }
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`);

@@ -88,6 +88,9 @@ export const FF_TAG: string = 'ff1';
 /** 一次 persist / activate 最多带几个 policy。**恒为 1**：只授权 picker 返回的原始
  *  目录 URI，绝不把快照里几百条拼出来的子文件 uri 塞进去（批量跨进程调用 = 冻结源）。 */
 export const PERSIST_POLICY_LIMIT: number = 1;
+/** R328：删除时逐个尝试的 URI 形态候选上限（授权形态 / docs / plain / 解码 / 去尾斜杠）。
+ *  每个只是一次轻量 unlink/rmdir 失败即返回，封顶避免 bmFormsOf 生成过多形态拖慢点击。 */
+export const DEL_CAND_MAX: number = 8;
 /** R325：目录 URI 的持久授权 / 激活用「读 + 写 + 建 + 删 + 改名」完整模式。
  *  R120 起一直用 READ_MODE（只读）→ 右键「删除」调 fs.unlink / fs.rmdir 必被系统拒绝
  *  （「删除『xxx』失败（只读授权或被系统拒绝）」）。SDK 26 的 OperationMode 位掩码：

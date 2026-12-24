@@ -380,7 +380,7 @@ import {
   ROOT_FOCUS_ID, ESC_REFOCUS_DELAY_MS, ESC_BUILD_TAG, USE_SYSTEM_IMMERSIVE, FOCUS_RETRY_MS, FOCUS_RETRY_MAX, KEY_FOCUS_ID, WIN_STATUS_RETRY_MS,
   WIN_STATUS_RETRY_MAX, QUIT_FALLBACK_DELAY_MS, APP_VERSION, UP_NAV_TAG, RESUME_TAG, RESTORE_TAG, RESTORE_PROBE_LIMIT, PERSIST_TAG,
   UP_CTX_TAG, UP_LIST_TAG, PERSIST_ACTIVATE_MS, NAS_RETRY_DELAYS, NAF_WAIT_MS, PERSIST_TIMEOUT_MAX_MS, RESTORE_ENTER_TIMEOUT_MS, ENTER_TAG, FF_TAG,
-  PERSIST_POLICY_LIMIT, PERSIST_MODE_RW, CANVAS_BG, FACE_ALGO_VER, FACE_CACHE_DISABLED, FACE_DEBUG_DOT, FACE_BOX_BORDER_W, FACE_BOX_COLOR, FACE_BOX_RADIUS,
+  PERSIST_POLICY_LIMIT, PERSIST_MODE_RW, DEL_CAND_MAX, CANVAS_BG, FACE_ALGO_VER, FACE_CACHE_DISABLED, FACE_DEBUG_DOT, FACE_BOX_BORDER_W, FACE_BOX_COLOR, FACE_BOX_RADIUS,
   SPREAD_NAME_H, SPREAD_NAME_FONT, SPREAD_NAME_FG, SPREAD_NAME_STROKE, SPREAD_NAME_STROKE_COLOR, SPREAD_NAME_PAD_X, SPREAD_NAME_INSET_MM, SPREAD_NAME_MAX_LINES,
   SPREAD_NAME_MAX_W_VP, SPREAD_NAME_CHAR_EM, SPREAD_NAME_RIGHT_GAP, ZOOM_PCT_RELATIVE_TO_PIXEL, SHOW_DIAG_BADGE, DIAG_OVERLAY_DEFAULT, HIDE_DOT_FILES, SPREAD_PORTRAIT,
   DIR_POLL_MS, MTIME_STAT_TIMEOUT_MS, RIGHT_PAGE_RETRY_DELAYS, DIR_RESCAN_DEBOUNCE_MS, RESUME_REFRESH_RETRY_MS, RESUME_REFRESH_RETRY_MAX, BOOT_REFRESH_RETRY_MS, BOOT_REFRESH_RETRY_MAX,
@@ -17614,8 +17614,13 @@ struct Index {
       const all: string = errs.length > 0 ? errs.join('/') : 'no-detail';
       this.diagLine = 'del FAIL | ' + all + ' | v' + APP_VERSION;
       // 错误码放最前面：状态栏单行 Ellipsis 截的是尾部，前缀一定能留在截图里。
+      const permDenied: boolean = errs.length > 0 && errs.every((x: string): boolean =>
+        x.indexOf('e13900001') >= 0 || x.indexOf('e13900012') >= 0);
+      const hint: string = permDenied
+        ? ' · 系统不允许本应用删除，请右键「在文件夹中显示」手动删除'
+        : ' · 可右键「在文件夹中显示」手动删除';
       this.status = '[' + detail + '] ' + tnActionStatusOf(TN_ACT_DELETE, r.name, false) +
-        ' · 可右键「在文件夹中显示」手动删除 · ' + ESC_BUILD_TAG;
+        hint + ' · ' + ESC_BUILD_TAG;
       hilog.error(DOMAIN, TAG, 'delete failed uri=%{public}s errs=%{public}s', r.uri, all);
     };
     // R326 核心：fs.unlink / fs.rmdir 的 SDK 文档写的是 "Application sandbox path"，
@@ -17626,13 +17631,30 @@ struct Index {
     };
     const cands: Array<string> = [];
     const pushCand = (u: string): void => {
-      if (u.length > 0 && cands.indexOf(u) < 0) {
+      if (u.length > 0 && cands.length < DEL_CAND_MAX && cands.indexOf(u) < 0) {
         cands.push(u);
       }
     };
-    pushCand(r.uri);                       // ① 授权形态 URI
-    pushCand(realPathOf(r.uri));           // ② 真实路径（realPathOf 去 scheme + safeDecode）
-    pushCand(stripTrailingSlash(r.uri));   // ③ 去掉可能的尾斜杠
+    // R328：实机错误码 [c0:e13900001/r0:e13900001] 只有一轮候选 —— 说明 r.uri 是
+    //  plain 路径，3 个候选去重后只剩 1 个，而 plain 路径的 unlink 被系统判
+    //  13900001(Operation not permitted)。真正带授权的是 `file://docs/...` picker 形态：
+    //  bmFormsOf 会用 authRootsOf 的授权根生成同形态深层写法，bmDocsFormsOf 补 docs 形态。
+    //  授权形态**放最前**（与 R321b「同授权形态前置」一致）。
+    //  顺序：① 标准 docs 形态（最多 2 个）→ ② plain 已知形态（保证不被挤掉）
+    //  → ③ bmFormsOf 与授权根同形态的深层写法补足剩余名额。
+    const docsForms: Array<string> = bmDocsFormsOf(realPathOf(r.uri));
+    for (let d = 0; d < docsForms.length; d++) {
+      pushCand(docsForms[d]);
+    }
+    pushCand(r.uri);                       // ② plain 原形态
+    pushCand(realPathOf(r.uri));           // ② 去 scheme + safeDecode
+    pushCand(stripTrailingSlash(r.uri));   // ② 去掉可能的尾斜杠
+    const authForms: Array<string> = bmFormsOf(r.uri, this.authRootsOf());
+    for (let a = 0; a < authForms.length; a++) {
+      if (authForms[a].indexOf('://') >= 0) {
+        pushCand(authForms[a]);
+      }
+    }
     const tryChain = (i: number): Promise<void> => {
       if (i >= cands.length) {
         return Promise.reject(new Error('all delete candidates failed'));
@@ -17653,8 +17675,15 @@ struct Index {
     // ② 失败后的第二波：升级根授权模式（R325）→ 激活 → 对子项 URI 单独登记 RW 授权
     //    → 再跑一遍候选链。全部失败才把错误码显示给用户。
     const retryAfterUpgrade = (): void => {
-      const root: string = this.savedDirUri.length > 0 ? this.savedDirUri
+      const rawRoot: string = this.savedDirUri.length > 0 ? this.savedDirUri
         : (this.pickRootUri.length > 0 ? this.pickRootUri : this.browseBase);
+      // R328：persist/activatePermission 只认 picker 授权形态；plain 路径会被
+      //  activateCandidatesQuiet 的 `://` 过滤直接跳过（R326 第二波因此全程空转）。
+      const rootDocs: Array<string> = bmDocsFormsOf(realPathOf(rawRoot));
+      const root: string = rawRoot.indexOf('://') >= 0 ? rawRoot
+        : (rootDocs.length > 0 ? rootDocs[0] : rawRoot);
+      const childAuth: string = cands.length > 0 && cands[0].indexOf('://') >= 0
+        ? cands[0] : r.uri;
       this.upgradePersistModeQuiet(root).then((upgraded: boolean): Promise<void> => {
         if (upgraded) {
           return this.activateCandidatesQuiet([root]).then((): void => {
@@ -17662,7 +17691,7 @@ struct Index {
         }
         return Promise.resolve();
       }).then((): Promise<void> => {
-        return this.grantDeleteOnQuiet(r.uri);
+        return this.grantDeleteOnQuiet(childAuth);
       }).then((): Promise<void> => tryChain(0))
         .then(done)
         .catch(fail)
