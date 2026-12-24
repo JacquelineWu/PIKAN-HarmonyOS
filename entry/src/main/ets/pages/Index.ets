@@ -316,10 +316,13 @@ import { hpShowHintOf } from '../common/HdrPreview';
 // 第七十五轮：文件行目标改以 browseBase（当前左栏展示清单的权威目录）为准，
 // 不再优先剥 r.uri 文件名 —— 那是列举用拼接 URI，NAS / 缓存态会指向错误目录。
 import Want from '@ohos.app.ability.Want';
+// R330：官方 FAQ 的 openLink('filemanager://openDirectory', { parameters: { fileUri } })
+//  需要 OpenLinkOptions 类型（SDK 26 / API 12+）。
+import OpenLinkOptions from '@ohos.app.ability.OpenLinkOptions';
 import { FC_ACT_OPEN, FC_ACT_DETAIL, FC_ACT_REVEAL, FC_ACT_COPY_PATH, FC_ACT_COPY_NAME,
   fcHitOf, fcHasActOf, fcDetailFieldsOf, fcDetailTitleOf,
   fcRevealDirUriOf, fcRevealIsDirOf, fcRevealStatusOf,
-  FC_OSFM_BUNDLE, FC_OSFM_ABILITY, FC_OSFM_PARAM_FILE_URI,
+  FC_OSFM_BUNDLE, FC_OSFM_ABILITY, FC_OSFM_PARAM_FILE_URI, FC_OSFM_LINK,
   FC_VIEW_DATA_ACTION, FC_DIR_UTD, FC_URI_READ_FLAG,
   fcCopyTextOf, fcStatusHintOf, FcDetailField,
   fcItemsOf, fcMenuHeightOf, fcMenuPosOf, fcMenuTitleOf, fcMenuVisibleOf,
@@ -17619,20 +17622,29 @@ struct Index {
         x.indexOf('e13900002') >= 0);
       const hint: string = '[' + detail + '] ' +
         tnActionStatusOf(TN_ACT_DELETE, r.name, false);
+      hilog.error(DOMAIN, TAG, 'delete failed uri=%{public}s errs=%{public}s', r.uri, all);
       // R329 定案：plain 路径 = 13900001(不允许)、picker 授权形态 = 13900002(ENOENT/未授权)，
       //  SDK 无系统级删除 API ⇒ 平台只给读授权，应用内删除不可能成功。
-      //  与其让用户反复试，直接拉起系统文件管理器定位到所在目录，明确请他手动删。
+      //  R330：拉起系统文件管理器并【定位/高亮该文件】，不再走 viewData 的「选择打开方式」框，
+      //  也不再只打开所在目录（用户实机反馈「弹出选择框，而没有选定要删除的文件」）。
       if (denied) {
         const dirUri: string = fcRevealDirUriOf(kind, r.uri, this.browseBase);
-        if (dirUri.length > 0) {
-          const fmHint: string = hint + ' · 应用无权删除，已在文件管理器打开所在目录，请手动删除 · ' +
-            ESC_BUILD_TAG;
-          this.openDirInSystemFileManager(dirUri, r.name, fcRevealIsDirOf(kind), fmHint);
-          return;
+        // 文件 URI 候选：授权形态（file://docs/...）优先，最多 3 个；无授权形态才退回 r.uri。
+        const focus: Array<string> = [];
+        for (let f = 0; f < cands.length && focus.length < 3; f++) {
+          if (cands[f].indexOf('://') >= 0 && focus.indexOf(cands[f]) < 0) {
+            focus.push(cands[f]);
+          }
         }
+        if (focus.length === 0) {
+          focus.push(r.uri);
+        }
+        const fmHint: string = hint + ' · 应用无权删除，已在文件管理器定位「' + r.name +
+          '」，请手动删除 · ' + ESC_BUILD_TAG;
+        this.revealFileForManualDelete(focus, dirUri, r.name, fmHint);
+        return;
       }
       this.status = hint + ' · 可右键「在文件夹中显示」手动删除 · ' + ESC_BUILD_TAG;
-      hilog.error(DOMAIN, TAG, 'delete failed uri=%{public}s errs=%{public}s', r.uri, all);
     };
     // R326 核心：fs.unlink / fs.rmdir 的 SDK 文档写的是 "Application sandbox path"，
     //  而 r.uri 是 picker 授权形态的拼接 URI（file://docs/...，R321b 特意让 base
@@ -17938,6 +17950,79 @@ struct Index {
             this.status = failHint;
             hilog.warn(DOMAIN, TAG, 'fcReveal both failed: dir=%{public}s', dirUri);
           });
+      });
+  }
+
+  /** R330：删除被平台拒绝后，让系统文件管理器打开并【定位/高亮目标文件】，
+   *  而不是弹出「选择打开方式」框或只打开所在目录。
+   *
+   *  依据（官方文档 / 问答）：
+   *   ① 华为 FAQ「如何跳转到系统文件管理 App 界面」= openLink('filemanager://openDirectory',
+   *      { parameters: { fileUri: <目标 URI> } })，不依赖 bundleName，由系统按 link 路由；
+   *   ② 社区「打开当前文件位置，并显示资源管理器」= 显式 com.huawei.hmos.filemanager /
+   *      MainAbility + parameters.fileUri = 【文件 URI】，效果是「在默认文件管理器中
+   *      高亮显示该文件」——R74 为了修另一个 bug 把它改成目录 URI，正好丢掉了选中态；
+   *   ③ 官方「拉起文件处理类应用」明确写 viewData 会「弹出一个选择框，让用户选择合适
+   *      的应用来打开文件」——R329 走的就是这条，正是用户看到的「选择框」。
+   *
+   *  通道顺序：每个文件 URI 候选先 openLink(文件) → 显式 startAbility(文件) → 下一个候选；
+   *  全失败再按官方 openDirectory 本义 openLink(目录)。**不再使用 viewData 隐式弹框**。
+   *  文件 URI 用 picker 授权的 file://docs/... 形态（SDK fileuri 文档列为「公共目录文件类
+   *  URI」），由 confirmDelete 的候选链产出。 */
+  private revealFileForManualDelete(fileUris: Array<string>, dirUri: string,
+    name: string, statusOverride: string): void {
+    let ability: common.UIAbilityContext | undefined =
+      AppStorage.get<common.UIAbilityContext>('abilityContext');
+    const host: common.Context | undefined = this.getUIContext().getHostContext();
+    if (host !== undefined) {
+      ability = host as common.UIAbilityContext;
+    }
+    const failHint: string = statusOverride +
+      ' · 文件管理器未响应，请手动打开目录删除「' + name + '」';
+    if (ability === undefined) {
+      this.status = failHint;
+      hilog.warn(DOMAIN, TAG, 'R330 reveal: no UIAbilityContext');
+      return;
+    }
+    const ctx: common.UIAbilityContext = ability;
+    const linkOptsOf = (u: string): OpenLinkOptions => {
+      const p: Record<string, Object> = {};
+      p[FC_OSFM_PARAM_FILE_URI] = u;
+      const o: OpenLinkOptions = {
+        appLinkingOnly: false,       // 允许 filemanager:// 走 Deep Linking
+        hideFailureTipDialog: true,  // 找不到应用时不弹系统「无可用应用」框
+        parameters: p
+      };
+      return o;
+    };
+    const explicitOf = (u: string): Promise<void> => {
+      const params: Record<string, Object> = {};
+      params[FC_OSFM_PARAM_FILE_URI] = u;
+      const want: Want = {
+        bundleName: FC_OSFM_BUNDLE,
+        abilityName: FC_OSFM_ABILITY,
+        parameters: params
+      };
+      return ctx.startAbility(want);
+    };
+    const step = (i: number): Promise<void> => {
+      if (i >= fileUris.length) {
+        // 官方 openDirectory 本义：fileUri 传目录 URI（最后兜底）。
+        return ctx.openLink(FC_OSFM_LINK, linkOptsOf(dirUri));
+      }
+      hilog.info(DOMAIN, TAG, 'R330 reveal try file=%{public}s', fileUris[i]);
+      return ctx.openLink(FC_OSFM_LINK, linkOptsOf(fileUris[i]))
+        .catch((): Promise<void> => explicitOf(fileUris[i]))
+        .catch((): Promise<void> => step(i + 1));
+    };
+    step(0)
+      .then(() => {
+        this.status = statusOverride;
+        hilog.info(DOMAIN, TAG, 'R330 reveal ok: name=%{public}s', name);
+      })
+      .catch(() => {
+        this.status = failHint;
+        hilog.warn(DOMAIN, TAG, 'R330 reveal all channels failed: name=%{public}s', name);
       });
   }
 

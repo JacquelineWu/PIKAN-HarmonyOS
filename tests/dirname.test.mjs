@@ -9830,7 +9830,8 @@ check('R74 startAbility 两级兜底：显式文件管理器（fileUri=目录）
   INDEX74.includes('flags: FC_URI_READ_FLAG') &&
   INDEX74.includes('ctx.startAbility(primary)') &&
   INDEX74.includes('ctx.startAbility(fallback)') &&
-  (INDEX74.match(/ctx\.startAbility\(/g) || []).length === 2, true);
+  // R330：新增 revealFileForManualDelete 的显式 Want 通道（第 3 处）；R74 两级逐字未改。
+  (INDEX74.match(/ctx\.startAbility\(/g) || []).length === 3, true);
 check('R74 context 沿用 quitApp 已真机验证的双通道；每级都有明确状态反馈与 hilog，绝不静默',
   INDEX74.includes("AppStorage.get<common.UIAbilityContext>('abilityContext')") &&
   INDEX74.includes('this.getUIContext().getHostContext()') &&
@@ -9989,7 +9990,7 @@ check('R75 任务2 回归：R74 两级 Want / 显式文件管理器 / 隐式 vie
   INDEX75.includes('params[FC_OSFM_PARAM_FILE_URI] = dirUri;') &&
   INDEX75.includes('bundleName: FC_OSFM_BUNDLE') &&
   INDEX75.includes('ctx.startAbility(primary)') && INDEX75.includes('ctx.startAbility(fallback)') &&
-  (INDEX75.match(/ctx\.startAbility\(/g) || []).length === 2 &&
+  (INDEX75.match(/ctx\.startAbility\(/g) || []).length === 3 &&
   INDEX75.includes('action: FC_VIEW_DATA_ACTION') && INDEX75.includes('type: FC_DIR_UTD'), true);
 check('R75→R120 菜单文案 / 其余四项动作 / 详情 / 复制 / 放大镜门控不变（打开改走 openRowAt）',
   FC_LABEL_REVEAL === '打开档案所在目录' && fcItemCountOf(FC_KIND_IMAGE) === 8 &&
@@ -10232,7 +10233,7 @@ check('⑤ 两个新 common 模块严格零 SDK / 零 IO / 零异步 / 零 throw
 check('⑤ R70–R76 零回归：左栏五项菜单 / 两级 Want / HDR 徽标 / 3 处 dynamicRangeMode / 版本 / 构建标记 R77',
   FC_LABEL_REVEAL === '打开档案所在目录' && fcItemCountOf(FC_KIND_IMAGE) === 8 &&
   INDEX.includes("import Want from '@ohos.app.ability.Want';") &&
-  (INDEX.match(/ctx\.startAbility\(/g) || []).length === 2 &&
+  (INDEX.match(/ctx\.startAbility\(/g) || []).length === 3 &&
   INDEX.includes('if (hbVisibleOf(this.viewIsHdr, this.viewPixelMap !== undefined, this.textMode))') &&
   INDEX.split('.dynamicRangeMode(').length - 1 === 3 &&
   INDEX.includes("const APP_VERSION: string = '1.0.7';") &&
@@ -10417,7 +10418,7 @@ check('④ 版本 / 构建标记 / HDR / 三项 picture menu / 左栏五项 / �
   pmMenuOrderOkOf(pmItemsOf()) === true && pmItemCountOf() === R310_SWITCH_COUNT &&
   FC_LABEL_REVEAL === '打开档案所在目录' && fcItemCountOf(FC_KIND_IMAGE) === 8 &&
   INDEX77.includes("import Want from '@ohos.app.ability.Want';") &&
-  (INDEX77.match(/ctx\.startAbility\(/g) || []).length === 2 &&
+  (INDEX77.match(/ctx\.startAbility\(/g) || []).length === 3 &&
   loupeEnabledAfterLeftClick(false, true) === true &&
   loupeEnabledAfterLeftClick(true, true) === false, true);
 
@@ -10561,7 +10562,7 @@ check('⑤ HDR 徽标 / picture menu 三项 / 左栏五项菜单 / 两级 Want /
   INDEX78.split('.dynamicRangeMode(').length - 1 === 3 &&
   pmMenuOrderOkOf(pmItemsOf()) === true && pmItemCountOf() === R310_SWITCH_COUNT &&
   FC_LABEL_REVEAL === '打开档案所在目录' && fcItemCountOf(FC_KIND_IMAGE) === 8 &&
-  (INDEX78.match(/ctx\.startAbility\(/g) || []).length === 2 &&
+  (INDEX78.match(/ctx\.startAbility\(/g) || []).length === 3 &&
   loupeEnabledAfterLeftClick(false, true) === true, true);
 
 console.log('  ⚠️ 本组是源码静态契约 + 纯函数回归，不替代真机验证；编译校验 ≠ 真机验证。');
@@ -20847,10 +20848,10 @@ console.log('\n--- R328：实机 [c0:e13900001/r0:e13900001] —— 补 picker �
 
 console.log('\n--- R329：定案 13900001 / 13900002 —— 改为拉起系统文件管理器手动删 ---');
 {
-  check('R329①：平台拒绝时 fcRevealDirUriOf 定位所在目录并拉起系统文件管理器',
+  check('R329①/R330：平台拒绝时算出所在目录 + 文件 URI 候选，交给 revealFileForManualDelete 定位文件',
     /const dirUri: string = fcRevealDirUriOf\(kind, r\.uri, this\.browseBase\);/.test(INDEX) &&
-    /this\.openDirInSystemFileManager\(dirUri, r\.name, fcRevealIsDirOf\(kind\), fmHint\);/.test(INDEX) &&
-    /应用无权删除，已在文件管理器打开所在目录，请手动删除/.test(INDEX), true);
+    /this\.revealFileForManualDelete\(focus, dirUri, r\.name, fmHint\);/.test(INDEX) &&
+    /应用无权删除，已在文件管理器定位「/.test(INDEX), true);
   check('R329②：openDirInSystemFileManager 支持 statusOverride，成功/失败都带删除错误码',
     /private openDirInSystemFileManager\(dirUri: string, name: string, isDir: boolean,\s*\n\s*statusOverride: string = ''\)/.test(INDEX) &&
     /const okHint: string = statusOverride\.length > 0 \? statusOverride/.test(INDEX) &&
@@ -20858,8 +20859,37 @@ console.log('\n--- R329：定案 13900001 / 13900002 —— 改为拉起系统�
     /this\.status = failHint;/.test(INDEX), true);
   check('R329③：仍先走应用内候选链（不放弃可能的成功），失败才拉起，绝不假装删除成功',
     /tryChain\(0\)\.then\(done\)\.catch\(\(\) => \{\s*\n\s*retryAfterUpgrade\(\);/.test(INDEX) &&
-    /if \(denied\) \{[\s\S]{0,600}return;/.test(INDEX) &&
-    !/已在文件管理器打开所在目录[\s\S]{0,400}tnActionStatusOf\(TN_ACT_DELETE, r\.name, true\)/.test(INDEX), true);
+    // R330：denied 块内新增文件 URI 候选构造，距离放宽到 900
+    /if \(denied\) \{[\s\S]{0,900}return;/.test(INDEX) &&
+    !/已在文件管理器定位「[\s\S]{0,400}tnActionStatusOf\(TN_ACT_DELETE, r\.name, true\)/.test(INDEX), true);
+}
+
+console.log('\n--- R330：弹出选择框、没选定要删除的文件 —— 改用官方 openLink 定位并高亮文件 ---');
+{
+  check('R330①：官方 FAQ 的 filemanager://openDirectory Deep Link 常量 + OpenLinkOptions 类型',
+    /export const FC_OSFM_LINK: string = 'filemanager:\/\/openDirectory';/.test(FC74_RAW) &&
+    /import OpenLinkOptions from '@ohos\.app\.ability\.OpenLinkOptions';/.test(INDEX) &&
+    /FC_OSFM_LINK,/.test(INDEX), true);
+  check('R330②：revealFileForManualDelete 先 openLink(文件 URI) → 显式 startAbility(文件 URI) → 下一候选 → 最后 openLink(目录)',
+    /private revealFileForManualDelete\(fileUris: Array<string>, dirUri: string,\s*\n\s*name: string, statusOverride: string\): void \{/.test(INDEX) &&
+    /ctx\.openLink\(FC_OSFM_LINK, linkOptsOf\(fileUris\[i\]\)\)/.test(INDEX) &&
+    /\.catch\(\(\): Promise<void> => explicitOf\(fileUris\[i\]\)\)/.test(INDEX) &&
+    /\.catch\(\(\): Promise<void> => step\(i \+ 1\)\)/.test(INDEX) &&
+    /return ctx\.openLink\(FC_OSFM_LINK, linkOptsOf\(dirUri\)\);/.test(INDEX), true);
+  check('R330③：OpenLinkOptions 禁止「无可用应用」弹框、允许 Deep Linking；fileUri 参数沿用官方键名',
+    /appLinkingOnly: false,/.test(INDEX) && /hideFailureTipDialog: true,/.test(INDEX) &&
+    /p\[FC_OSFM_PARAM_FILE_URI\] = u;/.test(INDEX) &&
+    /const o: OpenLinkOptions = \{/.test(INDEX), true);
+  check('R330④：fail 里构造授权形态文件 URI 候选（最多 3 个），删除路径不再用 viewData 隐式弹框',
+    /const focus: Array<string> = \[\];/.test(INDEX) &&
+    /cands\[f\]\.indexOf\(':\/\/'\) >= 0/.test(INDEX) &&
+    /focus\.length < 3/.test(INDEX) &&
+    !/const fail = \(\): void => \{[\s\S]{0,3000}this\.openDirInSystemFileManager\(/.test(INDEX) &&
+    !/private revealFileForManualDelete[\s\S]{0,4000}FC_VIEW_DATA_ACTION/.test(INDEX), true);
+  check('R330⑤：成功文案明确「已定位文件，请手动删除」；全通道失败也不假装删除成功',
+    /已在文件管理器定位「/.test(INDEX) && /请手动删除/.test(INDEX) &&
+    /文件管理器未响应，请手动打开目录删除「/.test(INDEX) &&
+    /this\.status = statusOverride;/.test(INDEX), true);
 }
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`);

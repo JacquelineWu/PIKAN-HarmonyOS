@@ -422,6 +422,11 @@ export function fcMenuVisibleOf(on: boolean, count: number): boolean {
 export const FC_OSFM_BUNDLE: string = 'com.huawei.hmos.filemanager';
 export const FC_OSFM_ABILITY: string = 'MainAbility';
 export const FC_OSFM_PARAM_FILE_URI: string = 'fileUri';
+/** R330：华为官方 FAQ「如何跳转到系统文件管理 App 界面」的 Deep Link 入口。
+ *  context.openLink('filemanager://openDirectory', { parameters: { fileUri: <目标 URI> } })
+ *  —— 不依赖 bundleName，由系统按 link 路由到文件管理 App；比 R74 的显式
+ *  com.huawei.hmos.filemanager 更适合 OpenHarmony PC（该 bundle 未必存在）。 */
+export const FC_OSFM_LINK: string = 'filemanager://openDirectory';
 
 /** 兜底的隐式 Want 契约：官方「拉起文件处理类应用」固定 action，
  *  UTD 目录类型 general.directory，以及只读 URI 授权 flag（0x00000001）。 */
